@@ -15,7 +15,7 @@
 
 ---
 
-AI-powered video editor with a multi-track timeline, an AI chat assistant that can edit your project through natural language, and built-in video/image/audio generation. The AI assistant uses tool-calling to directly manipulate the timeline — splitting clips, adding transitions, generating media, and compositing exports.
+AI-powered video editor with a multi-track timeline, an AI chat assistant that can edit your project through natural language, and built-in video/image/audio generation. Works with any OpenAI API-compatible backend (Ollama, OpenAI, Anthropic, vLLM, LMStudio) — no vendor lock-in. The AI assistant uses tool-calling to directly manipulate the timeline — splitting clips, adding transitions, generating media, and compositing exports.
 
 <p align="center">
   <img src="docs/screenshot.png" alt="AI Video Editor Screenshot" width="90%">
@@ -24,7 +24,7 @@ AI-powered video editor with a multi-track timeline, an AI chat assistant that c
 ## Features
 
 - **Multi-track timeline** — video, audio, and graphics tracks with drag-and-drop clip arrangement
-- **AI chat assistant** — Claude-powered assistant with tool-calling for hands-free timeline editing
+- **AI chat assistant** — LLM-powered assistant with tool-calling for hands-free timeline editing
 - **Media generation** — text-to-video, image-to-video, text-to-image, and audio generation via ComfyUI and Nano Banana
 - **Transitions** — crossfade, wipe, slide, zoom, push, and fade-to-black with configurable easing
 - **Text/shape/image overlays** — graphics overlays with enter/exit animations and keyframes
@@ -37,11 +37,12 @@ AI-powered video editor with a multi-track timeline, an AI chat assistant that c
 - **MCP server** — 40+ tools exposed for external AI integration (Claude Desktop, Cursor, Claude Code)
 - **MCP client** — connect external MCP servers for additional capabilities (image generation, etc.)
 - **Multi-step plans** — structured editing workflows the AI can propose and execute step-by-step
+- **Any LLM provider** — works with Ollama, OpenAI, Anthropic, vLLM, LMStudio, or any OpenAI-compatible API
 - **Electron desktop app** — standalone app with bundled FFmpeg
 
 ## Quick Start
 
-**Prerequisites:** [Bun](https://bun.sh/), [FFmpeg](https://ffmpeg.org/), and an LLM provider (e.g. [Anthropic](https://anthropic.com/))
+**Prerequisites:** [Bun](https://bun.sh/), [FFmpeg](https://ffmpeg.org/), and any OpenAI-compatible LLM provider
 
 ```bash
 git clone <repo-url>
@@ -54,15 +55,15 @@ The app will be available at [http://localhost:5173](http://localhost:5173) (cli
 
 ## LLM Configuration
 
-Configure your LLM provider through the Settings UI in the app:
+Works with any OpenAI API-compatible backend — no vendor lock-in. Configure your provider through the Settings UI:
 
-| Setting | Default |
-|---------|---------|
-| API Base URL | `https://api.anthropic.com/v1` |
-| API Key | *(required)* |
-| Model | `claude-sonnet-4-20250514` |
+| Setting | Default | Examples |
+|---------|---------|----------|
+| API Base URL | `http://localhost:11434/v1` | Ollama, vLLM, LMStudio, OpenAI, Anthropic |
+| API Key | *(required for hosted)* | `sk-...`, `ollama` for local |
+| Model | `llama3.2` | `gpt-4o`, `claude-sonnet-4-20250514`, any local model |
 
-Any OpenAI-compatible endpoint works — Ollama, OpenAI, Together, etc.
+**Tested providers:** [Ollama](https://ollama.com/), [OpenAI](https://openai.com/), [Anthropic](https://anthropic.com/), [vLLM](https://docs.vllm.ai/), [LMStudio](https://lmstudio.ai/), and any OpenAI-compatible endpoint.
 
 ## MCP Server
 
@@ -151,7 +152,7 @@ drizzle/             Database migrations
 - **Backend:** [Hono](https://hono.dev/), SQLite via [Drizzle ORM](https://orm.drizzle.team/)
 - **Frontend:** React 19, [Zustand](https://zustand-demo.pmnd.rs/), [Tailwind CSS 4](https://tailwindcss.com/)
 - **Video:** [FFmpeg](https://ffmpeg.org/) for processing, compositing, and export
-- **AI:** [Claude API](https://docs.anthropic.com/), [Model Context Protocol](https://modelcontextprotocol.io/)
+- **AI:** Any OpenAI-compatible API (Ollama, OpenAI, Anthropic, vLLM, LMStudio), [Model Context Protocol](https://modelcontextprotocol.io/)
 - **Generation:** [ComfyUI](https://github.com/comfyanonymous/ComfyUI), Nano Banana
 - **Desktop:** [Electron](https://www.electronjs.org/)
 
