@@ -1,0 +1,1 @@
+ALTER TABLE `clips` ADD `volume` real DEFAULT 1;

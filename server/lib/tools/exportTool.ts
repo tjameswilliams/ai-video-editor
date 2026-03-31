@@ -1,0 +1,128 @@
+import type { ToolHandler } from "../types";
+import { db, schema } from "../../db/client";
+import { eq } from "drizzle-orm";
+import { newId } from "../nanoid";
+import { composeTimeline, getFilePath, type TimelineComposition, type OverlaySpec } from "../video";
+
+export const exportTools: Record<string, ToolHandler> = {
+  compose_and_export: async (args, projectId) => {
+    const format = (args.format as string) || "mp4";
+
+    const [project] = await db.select().from(schema.projects).where(eq(schema.projects.id, projectId));
+    if (!project) return { success: false, result: "Project not found" };
+
+    const tracks = await db.select().from(schema.tracks).where(eq(schema.tracks.projectId, projectId));
+    const videoClips: TimelineComposition["videoClips"] = [];
+    const videoClipIds: string[] = []; // parallel array to map clip IDs to indices
+    const audioClips: TimelineComposition["audioClips"] = [];
+    const overlays: OverlaySpec[] = [];
+    const allTransitions: Array<{ clipAId: string; clipBId: string; type: string; duration: number }> = [];
+
+    for (const track of tracks) {
+      if (track.muted) continue;
+
+      if (track.type === "graphics" && track.visible) {
+        const trackOverlays = await db.select().from(schema.overlays).where(eq(schema.overlays.trackId, track.id));
+        for (const o of trackOverlays) {
+          const props = JSON.parse(o.properties || "{}");
+          overlays.push({
+            type: o.type as "text" | "shape" | "image",
+            startTime: o.startTime,
+            endTime: o.endTime,
+            x: o.x || 50,
+            y: o.y || 50,
+            width: o.width || 50,
+            height: o.height || 10,
+            rotation: o.rotation || 0,
+            opacity: o.opacity || 1,
+            anchorX: o.anchorX || 0.5,
+            anchorY: o.anchorY || 0.5,
+            properties: props,
+            enterAnimation: o.enterAnimation || "none",
+            exitAnimation: o.exitAnimation || "none",
+            enterDuration: o.enterDuration || 0.5,
+            exitDuration: o.exitDuration || 0.5,
+            filePath: o.type === "image" ? getFilePath(props.filePath || "") : undefined,
+          });
+        }
+        continue;
+      }
+
+      // Gather transitions for this track
+      const trackTransitions = await db.select().from(schema.transitions)
+        .where(eq(schema.transitions.trackId, track.id));
+      allTransitions.push(...trackTransitions.map((t) => ({
+        clipAId: t.clipAId, clipBId: t.clipBId, type: t.type, duration: t.duration || 1.0,
+      })));
+
+      const clips = await db.select().from(schema.clips).where(eq(schema.clips.trackId, track.id));
+      // Sort by offset for correct ordering
+      clips.sort((a, b) => (a.offset || 0) - (b.offset || 0));
+      for (const clip of clips) {
+        if (clip.type === "video" && track.visible) {
+          videoClipIds.push(clip.id);
+          videoClips.push({
+            filePath: getFilePath(clip.filePath),
+            offset: clip.offset || 0,
+            trimStart: clip.trimStart || 0,
+            trimEnd: clip.trimEnd || clip.duration || 0,
+            duration: clip.duration || 0,
+            speed: clip.speed || 1,
+            speedRampIn: clip.speedRampIn || 0,
+            speedRampOut: clip.speedRampOut || 0,
+            fadeIn: clip.fadeIn || 0,
+            fadeOut: clip.fadeOut || 0,
+          });
+        }
+        const hasAudio = clip.type === "audio" || (clip.type === "video" && clip.sampleRate);
+        if (hasAudio && !clip.audioMuted) {
+          audioClips.push({
+            filePath: getFilePath(clip.filePath),
+            offset: clip.offset || 0,
+            trimStart: clip.trimStart || 0,
+            trimEnd: clip.trimEnd || clip.duration || 0,
+            duration: clip.duration || 0,
+            volume: (clip.volume ?? 1.0) * (track.volume || 1.0),
+            speed: clip.speed || 1,
+            preservePitch: clip.preservePitch !== 0,
+            speedRampIn: clip.speedRampIn || 0,
+            speedRampOut: clip.speedRampOut || 0,
+            fadeIn: clip.fadeIn || 0,
+            fadeOut: clip.fadeOut || 0,
+          });
+        }
+      }
+    }
+
+    // Map transitions from clip IDs to clip indices
+    const compositionTransitions: TimelineComposition["transitions"] = [];
+    for (const t of allTransitions) {
+      const aIdx = videoClipIds.indexOf(t.clipAId);
+      const bIdx = videoClipIds.indexOf(t.clipBId);
+      if (aIdx >= 0 && bIdx >= 0) {
+        compositionTransitions.push({
+          clipAIndex: aIdx, clipBIndex: bIdx, type: t.type, duration: t.duration,
+        });
+      }
+    }
+
+    const [w, h] = (project.resolution || "1920x1080").split("x").map(Number);
+    const outputId = newId();
+    const outputPath = getFilePath(`export_${outputId}.${format}`);
+
+    const composition: TimelineComposition = {
+      resolution: { width: w, height: h },
+      frameRate: project.frameRate || 30,
+      duration: 0,
+      videoClips,
+      audioClips,
+      overlays: overlays.length > 0 ? overlays : undefined,
+      transitions: compositionTransitions.length > 0 ? compositionTransitions : undefined,
+    };
+
+    const result = await composeTimeline(composition, outputPath);
+    if (!result.success) return { success: false, result: `Export failed: ${result.error}` };
+
+    return { success: true, result: { downloadUrl: `/api/uploads/export_${outputId}.${format}`, fileName: `${project.name}.${format}` } };
+  },
+};

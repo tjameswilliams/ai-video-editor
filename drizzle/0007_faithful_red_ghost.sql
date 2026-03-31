@@ -1,0 +1,1 @@
+ALTER TABLE `clips` ADD `locked` integer DEFAULT 0;

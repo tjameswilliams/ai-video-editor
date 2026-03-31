@@ -1,0 +1,50 @@
+{
+  "name": "ai-video-editor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "electron/dist/main.mjs",
+  "scripts": {
+    "dev": "bash scripts/check-port.sh && bun run dev:server & bun run dev:client",
+    "dev:server": "bun run --hot server/index.ts",
+    "dev:client": "cd client && bun run dev",
+    "db:push": "bunx drizzle-kit push",
+    "db:studio": "bunx drizzle-kit studio",
+    "test": "bun test",
+    "mcp": "bun run server/lib/mcp/server.ts",
+    "build:client": "cd client && npx vite build",
+    "build:electron": "node scripts/build-electron.mjs",
+    "dev:electron": "npm run build:client && npm run build:electron && electron electron/dist/main.mjs",
+    "package": "npm run build:client && npm run build:electron && electron-builder",
+    "package:mac": "npm run package -- --mac",
+    "package:win": "npm run package -- --win",
+    "package:linux": "npm run package -- --linux"
+  },
+  "workspaces": ["client"],
+  "dependencies": {
+    "@hono/node-server": "^1.13.0",
+    "@modelcontextprotocol/sdk": "^1.27.1",
+    "@napi-rs/canvas": "^0.1.97",
+    "better-sqlite3": "^12.6.2",
+    "drizzle-orm": "^0.38.0",
+    "hono": "^4.7.0",
+    "nanoid": "^5.1.0",
+    "pdfjs-dist": "^5.5.207"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/bun": "^1.2.0",
+    "@typescript-eslint/eslint-plugin": "^8.57.0",
+    "@typescript-eslint/parser": "^8.57.0",
+    "drizzle-kit": "^0.30.0",
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0",
+    "electron-rebuild": "^3.2.9",
+    "esbuild": "^0.27.4",
+    "eslint": "^10.0.3",
+    "eslint-plugin-react-hooks": "^7.0.1",
+    "ffmpeg-static": "^5.2.0",
+    "ffprobe-static": "^3.1.0",
+    "typescript": "^5.7.0"
+  }
+}

@@ -1,0 +1,154 @@
+import type { StateCreator } from "zustand";
+import { api } from "../api/client";
+import type { Track, Clip, Transcription, SceneDescription } from "../types";
+import type { AppState } from "./index";
+
+export interface TrackSlice {
+  tracks: Track[];
+  loadTracks: () => Promise<void>;
+  uploadTrack: (file: File) => Promise<Track>;
+  updateTrack: (id: string, data: Partial<Track>) => Promise<void>;
+  deleteTrack: (id: string) => Promise<void>;
+  reorderTracks: (trackIds: string[]) => Promise<void>;
+  updateClip: (clipId: string, data: Partial<Clip>) => Promise<void>;
+  deleteClip: (clipId: string) => Promise<void>;
+  pendingEmptyTrackId: string | null;
+  dismissEmptyTrack: () => void;
+  splitClip: (trackId: string, clipId: string, time: number) => Promise<void>;
+  extractAudio: (clipId: string) => Promise<void>;
+  freezeFrame: (clipId: string, time: number, duration?: number) => Promise<void>;
+  toggleClipLock: (clipId: string) => Promise<void>;
+  transcriptions: Record<string, Transcription[]>;
+  transcribingTrackIds: string[];
+  transcribeTrack: (trackId: string) => Promise<void>;
+  loadTranscriptions: (trackId: string) => Promise<void>;
+  createTransition: (clipAId: string, clipBId: string, type?: string, duration?: number) => Promise<void>;
+  updateTransition: (id: string, data: Record<string, unknown>) => Promise<void>;
+  deleteTransition: (id: string) => Promise<void>;
+  sceneDescriptions: Record<string, SceneDescription[]>;
+  analyzingSceneTrackIds: string[];
+  analyzeScenes: (trackId: string) => Promise<void>;
+  loadSceneDescriptions: (trackId: string) => Promise<void>;
+}
+
+export const createTrackSlice: StateCreator<AppState, [], [], TrackSlice> = (set, get) => ({
+  tracks: [],
+  loadTracks: async () => {
+    const project = get().project;
+    if (!project) return;
+    const tracks = await api.listTracks(project.id);
+    set({ tracks });
+    get().refreshUndoState();
+    // Load transcriptions for all tracks in background
+    for (const track of tracks) {
+      get().loadTranscriptions(track.id).catch(() => {});
+    }
+  },
+  uploadTrack: async (file: File) => {
+    const project = get().project;
+    if (!project) throw new Error("No project selected");
+    const track = await api.uploadTrack(project.id, file);
+    await get().loadTracks();
+    return track;
+  },
+  updateTrack: async (id: string, data: Partial<Track>) => {
+    await api.updateTrack(id, data);
+    await get().loadTracks();
+  },
+  deleteTrack: async (id: string) => {
+    await api.deleteTrack(id);
+    if (get().selectedTrackId === id) {
+      set({ selectedTrackId: null, selectedClipId: null });
+    }
+    await get().loadTracks();
+  },
+  reorderTracks: async (trackIds: string[]) => {
+    const project = get().project;
+    if (!project) return;
+    const reordered = trackIds.map((id) => get().tracks.find((t) => t.id === id)).filter(Boolean) as Track[];
+    set({ tracks: reordered });
+    await api.reorderTracks(project.id, trackIds);
+  },
+  updateClip: async (clipId: string, data: Partial<Clip>) => {
+    await api.updateClip(clipId, data);
+    await get().loadTracks();
+  },
+  deleteClip: async (clipId: string) => {
+    // Find the track containing this clip before deletion
+    const trackId = get().tracks.find((t) => t.clips.some((c) => c.id === clipId))?.id;
+    await api.deleteClip(clipId);
+    await get().loadTracks();
+    // Check if the track is now empty (no clips and no overlays)
+    if (trackId) {
+      const track = get().tracks.find((t) => t.id === trackId);
+      if (track && track.clips.length === 0 && (track.overlays || []).length === 0) {
+        set({ pendingEmptyTrackId: trackId });
+      }
+    }
+  },
+  pendingEmptyTrackId: null,
+  dismissEmptyTrack: () => set({ pendingEmptyTrackId: null }),
+  splitClip: async (trackId: string, clipId: string, time: number) => {
+    await api.splitClip(trackId, clipId, time);
+    await get().loadTracks();
+  },
+  extractAudio: async (clipId: string) => {
+    await api.extractAudio(clipId);
+    await get().loadTracks();
+  },
+  freezeFrame: async (clipId: string, time: number, duration?: number) => {
+    await api.freezeFrame(clipId, time, duration);
+    await get().loadTracks();
+  },
+  toggleClipLock: async (clipId: string) => {
+    // Find the clip to get current lock state
+    const clip = get().tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
+    if (!clip) return;
+    await api.updateClip(clipId, { locked: clip.locked ? 0 : 1 });
+    await get().loadTracks();
+  },
+  transcriptions: {},
+  transcribingTrackIds: [],
+  transcribeTrack: async (trackId: string) => {
+    set((s) => ({ transcribingTrackIds: [...s.transcribingTrackIds, trackId] }));
+    try {
+      await api.transcribeTrack(trackId);
+      await get().loadTranscriptions(trackId);
+    } finally {
+      set((s) => ({ transcribingTrackIds: s.transcribingTrackIds.filter((id) => id !== trackId) }));
+    }
+  },
+  loadTranscriptions: async (trackId: string) => {
+    const transcriptions = await api.listTranscriptions(trackId);
+    set((s) => ({ transcriptions: { ...s.transcriptions, [trackId]: transcriptions } }));
+  },
+  createTransition: async (clipAId: string, clipBId: string, type?: string, duration?: number) => {
+    const project = get().project;
+    if (!project) return;
+    await api.createTransition(project.id, { clipAId, clipBId, type: type || "crossfade", duration: duration ?? 1.0 });
+    await get().loadTracks();
+  },
+  updateTransition: async (id: string, data: Record<string, unknown>) => {
+    await api.updateTransition(id, data);
+    await get().loadTracks();
+  },
+  deleteTransition: async (id: string) => {
+    await api.deleteTransition(id);
+    await get().loadTracks();
+  },
+  sceneDescriptions: {},
+  analyzingSceneTrackIds: [],
+  analyzeScenes: async (trackId: string) => {
+    set((s) => ({ analyzingSceneTrackIds: [...s.analyzingSceneTrackIds, trackId] }));
+    try {
+      await api.analyzeScenes(trackId);
+      await get().loadSceneDescriptions(trackId);
+    } finally {
+      set((s) => ({ analyzingSceneTrackIds: s.analyzingSceneTrackIds.filter((id) => id !== trackId) }));
+    }
+  },
+  loadSceneDescriptions: async (trackId: string) => {
+    const scenes = await api.listScenes(trackId);
+    set((s) => ({ sceneDescriptions: { ...s.sceneDescriptions, [trackId]: scenes } }));
+  },
+});

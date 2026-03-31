@@ -1,0 +1,1 @@
+ALTER TABLE `clips` ADD `audio_muted` integer DEFAULT 0;
