@@ -1,6 +1,6 @@
 import { db, schema } from "../db/client";
-import { request as httpRequest } from "node:http";
-import { request as httpsRequest } from "node:https";
+import { Agent as HttpAgent, request as httpRequest } from "node:http";
+import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { Readable } from "node:stream";
 
 type MessageContent =
@@ -312,8 +312,23 @@ export function getToolDefinitions() {
     {
       type: "function" as const,
       function: {
+        name: "set_track_enabled",
+        description: "Enable or disable a track. Disabling mutes audio AND hides video in one call. Use this when the user wants to turn off a track entirely.",
+        parameters: {
+          type: "object",
+          properties: {
+            track_id: { type: "string" },
+            enabled: { type: "boolean", description: "true = unmuted + visible, false = muted + hidden" },
+          },
+          required: ["track_id", "enabled"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
         name: "set_track_mute",
-        description: "Mute or unmute a track.",
+        description: "Mute or unmute a track's audio only (does not affect visibility).",
         parameters: {
           type: "object",
           properties: {
@@ -358,7 +373,7 @@ export function getToolDefinitions() {
       type: "function" as const,
       function: {
         name: "generate_video",
-        description: "Generate a video using ComfyUI. For T2V (text-to-video) just provide a prompt. For I2V (image-to-video), provide source_clip_id to use the last frame of an existing clip as the starting image.",
+        description: "Generate a video using ComfyUI. For T2V (text-to-video) just provide a prompt. For I2V (image-to-video), provide start_frame (image path) or source_clip_id (extracts last frame). For IA2V (image+audio-to-video, e.g. talking head/lip-sync), you MUST provide BOTH an image (start_frame or source_clip_id) AND audio (source_audio or source_audio_clip_id), AND you MUST pass `audio_duration` (in seconds) — ComfyUI does NOT auto-derive the video length from the audio file; the workflow's audio loader uses audio_duration to clip the audio and downstream nodes derive the frame count from it. Omitting audio_duration in IA2V returns an error. Use the duration of the audio asset (or shorter to trim). If you generated an image with generate_image, pass its filePath as start_frame. If you generated audio with generate_tts/generate_audio, pass its filePath as source_audio.",
         parameters: {
           type: "object",
           properties: {
@@ -366,10 +381,13 @@ export function getToolDefinitions() {
             negative_prompt: { type: "string" },
             width: { type: "number" },
             height: { type: "number" },
-            frames: { type: "number", description: "Number of frames to generate" },
+            frames: { type: "number", description: "Number of frames to generate (T2V/I2V only — for IA2V the frame count is derived from audio_duration)." },
             fps: { type: "number" },
             source_clip_id: { type: "string", description: "Clip ID to extract last frame from for I2V generation" },
             start_frame: { type: "string", description: "Direct path to starting frame image" },
+            source_audio: { type: "string", description: "Path to audio file for IA2V (image+audio to video) generation" },
+            source_audio_clip_id: { type: "string", description: "Audio clip ID to use for IA2V generation" },
+            audio_duration: { type: "number", description: "REQUIRED for IA2V: duration in seconds of the source audio to drive the video. ComfyUI will not auto-derive video length from the audio file, so you must pass this explicitly (use the audio's full duration, or a shorter value to trim)." },
             seed: { type: "number" },
             workflow_id: { type: "string", description: "Specific workflow ID to use (uses default for type if omitted)" },
           },
@@ -395,6 +413,23 @@ export function getToolDefinitions() {
             plugin: { type: "string", enum: ["comfyui-image", "nano-banana"], description: "Which image generation plugin to use" },
           },
           required: ["prompt"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "generate_tts",
+        description: "Generate speech audio from text using a TTS (text-to-speech) workflow. The workflow uses voice cloning from a default voice file, or an uploaded voice file if provided. The generated audio should be added to an audio track.",
+        parameters: {
+          type: "object",
+          properties: {
+            text: { type: "string", description: "The text to convert to speech" },
+            voice_file: { type: "string", description: "Path to a voice file for cloning (optional, uses workflow default if not provided)" },
+            seed: { type: "number" },
+            workflow_id: { type: "string", description: "Specific TTS workflow ID to use" },
+          },
+          required: ["text"],
         },
       },
     },
@@ -467,6 +502,84 @@ export function getToolDefinitions() {
         },
       },
     },
+    // --- Asset library tools ---
+    {
+      type: "function" as const,
+      function: {
+        name: "list_assets",
+        description: "Browse previously generated assets (images, videos, audio, TTS) for this project. Assets are tracked automatically whenever AI generation tools are used, and persist across chat sessions.",
+        parameters: {
+          type: "object",
+          properties: {
+            type: { type: "string", enum: ["video", "image", "tts", "audio"], description: "Filter by asset type" },
+            limit: { type: "number", description: "Max results (default 20, max 100)" },
+            offset: { type: "number", description: "Pagination offset" },
+            favorite_only: { type: "boolean", description: "Only return favorited assets" },
+          },
+          required: [],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "search_assets",
+        description: "Text search across asset prompts, tags, and workflow names.",
+        parameters: {
+          type: "object",
+          properties: {
+            query: { type: "string", description: "Text to search for in prompts, tags, and names" },
+            type: { type: "string", enum: ["video", "image", "tts", "audio"], description: "Filter by asset type" },
+          },
+          required: ["query"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "search_assets_semantic",
+        description: "Semantic search across asset prompts using meaning-based matching (e.g. 'sunset landscape' finds 'golden hour over mountains').",
+        parameters: {
+          type: "object",
+          properties: {
+            query: { type: "string", description: "Natural language description to search for" },
+            type: { type: "string", enum: ["video", "image", "tts", "audio"], description: "Filter by asset type" },
+            top_k: { type: "number", description: "Max results (default 10)" },
+          },
+          required: ["query"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "get_asset_info",
+        description: "Get full details about a generated asset including its original prompt, seed, workflow, and generation parameters. Use this to retrieve settings for regeneration.",
+        parameters: {
+          type: "object",
+          properties: {
+            asset_id: { type: "string", description: "Asset ID to look up" },
+          },
+          required: ["asset_id"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "tag_asset",
+        description: "Set tags on a generated asset for organization and searchability.",
+        parameters: {
+          type: "object",
+          properties: {
+            asset_id: { type: "string", description: "Asset ID to tag" },
+            tags: { type: "array", items: { type: "string" }, description: "Tags to set on the asset" },
+          },
+          required: ["asset_id", "tags"],
+        },
+      },
+    },
     {
       type: "function" as const,
       function: {
@@ -504,6 +617,24 @@ export function getToolDefinitions() {
     {
       type: "function" as const,
       function: {
+        name: "set_clip_chroma_key",
+        description: "Enable or configure chroma key (green screen) on a video clip. Removes the specified key color, making it transparent so lower video tracks show through. The clip's track should be above the background track in the timeline.",
+        parameters: {
+          type: "object",
+          properties: {
+            clip_id: { type: "string", description: "The video clip ID" },
+            enabled: { type: "boolean", description: "true to enable chroma key, false to disable" },
+            color: { type: "string", description: "Key color as hex (default #00ff00 for green)" },
+            similarity: { type: "number", description: "Color match tolerance 0.0-1.0 (default 0.3). Higher = more colors removed" },
+            blend: { type: "number", description: "Edge softness 0.0-1.0 (default 0.05). Higher = softer edges" },
+          },
+          required: ["clip_id", "enabled"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
         name: "set_clip_lock",
         description: "Lock or unlock an extracted audio clip to its source video. When locked, splitting/moving/trimming/deleting the video automatically cascades to the audio, keeping them in sync. When unlocked, audio can be edited independently.",
         parameters: {
@@ -520,12 +651,13 @@ export function getToolDefinitions() {
       type: "function" as const,
       function: {
         name: "compose_and_export",
-        description: "Render the timeline to an output video file.",
+        description: "Render the timeline to an output video file. Resolution defaults to the project resolution but can be overridden (e.g. '1080x1080' for square, '1920x1080' for widescreen, '1080x1920' for portrait).",
         parameters: {
           type: "object",
           properties: {
             format: { type: "string", enum: ["mp4", "mov", "webm", "mkv"], description: "Output format (default: mp4)" },
-            quality: { type: "string", enum: ["low", "medium", "high"], description: "Output quality (default: medium)" },
+            quality: { type: "string", enum: ["low", "medium", "high"], description: "Output quality — low (CRF 28), medium (CRF 23), high (CRF 18). Default: medium" },
+            resolution: { type: "string", description: "Output resolution override, e.g. '1920x1080', '1080x1080', '720x1280'. Defaults to project resolution." },
           },
         },
       },
@@ -913,6 +1045,12 @@ export async function streamChat(
 
   if (tools && tools.length > 0) {
     body.tools = tools;
+    body.tool_choice = "auto";
+  }
+
+  const hasVision = messages.some((m) => Array.isArray(m.content) && m.content.some((p) => "image_url" in p));
+  if (hasVision) {
+    console.log(`[llm] Vision request to ${config.apiBaseUrl} model=${config.model}, payload size=${JSON.stringify(body).length} bytes`);
   }
 
   const payload = JSON.stringify(body);
@@ -920,11 +1058,18 @@ export async function streamChat(
   const isHttps = url.protocol === "https:";
   const requestFn = isHttps ? httpsRequest : httpRequest;
 
+  // Use a fresh agent per request to avoid stale pooled connections,
+  // and set generous timeouts for long-running LLM inference
+  const agent = isHttps
+    ? new HttpsAgent({ keepAlive: false })
+    : new HttpAgent({ keepAlive: false });
+
   return new Promise<Response>((resolve, reject) => {
     const req = requestFn(
       url,
       {
         method: "POST",
+        agent,
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${config.apiKey}`,
@@ -953,6 +1098,11 @@ export async function streamChat(
       }
     );
 
+    // 5 minute timeout — LLM inference with vision can take a long time
+    req.setTimeout(300_000, () => {
+      req.destroy(new Error("LLM request timed out (5 min)"));
+    });
+
     req.on("error", reject);
     req.on("socket", (socket) => {
       socket.setTimeout(0);
@@ -966,12 +1116,16 @@ export async function streamChat(
 
 export async function chatCompletion(
   messages: ChatMessage[],
-  tools?: ReturnType<typeof getToolDefinitions>
+  tools?: ReturnType<typeof getToolDefinitions>,
+  overrides?: { model?: string; apiBaseUrl?: string; apiKey?: string },
 ) {
   const config = await getLLMConfig();
+  const model = overrides?.model || config.model;
+  const apiBaseUrl = overrides?.apiBaseUrl || config.apiBaseUrl;
+  const apiKey = overrides?.apiKey || config.apiKey;
 
   const body: Record<string, unknown> = {
-    model: config.model,
+    model,
     messages,
     temperature: config.temperature,
     max_tokens: config.maxOutputTokens,
@@ -982,11 +1136,11 @@ export async function chatCompletion(
     body.tools = tools;
   }
 
-  const res = await fetch(`${config.apiBaseUrl}/chat/completions`, {
+  const res = await fetch(`${apiBaseUrl}/chat/completions`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${config.apiKey}`,
+      Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify(body),
   });

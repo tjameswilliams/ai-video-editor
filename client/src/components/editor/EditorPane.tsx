@@ -8,6 +8,66 @@ import { OverlayPropertiesPanel } from "./OverlayPropertiesPanel";
 import { TransitionPicker } from "./TransitionPicker";
 import type { Track, Clip, Overlay, Transition } from "../../types";
 
+/**
+ * Auto-scroll helper for timeline dragging.
+ * When the cursor is near the left/right edge of the scrollable container,
+ * smoothly scrolls in that direction so the user can drag beyond the visible area.
+ */
+function findScrollContainer(el: HTMLElement | null): HTMLElement | null {
+  let node = el;
+  while (node) {
+    if (node.scrollWidth > node.clientWidth) return node;
+    node = node.parentElement;
+  }
+  return null;
+}
+
+function createAutoScroller(startElement: HTMLElement | null) {
+  const scrollContainer = findScrollContainer(startElement);
+  if (!scrollContainer) return { update: () => {}, stop: () => {}, scrollDelta: () => 0 };
+
+  const EDGE_ZONE = 80; // px from edge to trigger scrolling
+  const MAX_SPEED = 18; // max px per animation frame
+  const startScrollLeft = scrollContainer.scrollLeft;
+  let animFrameId: number | null = null;
+  let clientX = 0;
+
+  const tick = () => {
+    const rect = scrollContainer.getBoundingClientRect();
+    const distFromLeft = clientX - rect.left;
+    const distFromRight = rect.right - clientX;
+
+    if (distFromLeft < EDGE_ZONE && distFromLeft > 0) {
+      const t = 1 - distFromLeft / EDGE_ZONE;
+      scrollContainer.scrollLeft -= MAX_SPEED * t * t;
+    } else if (distFromRight < EDGE_ZONE && distFromRight > 0) {
+      const t = 1 - distFromRight / EDGE_ZONE;
+      scrollContainer.scrollLeft += MAX_SPEED * t * t;
+    }
+
+    animFrameId = requestAnimationFrame(tick);
+  };
+
+  return {
+    update(x: number) {
+      clientX = x;
+      if (animFrameId === null) {
+        animFrameId = requestAnimationFrame(tick);
+      }
+    },
+    stop() {
+      if (animFrameId !== null) {
+        cancelAnimationFrame(animFrameId);
+        animFrameId = null;
+      }
+    },
+    /** How much the container has scrolled since drag started */
+    scrollDelta() {
+      return scrollContainer.scrollLeft - startScrollLeft;
+    },
+  };
+}
+
 /** Compute effective (output) duration of a clip accounting for speed ramps */
 function clipEffectiveDur(c: Clip): number {
   const ts = c.trimStart || 0;
@@ -58,10 +118,15 @@ export function EditorPane() {
   const dismissEmptyTrack = useStore((s) => s.dismissEmptyTrack);
   const deleteTrack = useStore((s) => s.deleteTrack);
 
+  const reorderTracks = useStore((s) => s.reorderTracks);
+
   const [pxPerSec, setPxPerSec] = useState(50);
   const timelineRef = useRef<HTMLDivElement>(null);
   const [selectedTransition, setSelectedTransition] = useState<Transition | null>(null);
   const [confirmDeleteTrackId, setConfirmDeleteTrackId] = useState<string | null>(null);
+  const [dragTrackId, setDragTrackId] = useState<string | null>(null);
+  const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
+  const clipboardRef = useRef<{ type: "clip"; clipId: string } | { type: "overlay"; overlayId: string } | null>(null);
 
   const handleDeleteTrack = useCallback((trackId: string) => {
     const track = tracks.find((t) => t.id === trackId);
@@ -153,6 +218,26 @@ export function EditorPane() {
         e.preventDefault();
         redo();
       }
+      // Copy selected item
+      if ((e.metaKey || e.ctrlKey) && e.key === "c") {
+        if (selectedOverlayId) {
+          clipboardRef.current = { type: "overlay", overlayId: selectedOverlayId };
+        } else if (selectedClipId) {
+          clipboardRef.current = { type: "clip", clipId: selectedClipId };
+        }
+      }
+      // Paste at playhead position
+      if ((e.metaKey || e.ctrlKey) && e.key === "v") {
+        const cb = clipboardRef.current;
+        if (!cb || !project) return;
+        e.preventDefault();
+        const pasteTime = useStore.getState().currentTime;
+        if (cb.type === "clip") {
+          api.duplicateClip(cb.clipId, pasteTime).then(() => useStore.getState().loadTracks());
+        } else if (cb.type === "overlay") {
+          api.duplicateOverlay(cb.overlayId, pasteTime).then(() => useStore.getState().loadTracks());
+        }
+      }
       if (e.key === "Delete" || e.key === "Backspace") {
         if (!(e.target instanceof HTMLInputElement)) {
           if (selectedOverlayId) {
@@ -167,7 +252,7 @@ export function EditorPane() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [isPlaying, setIsPlaying, undo, redo, selectedClipId, deleteClip, selectedOverlayId, deleteOverlay]);
+  }, [isPlaying, setIsPlaying, undo, redo, selectedClipId, deleteClip, selectedOverlayId, deleteOverlay, project]);
 
   if (!project) {
     return (
@@ -277,7 +362,7 @@ export function EditorPane() {
           </div>
         ) : (
           <button
-            onClick={() => exportProject({ format: "mp4" })}
+            onClick={() => useStore.getState().setShowExportDialog(true)}
             disabled={!hasAnyClips}
             className="text-[10px] px-2 py-1 rounded bg-emerald-600/80 hover:bg-emerald-500 text-white disabled:opacity-40 disabled:cursor-not-allowed"
             title="Export video"
@@ -331,22 +416,60 @@ export function EditorPane() {
 
             {/* Track rows */}
             <div className="relative">
-              {tracks.map((track) => (
-                <TrackRow
+              {tracks.map((track, idx) => (
+                <div
                   key={track.id}
-                  track={track}
-                  pxPerSec={pxPerSec}
-                  currentTime={currentTime}
-                  selectedTrackId={selectedTrackId}
-                  selectedClipId={selectedClipId}
-                  selectedOverlayId={selectedOverlayId}
-                  onSelectTrack={selectTrack}
-                  onSelectClip={selectClip}
-                  onSelectOverlay={selectOverlay}
-                  onSeek={setCurrentTime}
-                  onSelectTransition={setSelectedTransition}
-                  onDeleteTrack={handleDeleteTrack}
-                />
+                  draggable
+                  onDragStart={(e) => {
+                    setDragTrackId(track.id);
+                    e.dataTransfer.setData("application/x-track-reorder", track.id);
+                    e.dataTransfer.effectAllowed = "move";
+                  }}
+                  onDragOver={(e) => {
+                    if (!dragTrackId) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.dataTransfer.dropEffect = "move";
+                    setDropTargetIdx(idx);
+                  }}
+                  onDragLeave={() => setDropTargetIdx(null)}
+                  onDrop={(e) => {
+                    if (!dragTrackId) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (dragTrackId !== track.id) {
+                      const fromIdx = tracks.findIndex((t) => t.id === dragTrackId);
+                      if (fromIdx >= 0) {
+                        const newOrder = tracks.map((t) => t.id);
+                        newOrder.splice(fromIdx, 1);
+                        newOrder.splice(idx, 0, dragTrackId);
+                        reorderTracks(newOrder);
+                      }
+                    }
+                    setDragTrackId(null);
+                    setDropTargetIdx(null);
+                  }}
+                  onDragEnd={() => { setDragTrackId(null); setDropTargetIdx(null); }}
+                >
+                  {dropTargetIdx === idx && dragTrackId && dragTrackId !== track.id && (
+                    <div className="h-0.5 bg-blue-500 -mt-px" />
+                  )}
+                  <TrackRow
+                    track={track}
+                    trackIndex={idx}
+                    pxPerSec={pxPerSec}
+                    currentTime={currentTime}
+                    selectedTrackId={selectedTrackId}
+                    selectedClipId={selectedClipId}
+                    selectedOverlayId={selectedOverlayId}
+                    onSelectTrack={selectTrack}
+                    onSelectClip={selectClip}
+                    onSelectOverlay={selectOverlay}
+                    onSeek={setCurrentTime}
+                    onSelectTransition={setSelectedTransition}
+                    onDeleteTrack={handleDeleteTrack}
+                  />
+                </div>
               ))}
 
               {/* Playhead line across all tracks */}
@@ -428,6 +551,7 @@ export function EditorPane() {
 
 function TrackRow({
   track,
+  trackIndex,
   pxPerSec,
   currentTime,
   selectedTrackId,
@@ -441,6 +565,7 @@ function TrackRow({
   onDeleteTrack,
 }: {
   track: Track;
+  trackIndex: number;
   pxPerSec: number;
   currentTime: number;
   selectedTrackId: string | null;
@@ -469,12 +594,13 @@ function TrackRow({
 
   // Compute lanes for overlapping items
   const { laneMap, laneCount } = useMemo(() => {
-    type TimeItem = { id: string; start: number; end: number };
+    type TimeItem = { id: string; start: number; end: number; order?: number };
     const items: TimeItem[] = [];
 
     if (isGraphics) {
-      for (const o of track.overlays || []) {
-        items.push({ id: o.id, start: o.startTime, end: o.endTime });
+      const sorted = [...(track.overlays || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+      for (const o of sorted) {
+        items.push({ id: o.id, start: o.startTime, end: o.endTime, order: o.order ?? 0 });
       }
     } else {
       for (const c of track.clips) {
@@ -485,25 +611,45 @@ function TrackRow({
       }
     }
 
-    items.sort((a, b) => a.start - b.start);
-
     const lanes: number[][] = []; // lanes[laneIdx] = array of end times
     const map = new Map<string, number>();
 
-    for (const item of items) {
-      let placed = false;
-      for (let l = 0; l < lanes.length; l++) {
-        const lastEnd = lanes[l][lanes[l].length - 1];
-        if (item.start >= lastEnd - 0.01) {
-          lanes[l].push(item.end);
-          map.set(item.id, l);
-          placed = true;
-          break;
+    if (isGraphics) {
+      // For graphics: assign lanes by order value so vertical position reflects z-order.
+      // Items are already sorted by order. Group by unique order values.
+      const orderToLane = new Map<number, number>();
+      let nextLane = 0;
+      for (const item of items) {
+        const order = item.order ?? 0;
+        if (!orderToLane.has(order)) {
+          // Check if this order's items overlap with existing lane
+          let lane = orderToLane.size;
+          orderToLane.set(order, lane);
+          if (lane >= lanes.length) lanes.push([]);
+          nextLane = Math.max(nextLane, lane + 1);
         }
+        const lane = orderToLane.get(order)!;
+        if (lane >= lanes.length) lanes.push([]);
+        lanes[lane].push(item.end);
+        map.set(item.id, lane);
       }
-      if (!placed) {
-        lanes.push([item.end]);
-        map.set(item.id, lanes.length - 1);
+    } else {
+      items.sort((a, b) => a.start - b.start);
+      for (const item of items) {
+        let placed = false;
+        for (let l = 0; l < lanes.length; l++) {
+          const lastEnd = lanes[l][lanes[l].length - 1];
+          if (item.start >= lastEnd - 0.01) {
+            lanes[l].push(item.end);
+            map.set(item.id, l);
+            placed = true;
+            break;
+          }
+        }
+        if (!placed) {
+          lanes.push([item.end]);
+          map.set(item.id, lanes.length - 1);
+        }
       }
     }
 
@@ -515,11 +661,20 @@ function TrackRow({
       className={`flex items-stretch border-b ${
         isSelected ? "border-blue-500/40 bg-zinc-900/80" : "border-zinc-800/50"
       }`}
+      data-track-id={track.id}
       onClick={() => onSelectTrack(track.id)}
     >
       {/* Track Header */}
       <div className="w-40 shrink-0 p-2 border-r border-zinc-800 bg-zinc-900">
         <div className="flex items-center gap-1.5">
+          {/* Drag handle */}
+          <span className="text-zinc-600 cursor-grab active:cursor-grabbing text-[10px] shrink-0 select-none" title="Drag to reorder layers">
+            &#x2630;
+          </span>
+          {/* Layer number */}
+          <span className="text-[9px] text-zinc-600 shrink-0 w-3 text-center" title={`Layer ${trackIndex + 1} (top = foreground)`}>
+            {trackIndex + 1}
+          </span>
           <div
             className="w-2 h-2 rounded-full shrink-0"
             style={{ backgroundColor: track.color || (isVideo ? "#3b82f6" : isGraphics ? "#a855f7" : "#22c55e") }}
@@ -639,8 +794,11 @@ function TrackRow({
             isSelected={selectedOverlayId === overlay.id}
             lane={laneMap.get(overlay.id) || 0}
             laneHeight={LANE_HEIGHT}
+            laneCount={laneCount}
             onSelect={() => { onSelectClip(""); onSelectOverlay(overlay.id); }}
             onUpdateTiming={(startTime, endTime) => updateOverlay(overlay.id, { startTime, endTime })}
+            onUpdateOrder={(order) => updateOverlay(overlay.id, { order })}
+            siblingOverlays={(track.overlays || []).filter((o) => o.id !== overlay.id && (laneMap.get(o.id) || 0) === (laneMap.get(overlay.id) || 0))}
           />
         ))}
       </div>
@@ -957,6 +1115,73 @@ function ClipPropertiesPanel({ clipId }: { clipId: string }) {
           </div>
         </>
       )}
+
+      {/* Chroma Key (Green Screen) — only for video clips */}
+      {clip.type === "video" && (
+        <div className="mt-2 pt-2 border-t border-zinc-800">
+          <div className="flex items-center gap-2 mb-1.5">
+            <input
+              type="checkbox"
+              checked={!!clip.chromaKeyEnabled}
+              onChange={(e) => updateClip(clipId, { chromaKeyEnabled: e.target.checked ? 1 : 0 })}
+              className="accent-green-500"
+            />
+            <span className="text-[10px] font-semibold text-zinc-300">Chroma Key (Green Screen)</span>
+          </div>
+
+          {!!clip.chromaKeyEnabled && (
+            <div className="grid grid-cols-3 gap-x-3 gap-y-1.5 text-[10px]">
+              {/* Key Color */}
+              <div>
+                <label className="text-zinc-500 block mb-0.5">Key Color</label>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="color"
+                    value={clip.chromaKeyColor || "#00ff00"}
+                    onChange={(e) => updateClip(clipId, { chromaKeyColor: e.target.value })}
+                    className="w-6 h-5 rounded border border-zinc-700 bg-transparent cursor-pointer"
+                  />
+                  <span className="text-zinc-400">{clip.chromaKeyColor || "#00ff00"}</span>
+                </div>
+              </div>
+
+              {/* Tolerance (Similarity) */}
+              <div>
+                <label className="text-zinc-500 block mb-0.5">Tolerance</label>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="range"
+                    min={0.01}
+                    max={1}
+                    step={0.01}
+                    value={clip.chromaKeySimilarity ?? 0.3}
+                    onChange={(e) => updateClip(clipId, { chromaKeySimilarity: Number(e.target.value) })}
+                    className="flex-1 h-1 accent-green-500"
+                  />
+                  <span className="text-zinc-300 w-7 text-right">{((clip.chromaKeySimilarity ?? 0.3) * 100).toFixed(0)}%</span>
+                </div>
+              </div>
+
+              {/* Edge Softness (Blend) */}
+              <div>
+                <label className="text-zinc-500 block mb-0.5">Softness</label>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={clip.chromaKeyBlend ?? 0.05}
+                    onChange={(e) => updateClip(clipId, { chromaKeyBlend: Number(e.target.value) })}
+                    className="flex-1 h-1 accent-green-500"
+                  />
+                  <span className="text-zinc-300 w-7 text-right">{((clip.chromaKeyBlend ?? 0.05) * 100).toFixed(0)}%</span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -1001,6 +1226,8 @@ function ClipBlock({
   );
 
   const updateClipStore = useStore((s) => s.updateClip);
+  const moveClipToTrack = useStore((s) => s.moveClipToTrack);
+  const allTracks = useStore((s) => s.tracks);
   const isDraggingRef = useRef(false);
 
   const handleMoveDrag = useCallback((e: React.MouseEvent) => {
@@ -1008,8 +1235,11 @@ function ClipBlock({
     e.preventDefault();
     isDraggingRef.current = true;
     const startX = e.clientX;
+    const startY = e.clientY;
     const origOffset = offset;
     const isRipple = e.ctrlKey || e.metaKey;
+    let movedToTrack = false;
+    const scroller = createAutoScroller(e.currentTarget as HTMLElement);
 
     const subsequentClips = isRipple
       ? track.clips
@@ -1018,7 +1248,8 @@ function ClipBlock({
       : [];
 
     const onMouseMove = (ev: MouseEvent) => {
-      const dx = ev.clientX - startX;
+      scroller.update(ev.clientX);
+      const dx = ev.clientX - startX + scroller.scrollDelta();
       const dt = dx / pxPerSec;
       const newOffset = Math.max(0, origOffset + dt);
       const roundedOffset = Math.round(newOffset * 10) / 10;
@@ -1031,14 +1262,36 @@ function ClipBlock({
         }
       }
     };
-    const onMouseUp = () => {
-      setTimeout(() => { isDraggingRef.current = false; }, 50);
+    const onMouseUp = (ev: MouseEvent) => {
+      scroller.stop();
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("mouseup", onMouseUp);
+
+      // Check for cross-track drop: find which track row the cursor is over
+      const dy = ev.clientY - startY;
+      if (Math.abs(dy) > 20) {
+        const el = document.elementFromPoint(ev.clientX, ev.clientY);
+        if (el) {
+          // Walk up to find a track row element with data-track-id
+          let node: HTMLElement | null = el as HTMLElement;
+          while (node && !node.dataset?.trackId) {
+            node = node.parentElement;
+          }
+          if (node?.dataset?.trackId && node.dataset.trackId !== track.id) {
+            const targetTrack = allTracks.find((t) => t.id === node!.dataset.trackId);
+            if (targetTrack && targetTrack.type === track.type) {
+              movedToTrack = true;
+              moveClipToTrack(clip.id, targetTrack.id);
+            }
+          }
+        }
+      }
+
+      setTimeout(() => { isDraggingRef.current = false; }, 50);
     };
     window.addEventListener("mousemove", onMouseMove);
     window.addEventListener("mouseup", onMouseUp);
-  }, [offset, effectiveDur, pxPerSec, onMove, clip.id, track.clips, updateClipStore]);
+  }, [offset, effectiveDur, pxPerSec, onMove, clip.id, track, allTracks, updateClipStore, moveClipToTrack]);
 
   const handleEdgeDrag = useCallback((edge: "left" | "right", e: React.MouseEvent) => {
     e.stopPropagation();
@@ -1048,9 +1301,11 @@ function ClipBlock({
     const origTs = ts;
     const origTe = te;
     const origOffset = offset;
+    const scroller = createAutoScroller(e.currentTarget as HTMLElement);
 
     const onMouseMove = (ev: MouseEvent) => {
-      const dx = ev.clientX - startX;
+      scroller.update(ev.clientX);
+      const dx = ev.clientX - startX + scroller.scrollDelta();
       const dt = dx / pxPerSec;
 
       if (edge === "left") {
@@ -1064,6 +1319,7 @@ function ClipBlock({
       }
     };
     const onMouseUp = () => {
+      scroller.stop();
       setTimeout(() => { isDraggingRef.current = false; }, 50);
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("mouseup", onMouseUp);
@@ -1181,17 +1437,24 @@ function OverlayBlock({
   isSelected,
   lane,
   laneHeight,
+  laneCount,
   onSelect,
   onUpdateTiming,
+  onUpdateOrder,
+  siblingOverlays,
 }: {
   overlay: Overlay;
   pxPerSec: number;
   isSelected: boolean;
   lane: number;
   laneHeight: number;
+  laneCount: number;
   onSelect: () => void;
   onUpdateTiming: (startTime: number, endTime: number) => void;
+  onUpdateOrder: (order: number) => void;
+  siblingOverlays: Overlay[];
 }) {
+  const updateOverlayStore = useStore((s) => s.updateOverlay);
   const overlayDraggingRef = useRef(false);
   const duration = overlay.endTime - overlay.startTime;
   const props = typeof overlay.properties === "string"
@@ -1215,9 +1478,11 @@ function OverlayBlock({
     const startX = e.clientX;
     const origStart = overlay.startTime;
     const origEnd = overlay.endTime;
+    const scroller = createAutoScroller(e.currentTarget as HTMLElement);
 
     const onMove = (ev: MouseEvent) => {
-      const dx = ev.clientX - startX;
+      scroller.update(ev.clientX);
+      const dx = ev.clientX - startX + scroller.scrollDelta();
       const dt = dx / pxPerSec;
 
       if (edge === "left") {
@@ -1230,6 +1495,7 @@ function OverlayBlock({
     };
 
     const onUp = () => {
+      scroller.stop();
       setTimeout(() => { overlayDraggingRef.current = false; }, 50);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
@@ -1244,18 +1510,50 @@ function OverlayBlock({
     e.preventDefault();
     overlayDraggingRef.current = true;
     const startX = e.clientX;
+    const startY = e.clientY;
     const origStart = overlay.startTime;
     const origEnd = overlay.endTime;
     const dur = origEnd - origStart;
+    const origLane = lane;
+    let currentLane = origLane;
+    const isRipple = e.ctrlKey || e.metaKey;
+    const scroller = createAutoScroller(e.currentTarget as HTMLElement);
+    const subsequent = isRipple
+      ? siblingOverlays
+          .filter((o) => o.startTime >= origEnd - 0.01)
+          .map((o) => ({ id: o.id, origStart: o.startTime, origEnd: o.endTime }))
+      : [];
 
     const onMove = (ev: MouseEvent) => {
-      const dx = ev.clientX - startX;
+      scroller.update(ev.clientX);
+      const dx = ev.clientX - startX + scroller.scrollDelta();
+      const dy = ev.clientY - startY;
       const dt = dx / pxPerSec;
       const newStart = Math.max(0, origStart + dt);
       onUpdateTiming(Math.round(newStart * 10) / 10, Math.round((newStart + dur) * 10) / 10);
+
+      if (isRipple) {
+        for (const so of subsequent) {
+          const ns = Math.max(0, so.origStart + dt);
+          const ne = so.origEnd + (ns - so.origStart);
+          updateOverlayStore(so.id, {
+            startTime: Math.round(ns * 10) / 10,
+            endTime: Math.round(ne * 10) / 10,
+          });
+        }
+      }
+
+      // Track vertical movement for lane/order changes
+      const laneOffset = Math.round(dy / laneHeight);
+      currentLane = Math.max(0, Math.min(laneCount - 1, origLane + laneOffset));
     };
 
     const onUp = () => {
+      scroller.stop();
+      // If lane changed, update the order to match the new lane position
+      if (currentLane !== origLane) {
+        onUpdateOrder(Math.max(0, currentLane));
+      }
       setTimeout(() => { overlayDraggingRef.current = false; }, 50);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
@@ -1263,7 +1561,7 @@ function OverlayBlock({
 
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
-  }, [overlay.startTime, overlay.endTime, pxPerSec, onUpdateTiming]);
+  }, [overlay.startTime, overlay.endTime, pxPerSec, laneHeight, laneCount, lane, onUpdateTiming, onUpdateOrder, siblingOverlays, updateOverlayStore]);
 
   return (
     <div

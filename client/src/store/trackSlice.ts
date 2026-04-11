@@ -10,6 +10,8 @@ export interface TrackSlice {
   updateTrack: (id: string, data: Partial<Track>) => Promise<void>;
   deleteTrack: (id: string) => Promise<void>;
   reorderTracks: (trackIds: string[]) => Promise<void>;
+  uploadClipToTrack: (trackId: string, file: File) => Promise<void>;
+  moveClipToTrack: (clipId: string, targetTrackId: string) => Promise<void>;
   updateClip: (clipId: string, data: Partial<Clip>) => Promise<void>;
   deleteClip: (clipId: string) => Promise<void>;
   pendingEmptyTrackId: string | null;
@@ -47,8 +49,30 @@ export const createTrackSlice: StateCreator<AppState, [], [], TrackSlice> = (set
   uploadTrack: async (file: File) => {
     const project = get().project;
     if (!project) throw new Error("No project selected");
+
+    // Determine media type from extension
+    const ext = file.name.split(".").pop()?.toLowerCase() || "";
+    const videoExts = new Set(["mp4", "mov", "webm", "mkv", "avi", "m4v", "wmv", "flv"]);
+    const audioExts = new Set(["wav", "mp3", "aac", "ogg", "flac", "m4a", "wma"]);
+    const isLikelyVideo = videoExts.has(ext) || file.type.startsWith("video/");
+    const isLikelyAudio = audioExts.has(ext) || file.type.startsWith("audio/");
+    const expectedType = isLikelyVideo ? "video" : isLikelyAudio ? "audio" : null;
+
+    // Try to find an existing track of the same type to append to
+    if (expectedType) {
+      const existingTrack = get().tracks.find((t) => t.type === expectedType);
+      if (existingTrack) {
+        await api.uploadClipToTrack(existingTrack.id, file);
+        await get().loadTracks();
+        get().loadAssets();
+        return existingTrack;
+      }
+    }
+
+    // No matching track — create a new one
     const track = await api.uploadTrack(project.id, file);
     await get().loadTracks();
+    get().loadAssets();
     return track;
   },
   updateTrack: async (id: string, data: Partial<Track>) => {
@@ -68,6 +92,21 @@ export const createTrackSlice: StateCreator<AppState, [], [], TrackSlice> = (set
     const reordered = trackIds.map((id) => get().tracks.find((t) => t.id === id)).filter(Boolean) as Track[];
     set({ tracks: reordered });
     await api.reorderTracks(project.id, trackIds);
+  },
+  uploadClipToTrack: async (trackId: string, file: File) => {
+    await api.uploadClipToTrack(trackId, file);
+    await get().loadTracks();
+  },
+  moveClipToTrack: async (clipId: string, targetTrackId: string) => {
+    const result = await api.moveClip(clipId, targetTrackId);
+    await get().loadTracks();
+    // If the source track is now empty, prompt for deletion
+    if (result.sourceTrackId) {
+      const sourceTrack = get().tracks.find((t) => t.id === result.sourceTrackId);
+      if (sourceTrack && sourceTrack.clips.length === 0 && (sourceTrack.overlays || []).length === 0) {
+        set({ pendingEmptyTrackId: result.sourceTrackId });
+      }
+    }
   },
   updateClip: async (clipId: string, data: Partial<Clip>) => {
     await api.updateClip(clipId, data);

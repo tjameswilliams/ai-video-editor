@@ -499,6 +499,38 @@ export const clipOpsTools: Record<string, ToolHandler> = {
     });
   },
 
+  set_clip_chroma_key: async (args, projectId, undoContext) => {
+    const clipId = args.clip_id as string;
+    const enabled = args.enabled as boolean;
+    const color = (args.color as string) || "#00ff00";
+    const similarity = (args.similarity as number) ?? 0.3;
+    const blend = (args.blend as number) ?? 0.05;
+
+    const [clip] = await db.select().from(schema.clips).where(eq(schema.clips.id, clipId));
+    if (!clip) return { success: false, result: "Clip not found" };
+    if (clip.type !== "video") return { success: false, result: "Chroma key only works on video clips" };
+
+    return withUndo({
+      undoContext, projectId, toolName: "set_clip_chroma_key",
+      label: enabled ? "Enable chroma key" : "Disable chroma key",
+      snapshotBefore: async () => ({ snapshots: [await snapshotClip(clipId)] }),
+      execute: async () => {
+        const updates: Record<string, unknown> = {
+          chromaKeyEnabled: enabled ? 1 : 0,
+          updatedAt: new Date().toISOString(),
+        };
+        if (enabled) {
+          updates.chromaKeyColor = color;
+          updates.chromaKeySimilarity = similarity;
+          updates.chromaKeyBlend = blend;
+        }
+        await db.update(schema.clips).set(updates).where(eq(schema.clips.id, clipId));
+        return { result: enabled ? `Chroma key enabled (color: ${color}, tolerance: ${similarity}, softness: ${blend})` : "Chroma key disabled" };
+      },
+      snapshotAfter: async () => [await snapshotClip(clipId)],
+    });
+  },
+
   set_clip_fade: async (args, projectId, undoContext) => {
     const clipId = args.clip_id as string;
     const fadeIn = args.fade_in as number | undefined;

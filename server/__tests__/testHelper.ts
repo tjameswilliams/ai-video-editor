@@ -120,7 +120,50 @@ export async function createTestTransition(
   return id;
 }
 
+export async function createTestAsset(
+  projectId: string,
+  opts: {
+    type?: string;
+    filePath?: string;
+    fileName?: string;
+    prompt?: string;
+    negativePrompt?: string;
+    seed?: number;
+    workflowId?: string;
+    workflowName?: string;
+    generationTool?: string;
+    generationParams?: string;
+    tags?: string;
+    favorite?: number;
+    onTimeline?: number;
+  } = {}
+): Promise<string> {
+  const id = newId();
+  const now = new Date().toISOString();
+  await db.insert(schema.assets).values({
+    id,
+    projectId,
+    type: opts.type || "image",
+    filePath: opts.filePath || "test.png",
+    fileName: opts.fileName || "test.png",
+    prompt: opts.prompt ?? "a test image",
+    negativePrompt: opts.negativePrompt,
+    seed: opts.seed,
+    workflowId: opts.workflowId,
+    workflowName: opts.workflowName,
+    generationTool: opts.generationTool || "generate_image",
+    generationParams: opts.generationParams,
+    tags: opts.tags || "[]",
+    favorite: opts.favorite ?? 0,
+    onTimeline: opts.onTimeline ?? 0,
+    createdAt: now,
+    updatedAt: now,
+  });
+  return id;
+}
+
 export async function cleanupProject(projectId: string) {
+  await db.delete(schema.assets).where(eq(schema.assets.projectId, projectId));
   await db.delete(schema.undoActions).where(eq(schema.undoActions.projectId, projectId));
   await db.delete(schema.projects).where(eq(schema.projects.id, projectId));
 }

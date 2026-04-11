@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { db, schema } from "../db/client";
 import { eq } from "drizzle-orm";
 import { newId } from "../lib/nanoid";
-import { composeTimeline, getFilePath, type TimelineComposition, type OverlaySpec } from "../lib/video";
+import { composeTimeline, getFilePath, type TimelineComposition, type VideoTrackSpec, type OverlaySpec } from "../lib/video";
 
 const app = new Hono();
 
@@ -10,6 +10,8 @@ app.post("/projects/:projectId/export", async (c) => {
   const projectId = c.req.param("projectId");
   const body = await c.req.json().catch(() => ({}));
   const format = (body.format as string) || "mp4";
+  const resolutionOverride = body.resolution as string | undefined;
+  const quality = (body.quality as string) || "medium";
 
   const [project] = await db.select().from(schema.projects).where(eq(schema.projects.id, projectId));
   if (!project) return c.json({ error: "Project not found" }, 404);
@@ -20,12 +22,15 @@ app.post("/projects/:projectId/export", async (c) => {
   const audioClips: TimelineComposition["audioClips"] = [];
   const overlays: OverlaySpec[] = [];
   const allTransitions: Array<{ clipAId: string; clipBId: string; type: string; duration: number }> = [];
+  const videoTrackSpecs: VideoTrackSpec[] = [];
 
   for (const track of tracks) {
     if (track.muted) continue;
 
     if (track.type === "graphics" && track.visible) {
       const trackOverlays = await db.select().from(schema.overlays).where(eq(schema.overlays.trackId, track.id));
+      // Sort overlays by order within the track for correct z-stacking
+      trackOverlays.sort((a: { order: number | null }, b: { order: number | null }) => (a.order ?? 0) - (b.order ?? 0));
       for (const o of trackOverlays) {
         const props = JSON.parse(o.properties || "{}");
         overlays.push({
@@ -38,6 +43,8 @@ app.post("/projects/:projectId/export", async (c) => {
           enterAnimation: o.enterAnimation || "none", exitAnimation: o.exitAnimation || "none",
           enterDuration: o.enterDuration || 0.5, exitDuration: o.exitDuration || 0.5,
           filePath: o.type === "image" ? getFilePath(props.filePath || "") : undefined,
+          trackOrder: track.order || 0,
+          overlayOrder: o.order ?? 0,
         });
       }
       continue;
@@ -51,10 +58,16 @@ app.post("/projects/:projectId/export", async (c) => {
 
     const clips = await db.select().from(schema.clips).where(eq(schema.clips.trackId, track.id));
     clips.sort((a, b) => (a.offset || 0) - (b.offset || 0));
+
+    // Build per-track video clip list for multi-track compositing
+    const trackVideoClipIds: string[] = [];
+    const trackVideoClips: VideoTrackSpec["clips"] = [];
+
     for (const clip of clips) {
       if (clip.type === "video" && track.visible) {
         videoClipIds.push(clip.id);
-        videoClips.push({
+        trackVideoClipIds.push(clip.id);
+        const clipSpec = {
           filePath: getFilePath(clip.filePath),
           offset: clip.offset || 0,
           trimStart: clip.trimStart || 0,
@@ -63,7 +76,17 @@ app.post("/projects/:projectId/export", async (c) => {
           speed: clip.speed || 1,
           fadeIn: clip.fadeIn || 0,
           fadeOut: clip.fadeOut || 0,
-        });
+          chromaKeyEnabled: !!clip.chromaKeyEnabled,
+          chromaKeyColor: clip.chromaKeyColor || "#00ff00",
+          chromaKeySimilarity: clip.chromaKeySimilarity ?? 0.3,
+          chromaKeyBlend: clip.chromaKeyBlend ?? 0.05,
+          canvasX: clip.canvasX ?? 50,
+          canvasY: clip.canvasY ?? 50,
+          canvasWidth: clip.canvasWidth ?? 100,
+          canvasHeight: clip.canvasHeight ?? 100,
+        };
+        videoClips.push(clipSpec);
+        trackVideoClips.push(clipSpec);
       }
       const hasAudio = clip.type === "audio" || (clip.type === "video" && clip.sampleRate);
       if (hasAudio && !clip.audioMuted) {
@@ -81,6 +104,23 @@ app.post("/projects/:projectId/export", async (c) => {
         });
       }
     }
+
+    // Build per-track transitions
+    if (trackVideoClips.length > 0) {
+      const trackCompositionTransitions: VideoTrackSpec["transitions"] = [];
+      for (const t of allTransitions) {
+        const aIdx = trackVideoClipIds.indexOf(t.clipAId);
+        const bIdx = trackVideoClipIds.indexOf(t.clipBId);
+        if (aIdx >= 0 && bIdx >= 0) {
+          trackCompositionTransitions.push({ clipAIndex: aIdx, clipBIndex: bIdx, type: t.type, duration: t.duration });
+        }
+      }
+      videoTrackSpecs.push({
+        trackOrder: track.order || 0,
+        clips: trackVideoClips,
+        transitions: trackCompositionTransitions.length > 0 ? trackCompositionTransitions : undefined,
+      });
+    }
   }
 
   const compositionTransitions: TimelineComposition["transitions"] = [];
@@ -92,9 +132,11 @@ app.post("/projects/:projectId/export", async (c) => {
     }
   }
 
-  const [w, h] = (project.resolution || "1920x1080").split("x").map(Number);
+  const resString = resolutionOverride || project.resolution || "1920x1080";
+  const [w, h] = resString.split("x").map(Number);
   const outputId = newId();
   const outputPath = getFilePath(`export_${outputId}.${format}`);
+  const crf = quality === "high" ? 18 : quality === "low" ? 28 : 23;
   const fileName = `${project.name}.${format}`;
 
   const composition: TimelineComposition = {
@@ -105,6 +147,9 @@ app.post("/projects/:projectId/export", async (c) => {
     audioClips,
     overlays: overlays.length > 0 ? overlays : undefined,
     transitions: compositionTransitions.length > 0 ? compositionTransitions : undefined,
+    videoTracks: videoTrackSpecs.length > 0 ? videoTrackSpecs : undefined,
+    crf,
+    format,
   };
 
   // Estimate total duration for progress

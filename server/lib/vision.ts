@@ -1,13 +1,16 @@
 import { readFileSync } from "fs";
-import { chatCompletion, getLLMConfig } from "./llm";
+import { chatCompletion } from "./llm";
 import { db, schema } from "../db/client";
 
-async function getVisionModel(): Promise<string> {
+export async function getVisionConfig(): Promise<{ model: string; apiBaseUrl?: string; apiKey?: string }> {
   const rows = await db.select().from(schema.settings);
   const map: Record<string, string> = {};
   for (const row of rows) map[row.key] = row.value;
-  // Use visionModel setting if available, otherwise fall back to main model
-  return map.visionModel || map.model || "llama3.2";
+  return {
+    model: map.visionModel || map.model || "llama3.2",
+    apiBaseUrl: map.visionApiBaseUrl || undefined,
+    apiKey: map.visionApiKey || undefined,
+  };
 }
 
 /**
@@ -25,6 +28,7 @@ export async function describeFrame(
 
   const contextHint = context ? `\nContext: ${context}` : "";
 
+  const visionConfig = await getVisionConfig();
   const result = await chatCompletion([
     {
       role: "system",
@@ -43,7 +47,7 @@ export async function describeFrame(
         },
       ],
     },
-  ]);
+  ], undefined, visionConfig);
 
   const responseText: string = result?.choices?.[0]?.message?.content || "";
 
@@ -71,4 +75,36 @@ export async function describeFrame(
   }
 
   return { description: description || "No description available", tags };
+}
+
+/**
+ * Describe an uploaded image for chat context.
+ * Returns a text description the main LLM can use even without vision.
+ */
+export async function describeImage(
+  filePath: string,
+  fileName: string,
+): Promise<string> {
+  const visionConfig = await getVisionConfig();
+  const imageBuffer = readFileSync(filePath);
+  const base64 = imageBuffer.toString("base64");
+  const ext = filePath.split(".").pop()?.toLowerCase() || "png";
+  const mimeType = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
+  const dataUrl = `data:${mimeType};base64,${base64}`;
+
+  const result = await chatCompletion([
+    {
+      role: "system",
+      content: "Describe this image concisely in 2-3 sentences. Focus on: subject, setting, colors, composition, notable details. Be specific and factual.",
+    },
+    {
+      role: "user",
+      content: [
+        { type: "image_url", image_url: { url: dataUrl } },
+        { type: "text", text: `Describe this image ("${fileName}").` },
+      ],
+    },
+  ], undefined, visionConfig);
+
+  return result?.choices?.[0]?.message?.content || "Could not describe image";
 }

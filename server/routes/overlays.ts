@@ -91,6 +91,34 @@ app.post("/projects/:projectId/overlays", async (c) => {
   return c.json(created, 201);
 });
 
+// Duplicate an overlay at a new time position
+app.post("/overlays/:id/duplicate", async (c) => {
+  const overlayId = c.req.param("id");
+  const body = await c.req.json();
+  const { startTime } = body;
+
+  const [overlay] = await db.select().from(schema.overlays).where(eq(schema.overlays.id, overlayId));
+  if (!overlay) return c.json({ error: "Overlay not found" }, 404);
+
+  const now = new Date().toISOString();
+  const newOverlayId = newId();
+  const duration = overlay.endTime - overlay.startTime;
+  const newStart = startTime ?? overlay.startTime;
+
+  const { id: _id, createdAt: _ca, updatedAt: _ua, ...rest } = overlay;
+  await db.insert(schema.overlays).values({
+    ...rest,
+    id: newOverlayId,
+    startTime: newStart,
+    endTime: newStart + duration,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  const [created] = await db.select().from(schema.overlays).where(eq(schema.overlays.id, newOverlayId));
+  return c.json(created, 201);
+});
+
 // Update overlay
 app.put("/overlays/:id", async (c) => {
   const id = c.req.param("id");

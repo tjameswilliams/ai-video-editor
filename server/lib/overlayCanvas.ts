@@ -77,6 +77,7 @@ function renderText(ctx: SKRSContext2D, width: number, height: number, props: Re
   const padding = (props.padding as number) || 0;
   const borderRadius = (props.borderRadius as number) || 0;
   const textAlign = (props.textAlign as string) || "center";
+  const verticalAlign = (props.verticalAlign as string) || "center";
   const lineHeight = (props.lineHeight as number) || 1.2;
   const shadow = (props.shadow as string) || "";
 
@@ -98,8 +99,15 @@ function renderText(ctx: SKRSContext2D, width: number, height: number, props: Re
   const lineH = fontSize * lineHeight;
   const totalTextH = lines.length * lineH;
 
-  // Vertical centering within the overlay box
-  let startY = (height - totalTextH) / 2;
+  // Vertical alignment within the overlay box
+  let startY: number;
+  if (verticalAlign === "top") {
+    startY = padding;
+  } else if (verticalAlign === "bottom") {
+    startY = height - totalTextH - padding;
+  } else {
+    startY = (height - totalTextH) / 2;
+  }
 
   // Apply text shadow if present
   const shadowProps = parseTextShadow(shadow);

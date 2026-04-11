@@ -2,7 +2,14 @@ import { Hono } from "hono";
 import { db, schema } from "../db/client";
 import { eq, and } from "drizzle-orm";
 import { newId } from "../lib/nanoid";
-import { getComfyConfig, setComfyConfig, analyzeWorkflow, testConnection } from "../lib/comfyuiClient";
+import {
+  getComfyConfig,
+  setComfyConfig,
+  analyzeWorkflow,
+  testConnection,
+  getComfyDisabledWorkflowIds,
+  setComfyDisabledWorkflowIds,
+} from "../lib/comfyuiClient";
 
 const app = new Hono();
 
@@ -44,10 +51,12 @@ app.post("/plugins/comfyui/analyze-workflow", async (c) => {
 
 // List saved workflows
 app.get("/plugins/comfyui/workflows", async (c) => {
+  const disabledIds = await getComfyDisabledWorkflowIds();
   const rows = await db.select().from(schema.workflows)
     .where(eq(schema.workflows.pluginId, "comfyui"));
   return c.json(rows.map((r) => ({
     ...r,
+    enabled: !disabledIds.has(r.id),
     workflowJson: undefined, // Don't send full JSON in list
   })));
 });
@@ -55,9 +64,10 @@ app.get("/plugins/comfyui/workflows", async (c) => {
 // Get a specific workflow (with JSON)
 app.get("/plugins/comfyui/workflows/:id", async (c) => {
   const id = c.req.param("id");
+  const disabledIds = await getComfyDisabledWorkflowIds();
   const [row] = await db.select().from(schema.workflows).where(eq(schema.workflows.id, id));
   if (!row) return c.json({ error: "Not found" }, 404);
-  return c.json(row);
+  return c.json({ ...row, enabled: !disabledIds.has(row.id) });
 });
 
 // Create workflow
@@ -82,15 +92,19 @@ app.post("/plugins/comfyui/workflows", async (c) => {
     promptNodeId: body.promptNodeId || analysis?.promptNodeId || null,
     outputNodeId: body.outputNodeId || analysis?.outputNodeId || null,
     imageInputNodeId: body.imageInputNodeId || analysis?.imageInputNodeId || null,
+    audioInputNodeId: body.audioInputNodeId || analysis?.audioInputNodeId || null,
+    voiceInputNodeId: body.voiceInputNodeId || analysis?.voiceInputNodeId || null,
+    defaultVoiceFile: body.defaultVoiceFile || null,
     defaultCfg: body.defaultCfg ?? analysis?.cfg ?? null,
     postfix: body.postfix || "",
+    overrideBaseUrl: body.overrideBaseUrl || null,
     isDefault: body.isDefault ? 1 : 0,
     createdAt: now,
     updatedAt: now,
   });
 
   const [created] = await db.select().from(schema.workflows).where(eq(schema.workflows.id, id));
-  return c.json(created, 201);
+  return c.json({ ...created, enabled: true }, 201);
 });
 
 // Update workflow
@@ -100,20 +114,31 @@ app.put("/plugins/comfyui/workflows/:id", async (c) => {
   const updates: Record<string, unknown> = { updatedAt: new Date().toISOString() };
 
   for (const key of ["name", "description", "workflowType", "workflowJson", "promptNodeId", "outputNodeId",
-    "imageInputNodeId", "defaultCfg", "postfix"]) {
+    "imageInputNodeId", "audioInputNodeId", "voiceInputNodeId", "defaultVoiceFile", "defaultCfg", "postfix", "overrideBaseUrl"]) {
     if (body[key] !== undefined) updates[key] = body[key];
   }
   if (body.isDefault !== undefined) updates.isDefault = body.isDefault ? 1 : 0;
 
   await db.update(schema.workflows).set(updates).where(eq(schema.workflows.id, id));
+  if (body.enabled !== undefined) {
+    const disabledIds = await getComfyDisabledWorkflowIds();
+    if (body.enabled) disabledIds.delete(id);
+    else disabledIds.add(id);
+    await setComfyDisabledWorkflowIds(Array.from(disabledIds));
+  }
   const [row] = await db.select().from(schema.workflows).where(eq(schema.workflows.id, id));
-  return c.json(row);
+  const disabledIds = await getComfyDisabledWorkflowIds();
+  return c.json({ ...row, enabled: !disabledIds.has(id) });
 });
 
 // Delete workflow
 app.delete("/plugins/comfyui/workflows/:id", async (c) => {
   const id = c.req.param("id");
   await db.delete(schema.workflows).where(eq(schema.workflows.id, id));
+  const disabledIds = await getComfyDisabledWorkflowIds();
+  if (disabledIds.delete(id)) {
+    await setComfyDisabledWorkflowIds(Array.from(disabledIds));
+  }
   return c.json({ success: true });
 });
 

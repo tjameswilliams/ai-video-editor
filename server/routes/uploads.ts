@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, statSync, createReadStream } from "fs";
 import { writeFile, readFile } from "fs/promises";
 import { Readable } from "stream";
 import { getUploadsDir } from "../lib/config";
+import { db, schema } from "../db/client";
 
 function ensureUploadsDir(): string {
   const uploadsDir = getUploadsDir();
@@ -34,7 +35,32 @@ app.post("/uploads", async (c) => {
   const filePath = resolve(ensureUploadsDir(), storedName);
 
   const arrayBuffer = await file.arrayBuffer();
-  await writeFile(filePath, Buffer.from(arrayBuffer));
+  const buffer = Buffer.from(arrayBuffer);
+  await writeFile(filePath, buffer);
+
+  // Track as an asset if projectId is provided
+  const projectId = formData.get("projectId") as string | null;
+  if (projectId) {
+    const isImage = /\.(png|jpg|jpeg|gif|webp|svg|bmp|tiff)$/i.test(file.name);
+    const isVideo = /\.(mp4|mov|webm|mkv|avi)$/i.test(file.name);
+    const isAudio = /\.(wav|mp3|ogg|flac|aac|m4a)$/i.test(file.name);
+    const assetType = isImage ? "image" : isVideo ? "video" : isAudio ? "audio" : null;
+
+    if (assetType) {
+      const now = new Date().toISOString();
+      await db.insert(schema.assets).values({
+        id: newId(),
+        projectId,
+        type: assetType,
+        filePath: storedName,
+        fileName: file.name,
+        generationTool: "user_upload",
+        fileSize: buffer.length,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+  }
 
   return c.json({ url: `/api/uploads/${storedName}`, name: file.name });
 });

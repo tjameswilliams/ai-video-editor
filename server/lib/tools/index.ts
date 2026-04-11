@@ -11,6 +11,7 @@ import { transcriptionTools } from "./transcription";
 import { transitionTools } from "./transitionOps";
 import { sceneAnalysisTools } from "./sceneAnalysis";
 import { planningTools } from "./planning";
+import { assetTools } from "./assets";
 
 const toolRegistry: Record<string, ToolHandler> = {
   ...queryTools,
@@ -25,6 +26,7 @@ const toolRegistry: Record<string, ToolHandler> = {
   ...transitionTools,
   ...sceneAnalysisTools,
   ...planningTools,
+  ...assetTools,
 };
 
 export function getRegisteredToolNames(): string[] {

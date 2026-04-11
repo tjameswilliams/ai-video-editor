@@ -4,6 +4,7 @@ import { SidebarPane } from "./components/sidebar/SidebarPane";
 import { EditorPane } from "./components/editor/EditorPane";
 import { ChatPane } from "./components/chat/ChatPane";
 import { SettingsModal } from "./components/SettingsModal";
+import { ExportDialog } from "./components/ExportDialog";
 
 export default function App() {
   const project = useStore((s) => s.project);
@@ -11,6 +12,7 @@ export default function App() {
   const projects = useStore((s) => s.projects);
   const loadProject = useStore((s) => s.loadProject);
   const showSettings = useStore((s) => s.showSettings);
+  const showExportDialog = useStore((s) => s.showExportDialog);
   const loadSettings = useStore((s) => s.loadSettings);
   const initializedRef = useRef(false);
 
@@ -18,8 +20,11 @@ export default function App() {
   const [chatWidth, setChatWidth] = useState(380);
   const dragging = useRef<{ target: "sidebar" | "chat"; startX: number; startW: number } | null>(null);
 
+  const loadFolders = useStore((s) => s.loadFolders);
+
   useEffect(() => {
     loadProjects();
+    loadFolders();
     loadSettings();
   }, []);
 
@@ -114,6 +119,7 @@ export default function App() {
       </div>
 
       {showSettings && <SettingsModal />}
+      {showExportDialog && <ExportDialog />}
     </div>
   );
 }

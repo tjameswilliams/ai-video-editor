@@ -3,15 +3,18 @@ import type {
   VideoGeneratorPlugin,
   ImageGeneratorPlugin,
   AudioGeneratorPlugin,
+  TTSGeneratorPlugin,
 } from "./types";
 
 class PluginRegistry {
   private videoGenerators = new Map<string, VideoGeneratorPlugin>();
   private imageGenerators = new Map<string, ImageGeneratorPlugin>();
   private audioGenerators = new Map<string, AudioGeneratorPlugin>();
+  private ttsGenerators = new Map<string, TTSGeneratorPlugin>();
   private defaultVideoGenerator: string | null = null;
   private defaultImageGenerator: string | null = null;
   private defaultAudioGenerator: string | null = null;
+  private defaultTTSGenerator: string | null = null;
 
   registerVideoGenerator(plugin: VideoGeneratorPlugin): void {
     this.videoGenerators.set(plugin.manifest.id, plugin);
@@ -26,6 +29,11 @@ class PluginRegistry {
   registerAudioGenerator(plugin: AudioGeneratorPlugin): void {
     this.audioGenerators.set(plugin.manifest.id, plugin);
     if (!this.defaultAudioGenerator) this.defaultAudioGenerator = plugin.manifest.id;
+  }
+
+  registerTTSGenerator(plugin: TTSGeneratorPlugin): void {
+    this.ttsGenerators.set(plugin.manifest.id, plugin);
+    if (!this.defaultTTSGenerator) this.defaultTTSGenerator = plugin.manifest.id;
   }
 
   getVideoGenerator(id?: string): VideoGeneratorPlugin | null {
@@ -46,11 +54,18 @@ class PluginRegistry {
     return null;
   }
 
+  getTTSGenerator(id?: string): TTSGeneratorPlugin | null {
+    if (id) return this.ttsGenerators.get(id) || null;
+    if (this.defaultTTSGenerator) return this.ttsGenerators.get(this.defaultTTSGenerator) || null;
+    return null;
+  }
+
   listPlugins(): PluginManifest[] {
     const all: PluginManifest[] = [];
     for (const p of this.videoGenerators.values()) all.push(p.manifest);
     for (const p of this.imageGenerators.values()) all.push(p.manifest);
     for (const p of this.audioGenerators.values()) all.push(p.manifest);
+    for (const p of this.ttsGenerators.values()) all.push(p.manifest);
     return all;
   }
 
@@ -65,14 +80,17 @@ export const pluginRegistry = new PluginRegistry();
 import { ComfyUIVideoPlugin } from "./comfyui-video";
 import { ComfyUIImagePlugin } from "./comfyui-image";
 import { ComfyUIAudioPlugin } from "./comfyui-audio";
+import { ComfyUITTSPlugin } from "./comfyui-tts";
 import { NanoBananaPlugin } from "./nano-banana";
 
 const videoPlugin = new ComfyUIVideoPlugin();
 const imagePlugin = new ComfyUIImagePlugin();
 const audioPlugin = new ComfyUIAudioPlugin();
+const ttsPlugin = new ComfyUITTSPlugin();
 const nanoBananaPlugin = new NanoBananaPlugin();
 
 pluginRegistry.registerVideoGenerator(videoPlugin);
 pluginRegistry.registerImageGenerator(imagePlugin);
 pluginRegistry.registerAudioGenerator(audioPlugin);
+pluginRegistry.registerTTSGenerator(ttsPlugin);
 pluginRegistry.registerImageGenerator(nanoBananaPlugin);

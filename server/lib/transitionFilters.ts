@@ -78,8 +78,15 @@ export function buildTransitionPipeline(
       const offset = accumulatedDuration - dur;
       const outLabel = `vxf${i}`;
 
+      // Normalize both inputs' timebases so xfade doesn't error on mismatch
+      // (e.g. after a concat+settb=AVTB the timebase is 1/1000000, but fps=30 clips have 1/30)
+      const tbA = `vtbA${i}`;
+      const tbB = `vtbB${i}`;
+      filterParts.push(`[${currentLabel}]settb=AVTB[${tbA}]`);
+      filterParts.push(`[${clips[i].label}]settb=AVTB[${tbB}]`);
+
       filterParts.push(
-        `[${currentLabel}][${clips[i].label}]xfade=transition=${xfadeType}:duration=${dur.toFixed(3)}:offset=${offset.toFixed(3)}[${outLabel}]`
+        `[${tbA}][${tbB}]xfade=transition=${xfadeType}:duration=${dur.toFixed(3)}:offset=${offset.toFixed(3)}[${outLabel}]`
       );
 
       currentLabel = outLabel;

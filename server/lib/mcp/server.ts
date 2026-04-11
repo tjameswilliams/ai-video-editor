@@ -30,11 +30,13 @@ const exposedTools = [
   "rename_track",
   "reorder_tracks",
   "set_track_volume",
+  "set_track_enabled",
   "set_track_mute",
   "set_track_visibility",
   "extract_audio",
   "generate_video",
   "generate_image",
+  "generate_tts",
   "generate_audio",
   "run_fflf_workflow",
   "compose_and_export",
@@ -65,6 +67,7 @@ const exposedTools = [
   "set_clip_lock",
   "set_clip_speed",
   "set_clip_fade",
+  "set_clip_chroma_key",
 ];
 
 const projectIdProp = {
@@ -200,8 +203,16 @@ const toolSchemas: Record<string, { description: string; inputSchema: Record<str
       required: ["track_id", "volume"],
     },
   },
+  set_track_enabled: {
+    description: "Enable or disable a track (mute + hide in one call).",
+    inputSchema: {
+      type: "object",
+      properties: { track_id: { type: "string" }, enabled: { type: "boolean" }, ...projectIdProp },
+      required: ["track_id", "enabled"],
+    },
+  },
   set_track_mute: {
-    description: "Mute or unmute a track.",
+    description: "Mute or unmute a track's audio only.",
     inputSchema: {
       type: "object",
       properties: { track_id: { type: "string" }, muted: { type: "boolean" }, ...projectIdProp },
@@ -225,10 +236,10 @@ const toolSchemas: Record<string, { description: string; inputSchema: Record<str
     },
   },
   generate_video: {
-    description: "Generate a video using the configured generation plugin.",
+    description: "Generate a video using the configured generation plugin. Supports T2V, I2V, and IA2V (image+audio to video). For IA2V you MUST also pass `audio_duration` (seconds) — ComfyUI does not auto-derive video length from the audio file; the workflow uses audio_duration to clip the audio and derive frame count.",
     inputSchema: {
       type: "object",
-      properties: { prompt: { type: "string" }, width: { type: "number" }, height: { type: "number" }, frames: { type: "number" }, ...projectIdProp },
+      properties: { prompt: { type: "string" }, width: { type: "number" }, height: { type: "number" }, frames: { type: "number" }, source_clip_id: { type: "string" }, start_frame: { type: "string" }, source_audio: { type: "string" }, source_audio_clip_id: { type: "string" }, audio_duration: { type: "number", description: "Required for IA2V — duration in seconds of the source audio to drive the video." }, ...projectIdProp },
       required: ["prompt"],
     },
   },
@@ -238,6 +249,14 @@ const toolSchemas: Record<string, { description: string; inputSchema: Record<str
       type: "object",
       properties: { prompt: { type: "string" }, width: { type: "number" }, height: { type: "number" }, ...projectIdProp },
       required: ["prompt"],
+    },
+  },
+  generate_tts: {
+    description: "Generate speech from text using a TTS workflow with voice cloning.",
+    inputSchema: {
+      type: "object",
+      properties: { text: { type: "string" }, voice_file: { type: "string" }, ...projectIdProp },
+      required: ["text"],
     },
   },
   generate_audio: {
@@ -257,10 +276,10 @@ const toolSchemas: Record<string, { description: string; inputSchema: Record<str
     },
   },
   compose_and_export: {
-    description: "Render timeline to output video file.",
+    description: "Render timeline to output video file with optional resolution and quality overrides.",
     inputSchema: {
       type: "object",
-      properties: { format: { type: "string" }, quality: { type: "string" }, ...projectIdProp },
+      properties: { format: { type: "string" }, quality: { type: "string" }, resolution: { type: "string" }, ...projectIdProp },
     },
   },
   add_marker: {

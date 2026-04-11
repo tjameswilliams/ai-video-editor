@@ -37,7 +37,7 @@ export class ComfyUIAudioPlugin implements AudioGeneratorPlugin {
 
   async generateAudio(params: AudioGenerationParams): Promise<GenerationResult> {
     const config = await getComfyConfig();
-    const baseUrl = config.baseUrl || "http://localhost:8188";
+    const defaultBaseUrl = config.baseUrl || "http://localhost:8188";
 
     const workflow = await resolveWorkflow("comfyui", "t2m", params.workflowId);
 
@@ -48,6 +48,7 @@ export class ComfyUIAudioPlugin implements AudioGeneratorPlugin {
       return { success: false, error: "Workflow has no JSON" };
     }
 
+    const baseUrl = workflow.overrideBaseUrl || defaultBaseUrl;
     const result = await executeWorkflow(baseUrl, workflow.workflowJson, {
       prompt: params.prompt,
       tags: params.tags,

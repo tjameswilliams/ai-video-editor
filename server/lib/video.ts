@@ -206,6 +206,8 @@ export interface OverlaySpec {
   enterDuration: number;
   exitDuration: number;
   filePath?: string;
+  trackOrder?: number; // z-order position of the graphics track this overlay belongs to
+  overlayOrder?: number; // z-order within the track (lower = background, higher = foreground)
 }
 
 /**
@@ -322,22 +324,39 @@ function buildSpeedRampExpr(rawDur: number, speed: number, rampIn: number, rampO
   return expr;
 }
 
+export interface VideoClipSpec {
+  filePath: string;
+  offset: number;
+  trimStart: number;
+  trimEnd: number;
+  duration: number;
+  speed?: number;
+  speedRampIn?: number;
+  speedRampOut?: number;
+  fadeIn?: number;
+  fadeOut?: number;
+  chromaKeyEnabled?: boolean;
+  chromaKeyColor?: string;
+  chromaKeySimilarity?: number;
+  chromaKeyBlend?: number;
+  // Canvas position & size (percentage-based, 0-100)
+  canvasX?: number;     // center X, default 50
+  canvasY?: number;     // center Y, default 50
+  canvasWidth?: number;  // width %, default 100
+  canvasHeight?: number; // height %, default 100
+}
+
+export interface VideoTrackSpec {
+  trackOrder: number;
+  clips: VideoClipSpec[];
+  transitions?: Array<{ clipAIndex: number; clipBIndex: number; type: string; duration: number }>;
+}
+
 export interface TimelineComposition {
   resolution: { width: number; height: number };
   frameRate: number;
   duration: number;
-  videoClips: Array<{
-    filePath: string;
-    offset: number;
-    trimStart: number;
-    trimEnd: number;
-    duration: number;
-    speed?: number;
-    speedRampIn?: number;
-    speedRampOut?: number;
-    fadeIn?: number;
-    fadeOut?: number;
-  }>;
+  videoClips: VideoClipSpec[];
   audioClips: Array<{
     filePath: string;
     offset: number;
@@ -359,6 +378,9 @@ export interface TimelineComposition {
     type: string;
     duration: number;
   }>;
+  videoTracks?: VideoTrackSpec[];
+  crf?: number;
+  format?: string;
 }
 
 /**
@@ -450,6 +472,199 @@ function buildAudioSpeedRampFilters(
   return segLabels;
 }
 
+/**
+ * Build the FFmpeg video filter chain for a single clip.
+ * Returns the effective duration after speed/ramp processing.
+ */
+/**
+ * Build the FFmpeg video filter chain for a single clip.
+ * Pushes filter strings into filterParts array. For custom canvas positioning,
+ * uses overlay on a transparent canvas (supports negative x/y for partial offscreen).
+ */
+function buildClipFilter(
+  clip: VideoClipSpec,
+  inputIdx: number,
+  label: string,
+  resolution: { width: number; height: number },
+  frameRate: number,
+  forceAlpha: boolean = false,
+  filterParts?: string[],
+): { filter: string; effectiveDur: number } {
+  const speed = clip.speed || 1;
+  const ri = clip.speedRampIn || 0;
+  const ro = clip.speedRampOut || 0;
+  const rawDur = clip.trimEnd - clip.trimStart;
+  const effectiveDur = computeEffectiveDuration(rawDur, speed, ri, ro);
+
+  let vFilter = `[${inputIdx}:v]trim=start=${clip.trimStart}:end=${clip.trimEnd},setpts=PTS-STARTPTS`;
+
+  // Speed adjustment (with optional ramps)
+  if (speed !== 1) {
+    if (ri > 0 || ro > 0) {
+      vFilter += `,setpts=${buildSpeedRampExpr(rawDur, speed, ri, ro)}`;
+    } else {
+      vFilter += `,setpts=PTS/${speed}`;
+    }
+  }
+
+  // Chroma key: use yuva420p to preserve alpha, otherwise yuv420p
+  const hasChromaKey = clip.chromaKeyEnabled;
+  // Custom canvas positioning: non-default means clip doesn't fill the whole frame
+  const canvasX = clip.canvasX ?? 50;
+  const canvasY = clip.canvasY ?? 50;
+  const canvasW = clip.canvasWidth ?? 100;
+  const canvasH = clip.canvasHeight ?? 100;
+  const hasCustomCanvas = canvasW !== 100 || canvasH !== 100 || canvasX !== 50 || canvasY !== 50;
+  // Clips with custom positioning, chroma key, or in a track that needs alpha need yuva420p
+  const needsAlpha = hasChromaKey || hasCustomCanvas || forceAlpha;
+
+  if (needsAlpha) {
+    vFilter += `,format=yuva420p`;
+  } else {
+    vFilter += `,format=yuv420p`;
+  }
+
+  if (hasChromaKey) {
+    const ckColor = (clip.chromaKeyColor || "#00ff00").replace("#", "0x");
+    const ckSim = clip.chromaKeySimilarity ?? 0.3;
+    const ckBlend = clip.chromaKeyBlend ?? 0.05;
+    vFilter += `,chromakey=color=${ckColor}:similarity=${ckSim}:blend=${ckBlend}`;
+  }
+
+  if (hasCustomCanvas && filterParts) {
+    // Custom canvas positioning: scale to target size, then use overlay filter
+    // to position on a transparent canvas. overlay supports negative x/y for
+    // partial offscreen placement, matching CSS overflow:hidden in the preview.
+    // Force even dimensions and use max(target,iw/ih) in pad to handle rounding.
+    const targetW = Math.round(resolution.width * canvasW / 100) & ~1;
+    const targetH = Math.round(resolution.height * canvasH / 100) & ~1;
+    vFilter += `,scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:force_divisible_by=2`;
+    vFilter += `,pad=max(${targetW}\\,iw):max(${targetH}\\,ih):(ow-iw)/2:(oh-ih)/2:color=black@0`;
+    vFilter += `,fps=${frameRate}`;
+
+    // Apply fades before overlay
+    if (clip.fadeIn && clip.fadeIn > 0) {
+      vFilter += `,fade=t=in:st=0:d=${clip.fadeIn}:alpha=1`;
+    }
+    if (clip.fadeOut && clip.fadeOut > 0) {
+      vFilter += `,fade=t=out:st=${Math.max(0, effectiveDur - clip.fadeOut)}:d=${clip.fadeOut}:alpha=1`;
+    }
+
+    const clipLabel = `${label}_clip`;
+    vFilter += `[${clipLabel}]`;
+    filterParts.push(vFilter);
+
+    // Create transparent canvas at output resolution (exact clip duration)
+    const canvasBgLabel = `${label}_bg`;
+    filterParts.push(
+      `color=black@0:s=${resolution.width}x${resolution.height}:r=${frameRate}:d=${effectiveDur.toFixed(4)},format=yuva420p[${canvasBgLabel}]`
+    );
+
+    // Overlay clip onto canvas — negative x/y clips the video at frame edges.
+    // shortest=1 ensures output matches the clip duration exactly.
+    const posX = Math.round(resolution.width * canvasX / 100 - targetW / 2);
+    const posY = Math.round(resolution.height * canvasY / 100 - targetH / 2);
+    filterParts.push(
+      `[${canvasBgLabel}][${clipLabel}]overlay=${posX}:${posY}:format=auto:eof_action=pass:shortest=1[${label}]`
+    );
+
+    return { filter: "", effectiveDur };
+  }
+
+  // Default path: scale to full output resolution
+  vFilter += `,scale=${resolution.width}:${resolution.height}:force_original_aspect_ratio=decrease:force_divisible_by=2`;
+
+  if (needsAlpha) {
+    vFilter += `,pad=max(${resolution.width}\\,iw):max(${resolution.height}\\,ih):(ow-iw)/2:(oh-ih)/2:color=black@0`;
+  } else {
+    vFilter += `,pad=max(${resolution.width}\\,iw):max(${resolution.height}\\,ih):(ow-iw)/2:(oh-ih)/2`;
+  }
+
+  vFilter += `,fps=${frameRate}`;
+
+  // Video fade in/out (use alpha fade for clips with transparency)
+  if (clip.fadeIn && clip.fadeIn > 0) {
+    vFilter += needsAlpha
+      ? `,fade=t=in:st=0:d=${clip.fadeIn}:alpha=1`
+      : `,fade=t=in:st=0:d=${clip.fadeIn}`;
+  }
+  if (clip.fadeOut && clip.fadeOut > 0) {
+    vFilter += needsAlpha
+      ? `,fade=t=out:st=${Math.max(0, effectiveDur - clip.fadeOut)}:d=${clip.fadeOut}:alpha=1`
+      : `,fade=t=out:st=${Math.max(0, effectiveDur - clip.fadeOut)}:d=${clip.fadeOut}`;
+  }
+
+  vFilter += `[${label}]`;
+  return { filter: vFilter, effectiveDur };
+}
+
+/**
+ * Build filters for a single track's clips: per-clip processing, then concat with gap padding.
+ * Returns the concatenated track label and effective durations per clip.
+ */
+async function buildTrackFilters(
+  clips: VideoClipSpec[],
+  transitions: Array<{ clipAIndex: number; clipBIndex: number; type: string; duration: number }>,
+  filterParts: string[],
+  startInputIdx: number,
+  trackPrefix: string,
+  outputLabel: string,
+  resolution: { width: number; height: number },
+  frameRate: number,
+  hasAlpha: boolean,
+): Promise<{ inputCount: number; effectiveDurs: number[] }> {
+  const videoOutputs: string[] = [];
+  const effectiveDurs: number[] = [];
+
+  for (let i = 0; i < clips.length; i++) {
+    const clip = clips[i];
+    const label = `${trackPrefix}v${i}`;
+    const { filter, effectiveDur } = buildClipFilter(clip, startInputIdx + i, label, resolution, frameRate, hasAlpha, filterParts);
+    effectiveDurs.push(effectiveDur);
+    if (filter) filterParts.push(filter);
+    videoOutputs.push(`[${label}]`);
+  }
+
+  // Use transition pipeline if transitions exist
+  if (transitions.length > 0 && videoOutputs.length > 1) {
+    const { buildTransitionPipeline } = await import("./transitionFilters");
+    const clipInfos = clips.map((c, i) => ({
+      label: `${trackPrefix}v${i}`,
+      effectiveDuration: effectiveDurs[i],
+    }));
+    const pipeline = buildTransitionPipeline(clipInfos, transitions);
+    filterParts.push(...pipeline.filterParts);
+    if (pipeline.finalLabel !== outputLabel) {
+      filterParts.push(`[${pipeline.finalLabel}]copy[${outputLabel}]`);
+    }
+  } else if (videoOutputs.length > 1) {
+    // Concat with gap padding
+    const concatParts: string[] = [];
+    let concatPos = 0;
+    let gapIdx = 0;
+    const fmt = hasAlpha ? "yuva420p" : "yuv420p";
+    const gapColor = hasAlpha ? "black@0" : "black";
+    for (let i = 0; i < clips.length; i++) {
+      const gap = clips[i].offset - concatPos;
+      if (gap > 0.01) {
+        const gapLabel = `${trackPrefix}gap${gapIdx++}`;
+        filterParts.push(
+          `color=c=${gapColor}:s=${resolution.width}x${resolution.height}:r=${frameRate}:d=${gap.toFixed(4)},format=${fmt}[${gapLabel}]`
+        );
+        concatParts.push(`[${gapLabel}]`);
+        concatPos += gap;
+      }
+      concatParts.push(videoOutputs[i]);
+      concatPos += effectiveDurs[i];
+    }
+    filterParts.push(`${concatParts.join("")}concat=n=${concatParts.length}:v=1:a=0[${outputLabel}]`);
+  } else if (videoOutputs.length === 1) {
+    filterParts.push(`${videoOutputs[0]}copy[${outputLabel}]`);
+  }
+
+  return { inputCount: clips.length, effectiveDurs };
+}
+
 export async function composeTimeline(
   composition: TimelineComposition,
   outputPath: string,
@@ -458,30 +673,44 @@ export async function composeTimeline(
   const { resolution, frameRate, videoClips, audioClips } = composition;
   const args: string[] = [];
 
-  // Add inputs
-  for (const clip of videoClips) {
-    args.push("-i", clip.filePath);
+  // Determine if we're using multi-track mode
+  const videoTracks = composition.videoTracks;
+  const isMultiTrack = videoTracks && videoTracks.length > 0;
+
+  // Collect all video clips for input ordering
+  const allVideoClips: VideoClipSpec[] = [];
+  if (isMultiTrack) {
+    // Sort tracks: highest order first (background), lowest order last (foreground)
+    const sortedTracks = [...videoTracks].sort((a, b) => b.trackOrder - a.trackOrder);
+    for (const track of sortedTracks) {
+      allVideoClips.push(...track.clips);
+    }
+  } else {
+    allVideoClips.push(...videoClips);
   }
-  for (const clip of audioClips) {
+
+  // Add video inputs first; audio inputs are added later after overlay inputs
+  // so that inputIdx stays correct for all dynamically-added inputs.
+  for (const clip of allVideoClips) {
     args.push("-i", clip.filePath);
   }
 
-  if (videoClips.length === 0 && audioClips.length === 0) {
+  if (allVideoClips.length === 0 && audioClips.length === 0) {
     return { success: false, error: "No clips to compose" };
   }
 
   // For single video clip with no audio, overlays, or transitions — simple fast path
   const hasOverlays = (composition.overlays || []).length > 0;
   const hasTransitions = (composition.transitions || []).length > 0;
-  if (videoClips.length === 1 && audioClips.length === 0 && !hasOverlays && !hasTransitions) {
+  if (!isMultiTrack && videoClips.length === 1 && audioClips.length === 0 && !hasOverlays && !hasTransitions && !videoClips[0].chromaKeyEnabled) {
     const vc = videoClips[0];
     const simpleArgs = [
       "-i", vc.filePath,
       "-ss", vc.trimStart.toString(),
       "-t", (vc.trimEnd - vc.trimStart).toString(),
-      "-vf", `scale=${resolution.width}:${resolution.height}:force_original_aspect_ratio=decrease,pad=${resolution.width}:${resolution.height}:(ow-iw)/2:(oh-ih)/2`,
+      "-vf", `scale=${resolution.width}:${resolution.height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=max(${resolution.width}\\,iw):max(${resolution.height}\\,ih):(ow-iw)/2:(oh-ih)/2`,
       "-r", frameRate.toString(),
-      "-c:v", "libx264", "-preset", "medium", "-crf", "23",
+      "-c:v", "libx264", "-preset", "medium", "-crf", String(composition.crf ?? 23),
       outputPath,
     ];
     if (onProgress) {
@@ -490,91 +719,207 @@ export async function composeTimeline(
     return runFFmpeg(simpleArgs);
   }
 
-  // Build filter complex for multi-clip composition
+  // Build filter complex
   const filterParts: string[] = [];
-  const videoOutputs: string[] = [];
-  const videoEffectiveDurs: number[] = [];
   let inputIdx = 0;
+  let videoFinalLabel = "";
+  const videoEffectiveDurs: number[] = [];
+  let overlayTempFilesForCleanup: string[] = [];
 
-  for (let i = 0; i < videoClips.length; i++) {
-    const clip = videoClips[i];
-    const label = `v${i}`;
-    const speed = clip.speed || 1;
-    const ri = clip.speedRampIn || 0;
-    const ro = clip.speedRampOut || 0;
-    const rawDur = clip.trimEnd - clip.trimStart;
-    const effectiveDur = computeEffectiveDuration(rawDur, speed, ri, ro);
-    videoEffectiveDurs.push(effectiveDur);
+  if (isMultiTrack) {
+    // Multi-track compositing with z-order aware overlay interleaving.
+    // Build a unified layer list: video tracks + graphics overlay groups, sorted by track order.
+    // Highest order (bottom of timeline) = background, lowest order (top) = foreground.
 
-    let vFilter = `[${inputIdx}:v]trim=start=${clip.trimStart}:end=${clip.trimEnd},setpts=PTS-STARTPTS`;
+    type Layer = { type: "video"; trackOrder: number; track: VideoTrackSpec }
+      | { type: "graphics"; trackOrder: number; overlays: OverlaySpec[] };
 
-    // Speed adjustment (with optional ramps)
-    if (speed !== 1) {
-      if (ri > 0 || ro > 0) {
-        vFilter += `,setpts=${buildSpeedRampExpr(rawDur, speed, ri, ro)}`;
-      } else {
-        vFilter += `,setpts=PTS/${speed}`;
+    const layers: Layer[] = [];
+    for (const track of videoTracks) {
+      layers.push({ type: "video", trackOrder: track.trackOrder, track });
+    }
+    // Group overlays by their trackOrder
+    const overlaySpecs = composition.overlays || [];
+    const overlaysByTrack = new Map<number, OverlaySpec[]>();
+    for (const o of overlaySpecs) {
+      const order = o.trackOrder ?? -1; // -1 = legacy overlay without track order, render on top
+      if (!overlaysByTrack.has(order)) overlaysByTrack.set(order, []);
+      overlaysByTrack.get(order)!.push(o);
+    }
+    for (const [order, ovs] of overlaysByTrack) {
+      // Sort overlays within track by overlayOrder (lower = background, higher = foreground)
+      ovs.sort((a, b) => (a.overlayOrder ?? 0) - (b.overlayOrder ?? 0));
+      layers.push({ type: "graphics", trackOrder: order, overlays: ovs });
+    }
+
+    // Sort: highest trackOrder first (background), lowest last (foreground)
+    layers.sort((a, b) => b.trackOrder - a.trackOrder);
+
+    // Phase 1: Build video track streams
+    const videoTrackLabels = new Map<number, string>(); // trackOrder → label
+    let vtIdx = 0;
+    for (const layer of layers) {
+      if (layer.type !== "video") continue;
+      const trackPrefix = `t${vtIdx}_`;
+      const trackLabel = `vtrack${vtIdx}`;
+      const hasAnyAlpha = layer.track.clips.some(c => c.chromaKeyEnabled || (c.canvasWidth ?? 100) !== 100 || (c.canvasHeight ?? 100) !== 100 || (c.canvasX ?? 50) !== 50 || (c.canvasY ?? 50) !== 50);
+      const trackTransitions = layer.track.transitions || [];
+
+      const result = await buildTrackFilters(
+        layer.track.clips, trackTransitions, filterParts, inputIdx,
+        trackPrefix, trackLabel, resolution, frameRate, hasAnyAlpha,
+      );
+      inputIdx += result.inputCount;
+      if (vtIdx === 0) videoEffectiveDurs.push(...result.effectiveDurs);
+      videoTrackLabels.set(layer.trackOrder, trackLabel);
+      vtIdx++;
+    }
+
+    // Phase 2: Composite all layers in z-order (background → foreground)
+    // Compute total duration across all video tracks for the base canvas
+    let maxDuration = 10;
+    for (const layer of layers) {
+      if (layer.type === "video") {
+        for (const c of layer.track.clips) {
+          const end = (c.offset || 0) + computeEffectiveDuration(
+            c.trimEnd - c.trimStart, c.speed || 1, c.speedRampIn || 0, c.speedRampOut || 0
+          );
+          if (end > maxDuration) maxDuration = end;
+        }
+      }
+      if (layer.type === "graphics") {
+        for (const o of layer.overlays) {
+          if (o.endTime > maxDuration) maxDuration = o.endTime;
+        }
       }
     }
-    vFilter += `,format=yuv420p`;
-    vFilter += `,scale=${resolution.width}:${resolution.height}:force_original_aspect_ratio=decrease`;
-    vFilter += `,pad=${resolution.width}:${resolution.height}:(ow-iw)/2:(oh-ih)/2`;
-    vFilter += `,fps=${frameRate}`;
-    // Video fade in/out
-    if (clip.fadeIn && clip.fadeIn > 0) {
-      vFilter += `,fade=t=in:st=0:d=${clip.fadeIn}`;
-    }
-    if (clip.fadeOut && clip.fadeOut > 0) {
-      vFilter += `,fade=t=out:st=${Math.max(0, effectiveDur - clip.fadeOut)}:d=${clip.fadeOut}`;
-    }
-    vFilter += `[${label}]`;
-    filterParts.push(vFilter);
-    videoOutputs.push(`[${label}]`);
-    inputIdx++;
-  }
 
-  // Use transition pipeline if transitions exist, otherwise simple concat
-  const videoTransitions = composition.transitions || [];
-  if (videoTransitions.length > 0 && videoOutputs.length > 1) {
-    const { buildTransitionPipeline } = await import("./transitionFilters");
-    const clipInfos = videoClips.map((c, i) => ({
-      label: `v${i}`,
-      effectiveDuration: computeEffectiveDuration(
-        c.trimEnd - c.trimStart, c.speed || 1, c.speedRampIn || 0, c.speedRampOut || 0
-      ),
-    }));
-    const pipeline = buildTransitionPipeline(clipInfos, videoTransitions);
-    filterParts.push(...pipeline.filterParts);
-    // Rename final label to vout for downstream compatibility
-    if (pipeline.finalLabel !== "vout") {
-      filterParts.push(`[${pipeline.finalLabel}]copy[vout]`);
+    let currentLabel = "";
+    let compositeIdx = 0;
+    let overlayTempFilesMultiTrack: string[] = [];
+
+    // Helper: ensure we have a base canvas to composite onto
+    function ensureBaseCanvas() {
+      if (currentLabel !== "") return;
+      const baseLabel = "vbase";
+      filterParts.push(
+        `color=c=black:s=${resolution.width}x${resolution.height}:r=${frameRate}:d=${maxDuration.toFixed(4)},format=yuv420p[${baseLabel}]`
+      );
+      currentLabel = baseLabel;
     }
-  } else if (videoOutputs.length > 1) {
-    // Insert black padding between clips to match timeline offsets (audio uses
-    // adelay for absolute positioning; video must match or A/V drifts over time)
-    const concatParts: string[] = [];
-    let concatPos = 0;
-    let gapIdx = 0;
+
+    for (let l = 0; l < layers.length; l++) {
+      const layer = layers[l];
+
+      if (layer.type === "video") {
+        const trackLabel = videoTrackLabels.get(layer.trackOrder)!;
+        if (currentLabel === "") {
+          // First (background) layer — use directly as base
+          currentLabel = trackLabel;
+        } else {
+          // Overlay this video track on top
+          const outLabel = `vcomp${compositeIdx++}`;
+          filterParts.push(
+            `[${currentLabel}][${trackLabel}]overlay=0:0:format=auto:eof_action=pass:shortest=0[${outLabel}]`
+          );
+          currentLabel = outLabel;
+        }
+      } else if (layer.type === "graphics" && layer.overlays.length > 0) {
+        // Ensure we have a base to composite graphics onto
+        ensureBaseCanvas();
+
+        // Render graphics overlays at this z-level
+        const { preRenderOverlays } = await import("./overlayCanvas");
+        const { specs: renderedSpecs, tempFiles } = await preRenderOverlays(layer.overlays, resolution);
+        overlayTempFilesMultiTrack.push(...tempFiles);
+
+        const { buildOverlayFilters } = await import("./overlayFilters");
+        const overlayResult = buildOverlayFilters(renderedSpecs, resolution, currentLabel, frameRate);
+
+        for (let i = 0; i < overlayResult.additionalInputs.length; i++) {
+          const input = overlayResult.additionalInputs[i];
+          args.push(...input.options, "-i", input.path);
+        }
+        // Replace placeholders in reverse order so INPUT_10 is replaced before INPUT_1
+        for (let i = overlayResult.additionalInputs.length - 1; i >= 0; i--) {
+          for (let j = 0; j < overlayResult.filterParts.length; j++) {
+            overlayResult.filterParts[j] = overlayResult.filterParts[j].replaceAll(
+              `INPUT_${i + 1}`, String(inputIdx + i)
+            );
+          }
+        }
+        inputIdx += overlayResult.additionalInputs.length;
+
+        filterParts.push(...overlayResult.filterParts);
+        currentLabel = overlayResult.finalLabel;
+      }
+    }
+
+    // Rename final label to vout
+    if (currentLabel && currentLabel !== "vout") {
+      filterParts.push(`[${currentLabel}]copy[vout]`);
+    }
+    videoFinalLabel = "vout";
+
+    // Track overlay temp files for cleanup (stored in outer scope variable)
+    overlayTempFilesForCleanup = overlayTempFilesMultiTrack;
+  } else {
+    // Single-track path (backward compatible)
+    const videoOutputs: string[] = [];
+
     for (let i = 0; i < videoClips.length; i++) {
-      const gap = videoClips[i].offset - concatPos;
-      if (gap > 0.01) {
-        const gapLabel = `vgap${gapIdx++}`;
-        filterParts.push(
-          `color=c=black:s=${resolution.width}x${resolution.height}:r=${frameRate}:d=${gap.toFixed(4)},format=yuv420p[${gapLabel}]`
-        );
-        concatParts.push(`[${gapLabel}]`);
-        concatPos += gap;
-      }
-      concatParts.push(videoOutputs[i]);
-      concatPos += videoEffectiveDurs[i];
+      const clip = videoClips[i];
+      const label = `v${i}`;
+      const { filter, effectiveDur } = buildClipFilter(clip, inputIdx, label, resolution, frameRate, false, filterParts);
+      videoEffectiveDurs.push(effectiveDur);
+      if (filter) filterParts.push(filter);
+      videoOutputs.push(`[${label}]`);
+      inputIdx++;
     }
-    filterParts.push(`${concatParts.join("")}concat=n=${concatParts.length}:v=1:a=0[vout]`);
-  } else if (videoOutputs.length === 1) {
-    filterParts.push(`${videoOutputs[0]}copy[vout]`);
+
+    // Use transition pipeline if transitions exist, otherwise simple concat
+    const videoTransitions = composition.transitions || [];
+    if (videoTransitions.length > 0 && videoOutputs.length > 1) {
+      const { buildTransitionPipeline } = await import("./transitionFilters");
+      const clipInfos = videoClips.map((c, i) => ({
+        label: `v${i}`,
+        effectiveDuration: computeEffectiveDuration(
+          c.trimEnd - c.trimStart, c.speed || 1, c.speedRampIn || 0, c.speedRampOut || 0
+        ),
+      }));
+      const pipeline = buildTransitionPipeline(clipInfos, videoTransitions);
+      filterParts.push(...pipeline.filterParts);
+      if (pipeline.finalLabel !== "vout") {
+        filterParts.push(`[${pipeline.finalLabel}]copy[vout]`);
+      }
+    } else if (videoOutputs.length > 1) {
+      const concatParts: string[] = [];
+      let concatPos = 0;
+      let gapIdx = 0;
+      for (let i = 0; i < videoClips.length; i++) {
+        const gap = videoClips[i].offset - concatPos;
+        if (gap > 0.01) {
+          const gapLabel = `vgap${gapIdx++}`;
+          filterParts.push(
+            `color=c=black:s=${resolution.width}x${resolution.height}:r=${frameRate}:d=${gap.toFixed(4)},format=yuv420p[${gapLabel}]`
+          );
+          concatParts.push(`[${gapLabel}]`);
+          concatPos += gap;
+        }
+        concatParts.push(videoOutputs[i]);
+        concatPos += videoEffectiveDurs[i];
+      }
+      filterParts.push(`${concatParts.join("")}concat=n=${concatParts.length}:v=1:a=0[vout]`);
+    } else if (videoOutputs.length === 1) {
+      filterParts.push(`${videoOutputs[0]}copy[vout]`);
+    }
+
+    videoFinalLabel = videoOutputs.length > 0 ? "vout" : "";
   }
 
   // Compute transition-adjusted audio offsets: each xfade shortens the video
   // output by its duration, so audio adelay must be reduced to stay in sync.
+  const videoTransitions = composition.transitions || [];
   function adjustedAudioOffset(timelineOffset: number): number {
     if (!videoTransitions.length || videoClips.length <= 1) return timelineOffset;
     const transMap = new Map<number, typeof videoTransitions[0]>();
@@ -597,6 +942,11 @@ export async function composeTimeline(
     return Math.max(0, timelineOffset - cumulativeOverlap);
   }
 
+  // Add audio inputs now (after all video + overlay inputs have been added)
+  for (const clip of audioClips) {
+    args.push("-i", clip.filePath);
+  }
+
   const audioOutputs: string[] = [];
   for (let i = 0; i < audioClips.length; i++) {
     const clip = audioClips[i];
@@ -609,20 +959,19 @@ export async function composeTimeline(
     const hasRamp = aSpeed !== 1 && (aRi > 0 || aRo > 0);
     const audioOffset = adjustedAudioOffset(clip.offset);
 
+    // Build the processed audio label (before positioning)
+    const procLabel = `aproc${i}`;
+
     if (hasRamp) {
-      // Split audio into segments for ramp-in, middle, ramp-out
-      // Each segment gets its own atempo chain, then concat
       const segLabels = buildAudioSpeedRampFilters(
         filterParts, inputIdx, i, clip.trimStart, clip.trimEnd, aSpeed, aRi, aRo, clip.preservePitch !== false
       );
-      // Concat segments
       const concatLabel = `ac${i}`;
       if (segLabels.length > 1) {
         filterParts.push(`${segLabels.map(l => `[${l}]`).join("")}concat=n=${segLabels.length}:v=0:a=1[${concatLabel}]`);
       } else {
         filterParts.push(`[${segLabels[0]}]acopy[${concatLabel}]`);
       }
-      // Apply fades, delay, volume on the concatenated result
       let postFilter = `[${concatLabel}]asetpts=PTS-STARTPTS`;
       if (clip.fadeIn && clip.fadeIn > 0) {
         postFilter += `,afade=t=in:st=0:d=${clip.fadeIn}`;
@@ -630,53 +979,62 @@ export async function composeTimeline(
       if (clip.fadeOut && clip.fadeOut > 0) {
         postFilter += `,afade=t=out:st=${Math.max(0, effectiveAudioDur - clip.fadeOut)}:d=${clip.fadeOut}`;
       }
-      postFilter += `,adelay=${Math.round(audioOffset * 1000)}|${Math.round(audioOffset * 1000)}`;
       postFilter += `,volume=${clip.volume}`;
-      postFilter += `[${label}]`;
+      postFilter += `[${procLabel}]`;
       filterParts.push(postFilter);
     } else {
       let aFilter = `[${inputIdx}:a]atrim=start=${clip.trimStart}:end=${clip.trimEnd},asetpts=PTS-STARTPTS`;
-      // Speed adjustment with pitch preservation
       if (aSpeed !== 1) {
         if (clip.preservePitch !== false) {
-          // atempo only supports 0.5-2.0, chain for extremes
           let remaining = aSpeed;
           while (remaining > 2.0) { aFilter += `,atempo=2.0`; remaining /= 2.0; }
           while (remaining < 0.5) { aFilter += `,atempo=0.5`; remaining /= 0.5; }
           aFilter += `,atempo=${remaining.toFixed(4)}`;
         } else {
-          // Change pitch with speed using asetrate + aresample
           aFilter += `,asetrate=44100*${aSpeed},aresample=44100`;
         }
       }
-      // Audio fade in/out
       if (clip.fadeIn && clip.fadeIn > 0) {
         aFilter += `,afade=t=in:st=0:d=${clip.fadeIn}`;
       }
       if (clip.fadeOut && clip.fadeOut > 0) {
         aFilter += `,afade=t=out:st=${Math.max(0, effectiveAudioDur - clip.fadeOut)}:d=${clip.fadeOut}`;
       }
-      aFilter += `,adelay=${Math.round(audioOffset * 1000)}|${Math.round(audioOffset * 1000)}`;
       aFilter += `,volume=${clip.volume}`;
-      aFilter += `[${label}]`;
+      aFilter += `[${procLabel}]`;
       filterParts.push(aFilter);
+    }
+
+    // Position audio using silence concat instead of adelay for reliable timing
+    if (audioOffset > 0.001) {
+      const silLabel = `asil${i}`;
+      filterParts.push(
+        `[${procLabel}]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[${procLabel}f]`
+      );
+      filterParts.push(
+        `anullsrc=r=48000:cl=stereo,atrim=0:${audioOffset.toFixed(6)},asetpts=PTS-STARTPTS[${silLabel}]`
+      );
+      filterParts.push(
+        `[${silLabel}][${procLabel}f]concat=n=2:v=0:a=1[${label}]`
+      );
+    } else {
+      filterParts.push(`[${procLabel}]acopy[${label}]`);
     }
     audioOutputs.push(`[${label}]`);
     inputIdx++;
   }
 
   if (audioOutputs.length > 1) {
-    filterParts.push(`${audioOutputs.join("")}amix=inputs=${audioOutputs.length}:duration=longest[aout]`);
+    filterParts.push(`${audioOutputs.join("")}amix=inputs=${audioOutputs.length}:duration=longest:normalize=0[aout]`);
   } else if (audioOutputs.length === 1) {
     filterParts.push(`${audioOutputs[0]}acopy[aout]`);
   }
 
-  // Apply overlay filters after video concat
-  let videoFinalLabel = videoOutputs.length > 0 ? "vout" : "";
-  const overlaySpecs = composition.overlays || [];
+  // Apply overlay filters after video compositing (only for single-track mode;
+  // in multi-track mode, overlays are already interleaved by z-order above)
+  const overlaySpecs = [...(composition.overlays || [])].sort((a, b) => (a.overlayOrder ?? 0) - (b.overlayOrder ?? 0));
   let overlayTempFiles: string[] = [];
-  if (overlaySpecs.length > 0 && videoFinalLabel) {
-    // Pre-render all overlays to transparent PNGs via canvas
+  if (!isMultiTrack && overlaySpecs.length > 0 && videoFinalLabel) {
     const { preRenderOverlays } = await import("./overlayCanvas");
     const { specs: renderedSpecs, tempFiles } = await preRenderOverlays(overlaySpecs, resolution);
     overlayTempFiles = tempFiles;
@@ -684,13 +1042,14 @@ export async function composeTimeline(
     const { buildOverlayFilters } = await import("./overlayFilters");
     const overlayResult = buildOverlayFilters(renderedSpecs, resolution, videoFinalLabel, frameRate);
 
-    // Append overlay image inputs (with per-input options) and fix input references
     for (let i = 0; i < overlayResult.additionalInputs.length; i++) {
       const input = overlayResult.additionalInputs[i];
       args.push(...input.options, "-i", input.path);
-      // Fix input indices in filter parts (INPUT_N → actual index)
+    }
+    // Replace placeholders in reverse order so INPUT_10 is replaced before INPUT_1
+    for (let i = overlayResult.additionalInputs.length - 1; i >= 0; i--) {
       for (let j = 0; j < overlayResult.filterParts.length; j++) {
-        overlayResult.filterParts[j] = overlayResult.filterParts[j].replace(
+        overlayResult.filterParts[j] = overlayResult.filterParts[j].replaceAll(
           `INPUT_${i + 1}`, String(inputIdx + i)
         );
       }
@@ -702,10 +1061,21 @@ export async function composeTimeline(
 
   const filterComplex = filterParts.join(";");
   console.log("[export-debug] === COMPOSITION TIMING ===");
-  for (let i = 0; i < videoClips.length; i++) {
-    const vc = videoClips[i];
-    const dur = videoEffectiveDurs[i];
-    console.log(`[export-debug] videoClip[${i}]: offset=${vc.offset} trimStart=${vc.trimStart} trimEnd=${vc.trimEnd} effectiveDur=${dur} speed=${vc.speed || 1}`);
+  if (isMultiTrack) {
+    const sortedTracks = [...videoTracks].sort((a, b) => b.trackOrder - a.trackOrder);
+    for (let t = 0; t < sortedTracks.length; t++) {
+      console.log(`[export-debug] Track order=${sortedTracks[t].trackOrder} (${t === 0 ? "background" : "foreground"}):`);
+      for (let i = 0; i < sortedTracks[t].clips.length; i++) {
+        const vc = sortedTracks[t].clips[i];
+        console.log(`[export-debug]   clip[${i}]: offset=${vc.offset} trimStart=${vc.trimStart} trimEnd=${vc.trimEnd} chromaKey=${!!vc.chromaKeyEnabled}`);
+      }
+    }
+  } else {
+    for (let i = 0; i < videoClips.length; i++) {
+      const vc = videoClips[i];
+      const dur = videoEffectiveDurs[i];
+      console.log(`[export-debug] videoClip[${i}]: offset=${vc.offset} trimStart=${vc.trimStart} trimEnd=${vc.trimEnd} effectiveDur=${dur} speed=${vc.speed || 1}`);
+    }
   }
   for (let i = 0; i < audioClips.length; i++) {
     const ac = audioClips[i];
@@ -713,7 +1083,7 @@ export async function composeTimeline(
     const aRawDur = ac.trimEnd - ac.trimStart;
     const aDur = computeEffectiveDuration(aRawDur, aSpeed, ac.speedRampIn || 0, ac.speedRampOut || 0);
     const adjOffset = adjustedAudioOffset(ac.offset);
-    console.log(`[export-debug] audioClip[${i}]: offset=${ac.offset} adjusted=${adjOffset.toFixed(3)} trimStart=${ac.trimStart} trimEnd=${ac.trimEnd} effectiveDur=${aDur} speed=${aSpeed} adelay=${Math.round(adjOffset * 1000)}ms`);
+    console.log(`[export-debug] audioClip[${i}]: offset=${ac.offset} adjusted=${adjOffset.toFixed(3)} trimStart=${ac.trimStart} trimEnd=${ac.trimEnd} effectiveDur=${aDur} speed=${aSpeed} silenceGap=${adjOffset.toFixed(3)}s`);
   }
   console.log("[export-debug] filterComplex:", filterComplex);
   args.push("-filter_complex", filterComplex);
@@ -721,7 +1091,7 @@ export async function composeTimeline(
   if (videoFinalLabel) args.push("-map", `[${videoFinalLabel}]`);
   if (audioOutputs.length > 0) args.push("-map", "[aout]");
 
-  args.push("-c:v", "libx264", "-preset", "medium", "-crf", "23");
+  args.push("-c:v", "libx264", "-preset", "medium", "-crf", String(composition.crf ?? 23));
   if (audioOutputs.length > 0) {
     args.push("-c:a", "aac", "-b:a", "192k");
   }
@@ -735,9 +1105,10 @@ export async function composeTimeline(
   }
 
   // Clean up temporary overlay PNG files
-  if (overlayTempFiles.length > 0) {
+  const allTempFiles = [...overlayTempFiles, ...overlayTempFilesForCleanup];
+  if (allTempFiles.length > 0) {
     const { cleanupOverlayFiles } = await import("./overlayCanvas");
-    cleanupOverlayFiles(overlayTempFiles).catch(() => {});
+    cleanupOverlayFiles(allTempFiles).catch(() => {});
   }
 
   return result;

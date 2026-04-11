@@ -15,6 +15,8 @@ import transitionRoutes from "./routes/transitions";
 import exportRoute from "./routes/exportRoute";
 import comfyuiRoutes from "./routes/comfyui";
 import planRoutes from "./routes/plans";
+import folderRoutes from "./routes/folders";
+import assetRoutes from "./routes/assets";
 import { mcpClientManager } from "./lib/mcp/clientManager";
 
 const app = new Hono();
@@ -38,6 +40,8 @@ app.route("/api", transitionRoutes);
 app.route("/api", exportRoute);
 app.route("/api", comfyuiRoutes);
 app.route("/api", planRoutes);
+app.route("/api", folderRoutes);
+app.route("/api", assetRoutes);
 
 // Init external MCP connections on startup
 mcpClientManager.initAll().catch((err) =>

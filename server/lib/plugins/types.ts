@@ -2,7 +2,7 @@ export interface PluginManifest {
   id: string;
   name: string;
   version: string;
-  type: "video-generator" | "image-generator" | "audio-generator";
+  type: "video-generator" | "image-generator" | "audio-generator" | "tts-generator";
   description: string;
 }
 
@@ -15,6 +15,8 @@ export interface VideoGenerationParams {
   fps?: number;
   startFrame?: string;
   endFrame?: string;
+  sourceAudio?: string;
+  audioDuration?: number;
   seed?: number;
   workflowId?: string;
 }
@@ -75,6 +77,21 @@ export interface AudioGeneratorPlugin {
   manifest: PluginManifest;
   initialize(config: Record<string, unknown>): Promise<void>;
   generateAudio(params: AudioGenerationParams): Promise<GenerationResult>;
+  getConfigSchema(): ConfigSchema;
+  healthCheck(): Promise<boolean>;
+}
+
+export interface TTSGenerationParams {
+  text: string;
+  voiceFile?: string;
+  seed?: number;
+  workflowId?: string;
+}
+
+export interface TTSGeneratorPlugin {
+  manifest: PluginManifest;
+  initialize(config: Record<string, unknown>): Promise<void>;
+  generateTTS(params: TTSGenerationParams): Promise<GenerationResult>;
   getConfigSchema(): ConfigSchema;
   healthCheck(): Promise<boolean>;
 }

@@ -35,7 +35,7 @@ export class ComfyUIImagePlugin implements ImageGeneratorPlugin {
 
   async generateImage(params: ImageGenerationParams): Promise<GenerationResult> {
     const config = await getComfyConfig();
-    const baseUrl = config.baseUrl || "http://localhost:8188";
+    const defaultBaseUrl = config.baseUrl || "http://localhost:8188";
 
     const hasSource = !!params.inputImage;
     const workflowType = hasSource ? "i2i" : "t2i";
@@ -48,8 +48,10 @@ export class ComfyUIImagePlugin implements ImageGeneratorPlugin {
       return { success: false, error: "Workflow has no JSON" };
     }
 
+    const baseUrl = workflow.overrideBaseUrl || defaultBaseUrl;
     const result = await executeWorkflow(baseUrl, workflow.workflowJson, {
       prompt: params.prompt,
+      negativePrompt: params.negativePrompt,
       width: params.width,
       height: params.height,
       sourceImagePath: params.inputImage,

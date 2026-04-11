@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { streamChat, getToolDefinitions, estimateTokens, getContextWindowSize, summarizeConversation } from "../lib/llm";
+import { streamChat, getToolDefinitions, getContextWindowSize, summarizeConversation } from "../lib/llm";
 import { db, schema } from "../db/client";
 import { eq, and, notInArray } from "drizzle-orm";
 import { newId } from "../lib/nanoid";
@@ -7,118 +7,22 @@ import { getSystemPrompt } from "../lib/systemPrompt";
 import { executeToolCall } from "../lib/toolExecutor";
 import { generateGroupId } from "../lib/undoManager";
 import { mcpClientManager } from "../lib/mcp/clientManager";
-import { resolve } from "path";
-import { readFileSync, existsSync } from "fs";
 import { getUploadsDir } from "../lib/config";
+import {
+  processAttachments,
+  estimateFullContextUsage,
+  compactToolResults,
+  isPlanStillRunning,
+  stripImageContentWithVisionFallback,
+  detectToolNarration,
+} from "../lib/chatHelpers";
+import { getComfyDisabledWorkflowIds } from "../lib/comfyuiClient";
 
 const app = new Hono();
 
-/** Process message attachments into LLM-compatible content parts */
-async function processAttachments(
-  message: { role: string; content: string; attachments?: Array<{ url: string; name: string; type: string }> }
-): { role: string; content: string | Array<{ type: string; text?: string; image_url?: { url: string } }> } {
-  if (!message.attachments || message.attachments.length === 0) {
-    return { role: message.role, content: message.content };
-  }
-
-  const contentParts: Array<{ type: string; text?: string; image_url?: { url: string } }> = [];
-
-  // Add the text content first
-  if (message.content && message.content !== "(attached files)") {
-    contentParts.push({ type: "text", text: message.content });
-  }
-
-  for (const att of message.attachments) {
-    const filename = att.url.replace("/api/uploads/", "");
-    const filePath = resolve(getUploadsDir(), filename);
-
-    if (att.type.startsWith("image/")) {
-      // Describe image attachment as text with its URL path
-      // The AI can use this URL as start_frame or input_image in generation tools
-      contentParts.push({
-        type: "text",
-        text: `[Attached image: "${att.name}" — available at ${att.url}. Use this path as start_frame for generate_video or input_image for generate_image.]`,
-      });
-    } else {
-      // For documents: read text content and inject it
-      if (existsSync(filePath)) {
-        const ext = filename.split(".").pop()?.toLowerCase() || "";
-        let textContent = "";
-
-        if (["txt", "md", "csv", "json", "xml", "html", "css", "js", "ts", "py", "sh"].includes(ext)) {
-          textContent = readFileSync(filePath, "utf-8");
-        } else if (ext === "pdf") {
-          try {
-            const { extractPdfText } = await import("../lib/pdfExtractor");
-            textContent = await extractPdfText(filePath, att.name);
-          } catch (err) {
-            console.error("[chat] PDF parse error:", (err as Error).message);
-            textContent = `[PDF document: "${att.name}" — PDF parsing failed: ${(err as Error).message}. Ask the user to share key content as text.]`;
-          }
-        } else {
-          textContent = `[Attached file: "${att.name}" (${att.type})]`;
-        }
-
-        if (textContent) {
-          contentParts.push({
-            type: "text",
-            text: `--- Attached document: ${att.name} ---\n${textContent}\n--- End of document ---`,
-          });
-        }
-      }
-    }
-  }
-
-  if (contentParts.length === 0) {
-    return { role: message.role, content: message.content };
-  }
-
-  // If only text parts, can simplify to string
-  const hasImages = contentParts.some((p) => p.type === "image_url");
-  if (!hasImages) {
-    return { role: message.role, content: contentParts.map((p) => p.text || "").join("\n") };
-  }
-
-  return { role: message.role, content: contentParts };
-}
-
-function estimateFullContextUsage(
-  conversation: Array<{ role: string; content: string }>,
-  toolsJson: string
-): number {
-  const convTokens = estimateTokens(conversation.map((m) => m.content).join("\n"));
-  const toolTokens = estimateTokens(toolsJson);
-  return convTokens + toolTokens;
-}
-
-function compactToolResults(
-  conversation: Array<{
-    role: string;
-    content: string;
-    tool_calls?: Array<{ id: string; type: string; function: { name: string; arguments: string } }>;
-    tool_call_id?: string;
-  }>,
-  keepRecent: number = 4
-): void {
-  const toolIndices: number[] = [];
-  for (let i = 0; i < conversation.length; i++) {
-    if (conversation[i].role === "tool") toolIndices.push(i);
-  }
-  const toCompact = toolIndices.slice(0, Math.max(0, toolIndices.length - keepRecent));
-  for (const idx of toCompact) {
-    const msg = conversation[idx];
-    try {
-      const parsed = JSON.parse(msg.content);
-      msg.content = parsed.success
-        ? `{"success":true,"result":"(completed)"}`
-        : `{"success":false,"result":"(failed)"}`;
-    } catch {}
-  }
-}
-
 app.post("/chat", async (c) => {
   const body = await c.req.json();
-  const { messages: clientMessages, projectId, selectedTrackId, selectedClipId, selectedOverlayId } = body;
+  const { messages: clientMessages, projectId, selectedTrackId, selectedClipId, selectedOverlayId, selectedAssetId } = body;
 
   const [project] = projectId
     ? await db.select().from(schema.projects).where(eq(schema.projects.id, projectId))
@@ -172,7 +76,8 @@ app.post("/chat", async (c) => {
     const [clip] = await db.select().from(schema.clips).where(eq(schema.clips.id, selectedClipId));
     if (clip) {
       selectedClipDetails = {
-        id: clip.id, type: clip.type, fileName: clip.fileName,
+        id: clip.id, trackId: clip.trackId, type: clip.type,
+        fileName: clip.fileName, filePath: clip.filePath,
         offset: clip.offset, duration: clip.duration,
         trimStart: clip.trimStart, trimEnd: clip.trimEnd,
         width: clip.width, height: clip.height, frameRate: clip.frameRate, codec: clip.codec,
@@ -196,10 +101,13 @@ app.post("/chat", async (c) => {
   }
 
   // Load available generation workflows
+  const disabledWorkflowIds = await getComfyDisabledWorkflowIds();
   const workflowRows = await db.select().from(schema.workflows);
-  const availableWorkflows = workflowRows.map((w) => ({
-    id: w.id, name: w.name, description: w.description || "", type: w.workflowType, isDefault: w.isDefault === 1,
-  }));
+  const availableWorkflows = workflowRows
+    .filter((workflow) => !disabledWorkflowIds.has(workflow.id))
+    .map((w) => ({
+      id: w.id, name: w.name, description: w.description || "", type: w.workflowType, isDefault: w.isDefault === 1,
+    }));
 
   // Load active plan for this project
   let activePlanContext: { id: string; title: string; status: string; steps: Array<{ id: string; label: string; status: string; notes?: string }> } | null = null;
@@ -220,6 +128,36 @@ app.post("/chat", async (c) => {
     }
   }
 
+  // Load recent assets for context
+  let recentAssets: Array<{ id: string; type: string; prompt: string | null; createdAt: string; onTimeline: boolean }> | undefined;
+  if (projectId) {
+    const assetRows = await db.select().from(schema.assets)
+      .where(eq(schema.assets.projectId, projectId))
+      .orderBy(schema.assets.createdAt)
+      .limit(10);
+    if (assetRows.length > 0) {
+      recentAssets = assetRows.reverse().map((a) => ({
+        id: a.id, type: a.type, prompt: a.prompt, createdAt: a.createdAt, onTimeline: a.onTimeline === 1,
+      }));
+    }
+  }
+
+  // Load selected asset details
+  let selectedAssetDetails: Record<string, unknown> | undefined;
+  if (selectedAssetId) {
+    const [asset] = await db.select().from(schema.assets).where(eq(schema.assets.id, selectedAssetId));
+    if (asset) {
+      selectedAssetDetails = {
+        id: asset.id, type: asset.type, filePath: asset.filePath,
+        prompt: asset.prompt, negativePrompt: asset.negativePrompt,
+        seed: asset.seed, workflowName: asset.workflowName, workflowId: asset.workflowId,
+        generationTool: asset.generationTool,
+        generationParams: asset.generationParams ? JSON.parse(asset.generationParams) : null,
+        tags: JSON.parse(asset.tags || "[]"),
+      };
+    }
+  }
+
   const systemPrompt = getSystemPrompt({
     projectName: project?.name,
     resolution: project?.resolution || undefined,
@@ -234,6 +172,9 @@ app.post("/chat", async (c) => {
     hasTranscriptions,
     hasSceneDescriptions,
     availableWorkflows: availableWorkflows.length > 0 ? availableWorkflows : undefined,
+    recentAssets,
+    selectedAssetId,
+    selectedAssetDetails,
   });
 
   const tools = getToolDefinitions();
@@ -241,7 +182,7 @@ app.post("/chat", async (c) => {
   const allTools = [...tools, ...externalTools];
   const toolsJson = JSON.stringify(allTools);
   // Increase turn budget when executing a plan (each step needs ~2-3 tool calls)
-  const maxTurns = activePlanContext?.status === "executing" ? 30 : 15;
+  const maxTurns = activePlanContext?.status === "executing" ? 60 : 25;
   let turnCount = 0;
   let consecutiveErrors = 0;
 
@@ -294,6 +235,11 @@ app.post("/chat", async (c) => {
 
         const undoGroupId = generateGroupId();
         let undoSeq = 0;
+        const MAX_PLAN_CONTINUATIONS = 5; // safety cap on auto-continue cycles
+        let planContinuations = 0;
+
+        // Outer loop: allows auto-continuation when a plan is still executing
+        while (planContinuations <= MAX_PLAN_CONTINUATIONS) {
 
         while (turnCount < maxTurns) {
           turnCount++;
@@ -311,7 +257,48 @@ app.post("/chat", async (c) => {
             send("context_status", { used: afterCompact, total: contextWindow });
           }
 
-          const llmResponse = await streamChat(conversation as any, allTools as any);
+          // Log conversation shape for debugging multimodal issues
+          if (turnCount === 1) {
+            const msgSummary = (conversation as any[]).map((m: any) => {
+              const contentType = Array.isArray(m.content) ? `array[${m.content.length}](${m.content.map((p: any) => p.type).join(",")})` : `string(${String(m.content)?.length || 0})`;
+              return `${m.role}:${contentType}`;
+            });
+            console.log(`[chat] Sending to LLM — turn ${turnCount}, messages: [${msgSummary.join(", ")}]`);
+          }
+
+          let llmResponse: Response;
+          try {
+            llmResponse = await streamChat(conversation as any, allTools as any);
+          } catch (err) {
+            const errMsg = (err as Error).message;
+            console.error("[chat] LLM request failed:", errMsg);
+
+            // If conversation has image_url parts and this is the first turn,
+            // the LLM may not support vision — fall back to describing images
+            // via a separate vision model and retry with text-only content.
+            // Only do this for 400-level errors (bad request / invalid params),
+            // not for connectivity issues (404, socket errors, timeouts).
+            const hasImageContent = (conversation as any[]).some((m: any) =>
+              Array.isArray(m.content) && m.content.some((p: any) => p.type === "image_url")
+            );
+            const isVisionRejection = hasImageContent && turnCount === 1
+              && /\b400\b/.test(errMsg) && !/\b404\b/.test(errMsg);
+            if (isVisionRejection) {
+              console.log("[chat] LLM rejected image content — falling back to vision-describe...");
+              await stripImageContentWithVisionFallback(conversation, getUploadsDir());
+
+              try {
+                llmResponse = await streamChat(conversation as any, allTools as any);
+              } catch (retryErr) {
+                console.error("[chat] LLM retry also failed:", (retryErr as Error).message);
+                send("error", { message: `LLM request failed: ${(retryErr as Error).message}` });
+                break;
+              }
+            } else {
+              send("error", { message: `LLM request failed: ${errMsg}` });
+              break;
+            }
+          }
           if (!llmResponse.body) {
             send("error", { message: "No response from LLM" });
             break;
@@ -365,7 +352,39 @@ app.post("/chat", async (c) => {
             }
           }
 
-          if (finishReason !== "tool_calls" || toolCalls.length === 0) break;
+          if (finishReason !== "tool_calls" || toolCalls.length === 0) {
+            // If a plan is executing and the LLM stopped without asking a question,
+            // auto-continue so it doesn't stall mid-plan
+            if (activePlanContext && content && turnCount < maxTurns) {
+              const planStillRunning = await isPlanStillRunning(activePlanContext.id);
+              const isAskingUser = content.trimEnd().endsWith("?");
+              if (planStillRunning && !isAskingUser) {
+                console.log(`[chat] Plan still executing — auto-continuing (turn ${turnCount})`);
+                conversation.push({ role: "assistant", content });
+                conversation.push({ role: "user", content: "Continue executing the plan." });
+                send("content", { text: "\n\n*Continuing plan execution...*\n\n" });
+                content = "";
+                thinking = "";
+                toolCalls = [];
+                continue;
+              }
+            }
+
+            // Detect if the LLM described an action without calling the tool — nudge it
+            const toolNames = allTools.map((t: any) => t.function?.name || t.name).filter(Boolean);
+            const nudge = detectToolNarration(content, toolNames);
+            if (nudge && turnCount < maxTurns) {
+              console.log(`[chat] Tool narration detected — nudging LLM to call the tool (turn ${turnCount})`);
+              conversation.push({ role: "assistant", content });
+              conversation.push({ role: "user", content: nudge });
+              content = "";
+              thinking = "";
+              toolCalls = [];
+              continue;
+            }
+
+            break;
+          }
 
           conversation.push({
             role: "assistant",
@@ -422,9 +441,31 @@ app.post("/chat", async (c) => {
           toolCalls = [];
         }
 
+        // If the plan is still running, auto-continue by compacting context and resetting turns
+        if (turnCount >= maxTurns && activePlanContext) {
+          const planStillRunning = await isPlanStillRunning(activePlanContext.id);
+          if (planStillRunning) {
+            planContinuations++;
+            console.log(`[chat] Plan still running after turn limit — auto-continuing (cycle ${planContinuations}/${MAX_PLAN_CONTINUATIONS})`);
+            compactToolResults(conversation, 2);
+            conversation.push({ role: "user", content: "Continue executing the plan from where you left off." });
+            send("content", { text: "\n\n*Continuing plan execution...*\n\n" });
+            turnCount = 0;
+            consecutiveErrors = 0;
+            continue; // restart the outer plan continuation loop
+          }
+        }
+
+        if (turnCount >= maxTurns) {
+          console.log(`[chat] Turn limit reached (${maxTurns})`);
+          send("content", { text: "\n\n*[Reached tool call limit — send another message to continue]*" });
+        }
+        break; // exit the outer plan continuation loop
+        } // end outer plan continuation loop
         send("done", {});
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
+        console.error("[chat] Stream error:", message, error instanceof Error ? error.stack : "");
         send("error", { message });
       } finally {
         controller.close();

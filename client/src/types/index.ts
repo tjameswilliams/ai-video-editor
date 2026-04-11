@@ -1,7 +1,43 @@
+export interface Folder {
+  id: string;
+  name: string;
+  parentId: string | null;
+  order: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Asset {
+  id: string;
+  projectId: string;
+  type: string; // "video" | "image" | "tts" | "audio"
+  filePath: string;
+  fileName: string;
+  prompt: string | null;
+  negativePrompt: string | null;
+  seed: number | null;
+  workflowId: string | null;
+  workflowName: string | null;
+  generationTool: string;
+  generationParams: string | null;
+  sourceAssetIds: string | null;
+  sourceClipId: string | null;
+  duration: number | null;
+  width: number | null;
+  height: number | null;
+  fileSize: number | null;
+  tags: string;
+  favorite: number;
+  onTimeline: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Project {
   id: string;
   name: string;
   description: string;
+  folderId: string | null;
   frameRate: number | null;
   resolution: string | null;
   createdAt: string;
@@ -69,6 +105,16 @@ export interface Clip {
   speedRampOut: number | null;
   fadeIn: number | null;
   fadeOut: number | null;
+  // Canvas position & size (percentage-based)
+  canvasX: number | null;
+  canvasY: number | null;
+  canvasWidth: number | null;
+  canvasHeight: number | null;
+  // Chroma key (green screen)
+  chromaKeyEnabled: number | null;
+  chromaKeyColor: string | null;
+  chromaKeySimilarity: number | null;
+  chromaKeyBlend: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -181,6 +227,20 @@ export interface Plan {
   title: string;
   status: "draft" | "approved" | "executing" | "completed" | "cancelled";
   steps: PlanStep[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ComfyWorkflowSummary {
+  id: string;
+  pluginId: string;
+  name: string;
+  description: string | null;
+  workflowType: string;
+  postfix: string | null;
+  overrideBaseUrl: string | null;
+  isDefault: number | null;
+  enabled: boolean;
   createdAt: string;
   updatedAt: string;
 }

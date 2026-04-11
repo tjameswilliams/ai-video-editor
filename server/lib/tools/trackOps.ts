@@ -115,6 +115,30 @@ export const trackOpsTools: Record<string, ToolHandler> = {
     });
   },
 
+  set_track_enabled: async (args, projectId, undoContext) => {
+    const trackId = args.track_id as string;
+    const enabled = args.enabled as boolean;
+
+    return withUndo({
+      undoContext,
+      projectId,
+      toolName: "set_track_enabled",
+      label: enabled ? "Enable track" : "Disable track",
+      snapshotBefore: async () => ({ snapshots: [await snapshotTrack(trackId)] }),
+      execute: async () => {
+        const [track] = await db.select().from(schema.tracks).where(eq(schema.tracks.id, trackId));
+        if (!track) return { result: "Track not found" };
+        await db.update(schema.tracks).set({
+          muted: enabled ? 0 : 1,
+          visible: enabled ? 1 : 0,
+          updatedAt: new Date().toISOString(),
+        }).where(eq(schema.tracks.id, trackId));
+        return { result: enabled ? `Track "${track.name}" enabled (unmuted + visible)` : `Track "${track.name}" disabled (muted + hidden)` };
+      },
+      snapshotAfter: async () => [await snapshotTrack(trackId)],
+    });
+  },
+
   set_track_visibility: async (args, projectId, undoContext) => {
     const trackId = args.track_id as string;
     const visible = args.visible as boolean;

@@ -1,4 +1,4 @@
-import type { Project, Track, Clip, Overlay, Transition, SceneDescription, Transcription, Marker, ChatMessage, HistoryState, UndoRedoResult, Plan } from "../types";
+import type { Project, Folder, Track, Clip, Overlay, Transition, SceneDescription, Transcription, Marker, ChatMessage, HistoryState, UndoRedoResult, Plan, ComfyWorkflowSummary, Asset } from "../types";
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -13,6 +13,15 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  // Folders
+  listFolders: () => request<Folder[]>("/folders"),
+  createFolder: (data: { name: string; parentId?: string }) =>
+    request<Folder>("/folders", { method: "POST", body: JSON.stringify(data) }),
+  updateFolder: (id: string, data: Record<string, unknown>) =>
+    request<Folder>(`/folders/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  deleteFolder: (id: string) =>
+    request<{ success: boolean }>(`/folders/${id}`, { method: "DELETE" }),
+
   // Projects
   listProjects: () => request<Project[]>("/projects"),
   getProject: (id: string) => request<Project>(`/projects/${id}`),
@@ -41,7 +50,25 @@ export const api = {
       method: "PUT", body: JSON.stringify({ trackIds }),
     }),
 
+  // Upload clip to existing track (append at end)
+  uploadClipToTrack: async (trackId: string, file: File) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await fetch(`/api/tracks/${trackId}/clips/upload`, { method: "POST", body: formData });
+    if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
+    return res.json() as Promise<{ success: boolean; clipId: string }>;
+  },
+  // Move clip to different track
+  moveClip: (clipId: string, targetTrackId: string) =>
+    request<{ success: boolean; sourceTrackId: string }>(`/clips/${clipId}/move`, {
+      method: "PUT", body: JSON.stringify({ targetTrackId }),
+    }),
+
   // Clips
+  duplicateClip: (clipId: string, offset: number) =>
+    request<{ success: boolean; clipId: string }>(`/clips/${clipId}/duplicate`, {
+      method: "POST", body: JSON.stringify({ offset }),
+    }),
   updateClip: (clipId: string, data: Record<string, unknown>) =>
     request<Clip>(`/clips/${clipId}`, { method: "PUT", body: JSON.stringify(data) }),
   deleteClip: (clipId: string) =>
@@ -66,6 +93,10 @@ export const api = {
     request<Overlay>(`/overlays/${id}`, { method: "PUT", body: JSON.stringify(data) }),
   deleteOverlay: (id: string) =>
     request<{ success: boolean }>(`/overlays/${id}`, { method: "DELETE" }),
+  duplicateOverlay: (id: string, startTime: number) =>
+    request<Overlay>(`/overlays/${id}/duplicate`, {
+      method: "POST", body: JSON.stringify({ startTime }),
+    }),
 
   // Transitions
   listTransitions: (projectId: string) =>
@@ -114,7 +145,7 @@ export const api = {
   // Export
   exportProject: async (
     projectId: string,
-    options: { format?: string },
+    options: { format?: string; resolution?: string; quality?: string },
     onProgress?: (percent: number, stage: string) => void
   ): Promise<{ downloadUrl: string; fileName: string }> => {
     const res = await fetch(`/api/projects/${projectId}/export`, {
@@ -162,9 +193,10 @@ export const api = {
   },
 
   // File uploads
-  upload: async (file: File) => {
+  upload: async (file: File, projectId?: string) => {
     const formData = new FormData();
     formData.append("file", file);
+    if (projectId) formData.append("projectId", projectId);
     const res = await fetch("/api/uploads", { method: "POST", body: formData });
     if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
     return res.json() as Promise<{ url: string; name: string }>;
@@ -175,6 +207,14 @@ export const api = {
   updateSettings: (data: Record<string, string>) =>
     request<Record<string, string>>("/settings", { method: "PUT", body: JSON.stringify(data) }),
 
+  // ComfyUI workflows
+  listComfyWorkflows: () => request<ComfyWorkflowSummary[]>("/plugins/comfyui/workflows"),
+  updateComfyWorkflow: (id: string, data: Record<string, unknown>) =>
+    request<ComfyWorkflowSummary>(`/plugins/comfyui/workflows/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    }),
+
   // Undo/Redo
   undo: (projectId: string) => request<UndoRedoResult>(`/projects/${projectId}/undo`, { method: "POST" }),
   redo: (projectId: string) => request<UndoRedoResult>(`/projects/${projectId}/redo`, { method: "POST" }),
@@ -183,6 +223,25 @@ export const api = {
   // Plans
   getActivePlan: (projectId: string) => request<Plan | null>(`/projects/${projectId}/plan`),
   cancelActivePlan: (projectId: string) => request<{ success: boolean }>(`/projects/${projectId}/plan`, { method: "DELETE" }),
+
+  // Assets
+  listAssets: (projectId: string, opts?: { type?: string; limit?: number; offset?: number }) => {
+    const params = new URLSearchParams({ projectId });
+    if (opts?.type) params.set("type", opts.type);
+    if (opts?.limit) params.set("limit", String(opts.limit));
+    if (opts?.offset) params.set("offset", String(opts.offset));
+    return request<Asset[]>(`/assets?${params}`);
+  },
+  getAsset: (id: string) => request<Asset>(`/assets/${id}`),
+  searchAssets: (projectId: string, q: string, type?: string) => {
+    const params = new URLSearchParams({ projectId, q });
+    if (type) params.set("type", type);
+    return request<Asset[]>(`/assets/search?${params}`);
+  },
+  updateAsset: (id: string, data: { tags?: string[]; favorite?: boolean; fileName?: string }) =>
+    request<Asset>(`/assets/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  deleteAsset: (id: string, deleteFile?: boolean) =>
+    request<{ success: boolean }>(`/assets/${id}${deleteFile ? "?deleteFile=true" : ""}`, { method: "DELETE" }),
 
   // Media file URL
   mediaUrl: (filePath: string) => `/api/uploads/${filePath}`,

@@ -5,6 +5,7 @@ import { useStore } from "../../store";
 import { api } from "../../api/client";
 import type { ChatMessage, ChatAttachment, MessageSegment, ToolCall } from "../../types";
 import { PlanChecklist } from "./PlanChecklist";
+import { WorkflowCheckboxDropdown } from "../comfy/WorkflowCheckboxDropdown";
 
 const mdComponents = {
   p: ({ children }: { children?: React.ReactNode }) => <p className="mb-2 last:mb-0">{children}</p>,
@@ -215,6 +216,10 @@ export function ChatPane() {
   const activePlan = useStore((s) => s.activePlan);
   const dismissPlan = useStore((s) => s.cancelActivePlan);
   const [input, setInput] = useState("");
+  const workflows = useStore((s) => s.workflows);
+  const loadingWorkflows = useStore((s) => s.loadingWorkflows);
+  const loadWorkflows = useStore((s) => s.loadWorkflows);
+  const toggleWorkflow = useStore((s) => s.toggleWorkflow);
   const [planningMode, setPlanningMode] = useState(false);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -230,25 +235,35 @@ export function ChatPane() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isStreaming, isSummarizing]);
 
+  useEffect(() => {
+    loadWorkflows();
+  }, [loadWorkflows]);
+
   // Auto-switch out of planning mode once a plan is created
   useEffect(() => {
     if (activePlan && planningMode) setPlanningMode(false);
   }, [activePlan, planningMode]);
 
+  const handleToggleWorkflow = useCallback(async (id: string, enabled: boolean) => {
+    await toggleWorkflow(id, enabled);
+  }, [toggleWorkflow]);
+
   const handleFiles = useCallback(async (files: File[]) => {
     setUploading(true);
     try {
       for (const file of files) {
-        const result = await api.upload(file);
+        const result = await api.upload(file, project?.id);
         const type = file.type || (file.name.match(/\.(png|jpg|jpeg|gif|webp|svg)$/i) ? "image/" + file.name.split(".").pop() : "application/octet-stream");
         setAttachments((prev) => [...prev, { url: result.url, name: file.name, type }]);
       }
+      // Refresh asset browser
+      if (project) useStore.getState().loadAssets();
     } catch (err) {
       console.error("Upload failed:", err);
     } finally {
       setUploading(false);
     }
-  }, []);
+  }, [project]);
 
   const removeAttachment = (index: number) => {
     setAttachments((prev) => prev.filter((_, i) => i !== index));
@@ -293,9 +308,17 @@ export function ChatPane() {
       {/* Header */}
       <div className="h-10 flex items-center justify-between px-3 border-b border-zinc-800 shrink-0">
         <span className="text-xs text-zinc-400">AI Chat</span>
-        <button onClick={clearMessages} className="text-[10px] text-zinc-500 hover:text-zinc-300 px-1">
-          Clear
-        </button>
+        <div className="flex items-center gap-2">
+          <WorkflowCheckboxDropdown
+            workflows={workflows}
+            loading={loadingWorkflows}
+            onToggle={handleToggleWorkflow}
+            buttonClassName="flex items-center gap-1.5 rounded bg-zinc-800 px-2 py-1 text-[10px] text-zinc-300 hover:bg-zinc-700"
+          />
+          <button onClick={clearMessages} className="text-[10px] text-zinc-500 hover:text-zinc-300 px-1">
+            Clear
+          </button>
+        </div>
       </div>
 
       {/* Active Plan */}

@@ -88,6 +88,35 @@ export function OverlayPropertiesPanel() {
         <Field label="Rotation" type="number" value={overlay.rotation} step={1}
           onChange={(v) => updateOverlay(overlay.id, { rotation: Number(v) })} />
 
+        {/* Z-Index / Layer Order */}
+        <div>
+          <label className="text-zinc-500 block mb-0.5">Z-Index</label>
+          <div className="flex items-center gap-1">
+            <input
+              type="number"
+              value={overlay.order ?? 0}
+              onChange={(e) => updateOverlay(overlay.id, { order: Number(e.target.value) })}
+              step={1}
+              className="w-14 bg-zinc-800 text-zinc-200 px-1.5 py-0.5 rounded border border-zinc-700 focus:outline-none focus:border-blue-500 text-[10px]"
+            />
+            <button
+              onClick={() => updateOverlay(overlay.id, { order: (overlay.order ?? 0) + 1 })}
+              className="px-1.5 py-0.5 bg-zinc-800 text-zinc-400 hover:text-zinc-200 rounded border border-zinc-700 text-[10px]"
+              title="Bring forward"
+            >
+              &#x25B2;
+            </button>
+            <button
+              onClick={() => updateOverlay(overlay.id, { order: Math.max(0, (overlay.order ?? 0) - 1) })}
+              className="px-1.5 py-0.5 bg-zinc-800 text-zinc-400 hover:text-zinc-200 rounded border border-zinc-700 text-[10px]"
+              title="Send backward"
+            >
+              &#x25BC;
+            </button>
+          </div>
+        </div>
+        <div /> {/* spacer for grid alignment */}
+
         {/* Text-specific */}
         {overlay.type === "text" && (
           <>
@@ -199,6 +228,44 @@ export function OverlayPropertiesPanel() {
                 <option value="bold">Bold</option>
                 <option value="lighter">Light</option>
               </select>
+            </div>
+
+            <div>
+              <label className="text-zinc-500 block mb-0.5">Horizontal</label>
+              <div className="flex gap-0.5">
+                {(["left", "center", "right"] as const).map((align) => (
+                  <button
+                    key={align}
+                    onClick={() => updateProps({ textAlign: align })}
+                    className={`flex-1 px-1 py-0.5 rounded text-[10px] ${
+                      (props.textAlign || "center") === align
+                        ? "bg-blue-600 text-white"
+                        : "bg-zinc-800 text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {align === "left" ? "L" : align === "center" ? "C" : "R"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="text-zinc-500 block mb-0.5">Vertical</label>
+              <div className="flex gap-0.5">
+                {(["top", "center", "bottom"] as const).map((align) => (
+                  <button
+                    key={align}
+                    onClick={() => updateProps({ verticalAlign: align })}
+                    className={`flex-1 px-1 py-0.5 rounded text-[10px] ${
+                      (props.verticalAlign || "center") === align
+                        ? "bg-blue-600 text-white"
+                        : "bg-zinc-800 text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {align === "top" ? "T" : align === "center" ? "C" : "B"}
+                  </button>
+                ))}
+              </div>
             </div>
           </>
         )}

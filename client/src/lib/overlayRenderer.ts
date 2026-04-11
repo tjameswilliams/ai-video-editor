@@ -195,10 +195,15 @@ export function computeOverlayStyle(
     const rawFontSize = (properties.fontSize as number) || 24;
     const rawPadding = (properties.padding as number) || 0;
     const rawBorderRadius = (properties.borderRadius as number) || 0;
+    const textAlign = (properties.textAlign as string) || "center";
+    const verticalAlign = (properties.verticalAlign as string) || "center";
+    const flexMap: Record<string, string> = { left: "flex-start", center: "center", right: "flex-end", top: "flex-start", bottom: "flex-end" };
     Object.assign(style, {
       display: "flex",
-      alignItems: "center",
-      justifyContent: (properties.textAlign as string) || "center",
+      flexDirection: "column" as const,
+      alignItems: flexMap[textAlign] || "center",
+      justifyContent: flexMap[verticalAlign] || "center",
+      textAlign: textAlign as "left" | "center" | "right",
       fontFamily: (properties.fontFamily as string) || "sans-serif",
       fontSize: rawFontSize * scale,
       fontWeight: (properties.fontWeight as string) || "normal",

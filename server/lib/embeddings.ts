@@ -21,7 +21,7 @@ async function getEmbeddingConfig(): Promise<EmbeddingConfig> {
   };
 }
 
-async function fetchEmbeddings(texts: string[]): Promise<number[][]> {
+export async function fetchEmbeddings(texts: string[]): Promise<number[][]> {
   const config = await getEmbeddingConfig();
 
   const res = await fetch(`${config.apiBaseUrl}/embeddings`, {
@@ -47,7 +47,7 @@ async function fetchEmbeddings(texts: string[]): Promise<number[][]> {
   return sorted.map((d) => d.embedding);
 }
 
-function cosineSimilarity(a: number[], b: number[]): number {
+export function cosineSimilarity(a: number[], b: number[]): number {
   let dot = 0;
   let magA = 0;
   let magB = 0;

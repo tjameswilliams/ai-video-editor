@@ -50,6 +50,7 @@ export async function sendChatMessage(content: string, attachments?: ChatAttachm
         selectedTrackId: getState().selectedTrackId,
         selectedClipId: getState().selectedClipId,
         selectedOverlayId: getState().selectedOverlayId,
+        selectedAssetId: getState().selectedAssetId,
       }),
       signal: abortController.signal,
     });
@@ -130,6 +131,11 @@ export async function sendChatMessage(content: string, attachments?: ChatAttachm
 
           if (tc.success) {
             await getState().loadTracks();
+            // Refresh assets if a generation tool was called
+            const genTools = ["generate_video", "generate_image", "generate_tts", "generate_audio", "extract_last_frame", "run_fflf_workflow"];
+            if (genTools.includes(tc.name as string)) {
+              getState().loadAssets();
+            }
           }
         }
 

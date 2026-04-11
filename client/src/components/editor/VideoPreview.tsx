@@ -1,8 +1,9 @@
 import { useRef, useEffect, useMemo, useCallback, useState } from "react";
 import { useStore } from "../../store";
 import { api } from "../../api/client";
-import type { Clip, Overlay } from "../../types";
+import type { Clip, Track, Overlay } from "../../types";
 import { getActiveOverlays, computeOverlayStyle } from "../../lib/overlayRenderer";
+import { createChromaKeyProcessor } from "../../lib/chromaKey";
 
 /**
  * Compute the effective (output) duration of a clip with optional speed ramps.
@@ -120,7 +121,6 @@ function findActiveClip(
 }
 
 export function VideoPreview() {
-  const videoRef = useRef<HTMLVideoElement>(null);
   const tracks = useStore((s) => s.tracks);
   const project = useStore((s) => s.project);
   const currentTime = useStore((s) => s.currentTime);
@@ -134,21 +134,7 @@ export function VideoPreview() {
   }, [project?.resolution]);
 
   const containerRef = useRef<HTMLDivElement>(null);
-  const loadedClipIdRef = useRef<string | null>(null);
-  const lastSeekVersionRef = useRef(seekVersion);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
-
-  // Collect all overlays across graphics tracks
-  const allOverlays = useMemo(() => {
-    return tracks
-      .filter((t) => t.type === "graphics" && t.visible !== 0)
-      .flatMap((t) => t.overlays || []);
-  }, [tracks]);
-
-  const activeOverlays = useMemo(
-    () => getActiveOverlays(allOverlays, currentTime),
-    [allOverlays, currentTime]
-  );
 
   // Track container size for overlay positioning
   useEffect(() => {
@@ -162,13 +148,20 @@ export function VideoPreview() {
     return () => observer.disconnect();
   }, []);
 
-  // Collect all video clips across visible video tracks
-  const allVideoClips = useMemo(() => {
+  // All visible tracks (video + graphics) in timeline order for unified z-index layering
+  const visibleTracks = useMemo(() => {
     return tracks
-      .filter((t) => t.type === "video" && t.visible !== 0 && t.clips.length > 0)
+      .filter((t) => (t.type === "video" || t.type === "graphics") && t.visible !== 0)
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  }, [tracks]);
+
+  // Flat list for checking if any video clip is active (for "no clip" message)
+  const allVideoClips = useMemo(() => {
+    return visibleTracks
+      .filter((t) => t.type === "video" && t.clips.length > 0)
       .flatMap((t) => t.clips)
       .filter((c) => c.type === "video");
-  }, [tracks]);
+  }, [visibleTracks]);
 
   // Collect all audio clips across non-muted audio tracks
   const allAudioClips = useMemo(() => {
@@ -177,18 +170,259 @@ export function VideoPreview() {
       .flatMap((t) => t.clips.map((c) => ({ ...c, trackVolume: t.volume ?? 1 })));
   }, [tracks]);
 
-  // Compute local time for the current playhead position
+  const anyActiveClip = useMemo(() => {
+    return findActiveClip(allVideoClips, currentTime) !== null;
+  }, [allVideoClips, currentTime]);
+
+  const allOverlays = useMemo(() => {
+    return visibleTracks
+      .filter((t) => t.type === "graphics")
+      .flatMap((t) => t.overlays || []);
+  }, [visibleTracks]);
+
+  const hasContent = allVideoClips.length > 0 || allOverlays.length > 0 || allAudioClips.length > 0;
+
+  if (!hasContent) {
+    return null;
+  }
+
+  // Unified z-index: top of timeline (lowest order/index) = highest z-index = foreground
+  const totalLayers = visibleTracks.length;
+
+  return (
+    <div ref={containerRef} className="h-full w-full flex items-center justify-center bg-black relative">
+      {/* Render all visible tracks in layer order — video and graphics interleaved */}
+      {visibleTracks.map((track, idx) => {
+        const zIndex = totalLayers - idx;
+
+        if (track.type === "video" && track.clips.length > 0) {
+          return (
+            <VideoTrackLayer
+              key={track.id}
+              track={track}
+              currentTime={currentTime}
+              isPlaying={isPlaying}
+              seekVersion={seekVersion}
+              zIndex={zIndex}
+              isBottomLayer={idx === totalLayers - 1}
+              containerSize={containerSize}
+            />
+          );
+        }
+
+        if (track.type === "graphics") {
+          const trackOverlays = track.overlays || [];
+          const activeTrackOverlays = getActiveOverlays(trackOverlays, currentTime)
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+          if (activeTrackOverlays.length === 0 || containerSize.width === 0) return null;
+
+          return (
+            <div key={track.id} className="absolute inset-0 overflow-hidden" style={{ zIndex }}>
+              {activeTrackOverlays.map((overlay, overlayIdx) => (
+                <DraggableOverlay
+                  key={overlay.id}
+                  overlay={overlay}
+                  currentTime={currentTime}
+                  containerSize={containerSize}
+                  outputHeight={outputHeight}
+                  overlayZIndex={overlayIdx + 1}
+                />
+              ))}
+            </div>
+          );
+        }
+
+        return null;
+      })}
+
+      {/* Audio track playback */}
+      {allAudioClips.map((clip) => (
+        <AudioClipPlayer
+          key={clip.id}
+          clip={clip}
+          trackVolume={clip.trackVolume}
+          currentTime={currentTime}
+          isPlaying={isPlaying}
+          seekVersion={seekVersion}
+        />
+      ))}
+      {!anyActiveClip && allVideoClips.length > 0 && (
+        <div className="absolute inset-0 flex items-center justify-center bg-black/80">
+          <span className="text-zinc-500 text-sm">No clip at current position</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Renders a single video track layer. Handles clip loading, seeking,
+ * play/pause sync, canvas positioning, and optional chroma key processing.
+ */
+function VideoTrackLayer({
+  track,
+  currentTime,
+  isPlaying,
+  seekVersion,
+  zIndex,
+  isBottomLayer,
+  containerSize,
+}: {
+  track: Track;
+  currentTime: number;
+  isPlaying: boolean;
+  seekVersion: number;
+  zIndex: number;
+  isBottomLayer: boolean;
+  containerSize: { width: number; height: number };
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const chromaProcessorRef = useRef<ReturnType<typeof createChromaKeyProcessor> | null>(null);
+  const loadedClipIdRef = useRef<string | null>(null);
+  const lastSeekVersionRef = useRef(seekVersion);
+  const updateClip = useStore((s) => s.updateClip);
+  const selectClip = useStore((s) => s.selectClip);
+  const selectedClipId = useStore((s) => s.selectedClipId);
+
+  const videoClips = useMemo(() => {
+    return track.clips.filter((c) => c.type === "video");
+  }, [track.clips]);
+
   const getLocalTime = useCallback((time: number) => {
-    const result = findActiveClip(allVideoClips, time);
-    return result;
-  }, [allVideoClips]);
+    return findActiveClip(videoClips, time);
+  }, [videoClips]);
 
   const activeResult = getLocalTime(currentTime);
   const activeClip = activeResult?.clip ?? null;
   const activeClipId = activeClip?.id ?? null;
+  const hasChromaKey = !!(activeClip?.chromaKeyEnabled);
+  const isSelected = activeClip ? selectedClipId === activeClip.id : false;
 
-  // Unified clip loading + seeking effect
-  // Handles: clip transitions, explicit seeks, and initial load
+  // Canvas position values (percentage-based, defaults to centered full-size)
+  const cx = activeClip?.canvasX ?? 50;
+  const cy = activeClip?.canvasY ?? 50;
+  const cw = activeClip?.canvasWidth ?? 100;
+  const ch = activeClip?.canvasHeight ?? 100;
+
+  // Drag handler for moving video on canvas
+  const handleDragStart = useCallback((e: React.MouseEvent) => {
+    if (!activeClip) return;
+    e.stopPropagation();
+    e.preventDefault();
+    selectClip(activeClip.id);
+
+    const startMouseX = e.clientX;
+    const startMouseY = e.clientY;
+    const origX = activeClip.canvasX ?? 50;
+    const origY = activeClip.canvasY ?? 50;
+
+    const onMove = (ev: MouseEvent) => {
+      const dx = ev.clientX - startMouseX;
+      const dy = ev.clientY - startMouseY;
+      const pctDx = (dx / containerSize.width) * 100;
+      const pctDy = (dy / containerSize.height) * 100;
+      const newX = Math.max(0, Math.min(100, origX + pctDx));
+      const newY = Math.max(0, Math.min(100, origY + pctDy));
+      updateClip(activeClip.id, {
+        canvasX: Math.round(newX * 10) / 10,
+        canvasY: Math.round(newY * 10) / 10,
+      });
+    };
+
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }, [activeClip, containerSize, updateClip, selectClip]);
+
+  // Resize handler
+  const handleResizeStart = useCallback((edge: string, e: React.MouseEvent) => {
+    if (!activeClip) return;
+    e.stopPropagation();
+    e.preventDefault();
+
+    const startMouseX = e.clientX;
+    const startMouseY = e.clientY;
+    const origW = activeClip.canvasWidth ?? 100;
+    const origH = activeClip.canvasHeight ?? 100;
+    const origX = activeClip.canvasX ?? 50;
+    const origY = activeClip.canvasY ?? 50;
+
+    const onMove = (ev: MouseEvent) => {
+      const dx = ((ev.clientX - startMouseX) / containerSize.width) * 100;
+      const dy = ((ev.clientY - startMouseY) / containerSize.height) * 100;
+
+      const updates: Record<string, number> = {};
+
+      if (edge.includes("e")) {
+        updates.canvasWidth = Math.round(Math.max(5, origW + dx) * 10) / 10;
+      }
+      if (edge.includes("w")) {
+        const newW = Math.max(5, origW - dx);
+        updates.canvasWidth = Math.round(newW * 10) / 10;
+        updates.canvasX = Math.round((origX + (origW - newW) * 0.5) * 10) / 10;
+      }
+      if (edge.includes("s")) {
+        updates.canvasHeight = Math.round(Math.max(5, origH + dy) * 10) / 10;
+      }
+      if (edge.includes("n")) {
+        const newH = Math.max(5, origH - dy);
+        updates.canvasHeight = Math.round(newH * 10) / 10;
+        updates.canvasY = Math.round((origY + (origH - newH) * 0.5) * 10) / 10;
+      }
+
+      updateClip(activeClip.id, updates);
+    };
+
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }, [activeClip, containerSize, updateClip]);
+
+  // Manage chroma key processor lifecycle
+  useEffect(() => {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+
+    if (hasChromaKey && video && canvas) {
+      if (!chromaProcessorRef.current) {
+        chromaProcessorRef.current = createChromaKeyProcessor(video, canvas, {
+          color: activeClip!.chromaKeyColor || "#00ff00",
+          similarity: activeClip!.chromaKeySimilarity ?? 0.3,
+          blend: activeClip!.chromaKeyBlend ?? 0.05,
+        });
+        chromaProcessorRef.current.start();
+      } else {
+        chromaProcessorRef.current.updateOptions({
+          color: activeClip!.chromaKeyColor || "#00ff00",
+          similarity: activeClip!.chromaKeySimilarity ?? 0.3,
+          blend: activeClip!.chromaKeyBlend ?? 0.05,
+        });
+      }
+    } else {
+      if (chromaProcessorRef.current) {
+        chromaProcessorRef.current.stop();
+        chromaProcessorRef.current = null;
+      }
+    }
+
+    return () => {
+      if (chromaProcessorRef.current) {
+        chromaProcessorRef.current.stop();
+        chromaProcessorRef.current = null;
+      }
+    };
+  }, [hasChromaKey, activeClip?.chromaKeyColor, activeClip?.chromaKeySimilarity, activeClip?.chromaKeyBlend]);
+
+  // Unified clip loading + seeking
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -196,7 +430,6 @@ export function VideoPreview() {
     const result = getLocalTime(useStore.getState().currentTime);
 
     if (!result) {
-      // No clip at current position — clear video
       if (loadedClipIdRef.current) {
         video.pause();
         video.removeAttribute("src");
@@ -210,7 +443,6 @@ export function VideoPreview() {
     const needsNewSource = loadedClipIdRef.current !== result.clip.id;
 
     if (needsNewSource) {
-      // Load new clip source, then seek
       video.src = api.mediaUrl(result.clip.filePath);
       loadedClipIdRef.current = result.clip.id;
       video.load();
@@ -230,7 +462,6 @@ export function VideoPreview() {
         }
       }, { once: true });
     } else if (seekVersion !== lastSeekVersionRef.current) {
-      // Same clip, explicit seek — just update currentTime
       if (video.readyState >= 1) {
         video.currentTime = result.localTime;
       }
@@ -245,7 +476,6 @@ export function VideoPreview() {
     if (!video) return;
 
     if (isPlaying && activeClip) {
-      // Set time and playback rate before playing
       const result = getLocalTime(useStore.getState().currentTime);
       if (result && result.clip.id === loadedClipIdRef.current && video.readyState >= 1) {
         video.currentTime = result.localTime;
@@ -260,7 +490,6 @@ export function VideoPreview() {
       video.play().catch(() => {});
     } else {
       video.pause();
-      // Snap to exact frame when pausing
       if (activeClip) {
         const result = getLocalTime(useStore.getState().currentTime);
         if (result && result.clip.id === loadedClipIdRef.current && video.readyState >= 1) {
@@ -270,7 +499,7 @@ export function VideoPreview() {
     }
   }, [isPlaying]);
 
-  // Sync muted/volume state with video element based on active clip
+  // Sync muted/volume
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -280,51 +509,52 @@ export function VideoPreview() {
     }
   }, [activeClip?.id, activeClip?.audioMuted, activeClip?.volume]);
 
-  const hasContent = allVideoClips.length > 0 || allOverlays.length > 0 || allAudioClips.length > 0;
+  if (!activeClip) return null;
 
-  if (!hasContent) {
-    return null;
-  }
+  // Compute positioned style from canvas properties
+  const posStyle: React.CSSProperties = {
+    position: "absolute",
+    left: `${cx - cw / 2}%`,
+    top: `${cy - ch / 2}%`,
+    width: `${cw}%`,
+    height: `${ch}%`,
+    cursor: "grab",
+    outline: isSelected ? "2px solid rgba(59,130,246,0.7)" : undefined,
+    outlineOffset: 2,
+  };
+
+  const handleStyle = "w-2 h-2 bg-blue-500 border border-white rounded-sm absolute z-10";
 
   return (
-    <div ref={containerRef} className="h-full w-full flex items-center justify-center bg-black relative">
-      <video
-        ref={videoRef}
-        className="max-h-full max-w-full object-contain"
-        playsInline
-      />
-
-      {/* Audio track playback */}
-      {allAudioClips.map((clip) => (
-        <AudioClipPlayer
-          key={clip.id}
-          clip={clip}
-          trackVolume={clip.trackVolume}
-          currentTime={currentTime}
-          isPlaying={isPlaying}
-          seekVersion={seekVersion}
+    <div className="absolute inset-0 overflow-hidden" style={{ zIndex }}>
+      <div style={posStyle} onMouseDown={handleDragStart}>
+        <video
+          ref={videoRef}
+          className="w-full h-full object-contain"
+          style={hasChromaKey ? { position: "absolute", opacity: 0, pointerEvents: "none" } : undefined}
+          playsInline
         />
-      ))}
-      {!activeClip && allVideoClips.length > 0 && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/80">
-          <span className="text-zinc-500 text-sm">No clip at current position</span>
-        </div>
-      )}
+        {hasChromaKey && (
+          <canvas
+            ref={canvasRef}
+            className="w-full h-full object-contain"
+          />
+        )}
 
-      {/* Overlay layer */}
-      {containerSize.width > 0 && activeOverlays.length > 0 && (
-        <div className="absolute inset-0 overflow-hidden">
-          {activeOverlays.map((overlay) => (
-            <DraggableOverlay
-              key={overlay.id}
-              overlay={overlay}
-              currentTime={currentTime}
-              containerSize={containerSize}
-              outputHeight={outputHeight}
-            />
-          ))}
-        </div>
-      )}
+        {/* Resize handles — shown when selected */}
+        {isSelected && (
+          <>
+            <div className={handleStyle} style={{ top: -4, left: -4, cursor: "nw-resize" }} onMouseDown={(e) => handleResizeStart("nw", e)} />
+            <div className={handleStyle} style={{ top: -4, right: -4, cursor: "ne-resize" }} onMouseDown={(e) => handleResizeStart("ne", e)} />
+            <div className={handleStyle} style={{ bottom: -4, left: -4, cursor: "sw-resize" }} onMouseDown={(e) => handleResizeStart("sw", e)} />
+            <div className={handleStyle} style={{ bottom: -4, right: -4, cursor: "se-resize" }} onMouseDown={(e) => handleResizeStart("se", e)} />
+            <div className="absolute top-0 left-2 right-2 h-1 cursor-n-resize z-10" style={{ top: -2 }} onMouseDown={(e) => handleResizeStart("n", e)} />
+            <div className="absolute bottom-0 left-2 right-2 h-1 cursor-s-resize z-10" style={{ bottom: -2 }} onMouseDown={(e) => handleResizeStart("s", e)} />
+            <div className="absolute top-2 bottom-2 left-0 w-1 cursor-w-resize z-10" style={{ left: -2 }} onMouseDown={(e) => handleResizeStart("w", e)} />
+            <div className="absolute top-2 bottom-2 right-0 w-1 cursor-e-resize z-10" style={{ right: -2 }} onMouseDown={(e) => handleResizeStart("e", e)} />
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -396,11 +626,13 @@ function DraggableOverlay({
   currentTime,
   containerSize,
   outputHeight,
+  overlayZIndex,
 }: {
   overlay: Overlay;
   currentTime: number;
   containerSize: { width: number; height: number };
   outputHeight: number;
+  overlayZIndex?: number;
 }) {
   const updateOverlay = useStore((s) => s.updateOverlay);
   const selectOverlay = useStore((s) => s.selectOverlay);
@@ -408,6 +640,9 @@ function DraggableOverlay({
   const isSelected = selectedOverlayId === overlay.id;
 
   const style = computeOverlayStyle(overlay, currentTime, containerSize.width, containerSize.height, outputHeight);
+  if (overlayZIndex !== undefined) {
+    style.zIndex = overlayZIndex;
+  }
   const props = typeof overlay.properties === "string"
     ? JSON.parse(overlay.properties) : overlay.properties;
 

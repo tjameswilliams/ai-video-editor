@@ -108,6 +108,23 @@ app.post("/projects/:projectId/tracks/upload", async (c) => {
 
   await db.insert(schema.clips).values(clipData);
 
+  // Track as an asset in the library
+  await db.insert(schema.assets).values({
+    id: newId(),
+    projectId,
+    type: trackType,
+    filePath: storedName,
+    fileName: file.name,
+    generationTool: "user_upload",
+    width: info.hasVideo ? info.width : undefined,
+    height: info.hasVideo ? info.height : undefined,
+    duration: info.duration,
+    fileSize: arrayBuffer.byteLength,
+    onTimeline: 1,
+    createdAt: now,
+    updatedAt: now,
+  });
+
   const clips = await db.select().from(schema.clips).where(eq(schema.clips.trackId, trackId));
   const [track] = await db.select().from(schema.tracks).where(eq(schema.tracks.id, trackId));
   return c.json({ ...track, clips }, 201);
@@ -127,6 +144,141 @@ app.delete("/tracks/:id", async (c) => {
   const id = c.req.param("id");
   await db.delete(schema.tracks).where(eq(schema.tracks.id, id));
   return c.json({ success: true });
+});
+
+// Upload a clip to an existing track (append at end)
+app.post("/tracks/:trackId/clips/upload", async (c) => {
+  const trackId = c.req.param("trackId");
+  const formData = await c.req.formData();
+  const file = formData.get("file") as File;
+  if (!file) return c.json({ error: "No file provided" }, 400);
+
+  const [track] = await db.select().from(schema.tracks).where(eq(schema.tracks.id, trackId));
+  if (!track) return c.json({ error: "Track not found" }, 404);
+
+  const clipId = newId();
+  const ext = file.name.split(".").pop() || "mp4";
+  const storedName = `${clipId}.${ext}`;
+
+  const uploadsDir = getUploadsDir();
+  if (!existsSync(uploadsDir)) mkdirSync(uploadsDir, { recursive: true });
+
+  const filePath = resolve(uploadsDir, storedName);
+  const arrayBuffer = await file.arrayBuffer();
+  await writeFile(filePath, Buffer.from(arrayBuffer));
+
+  const info = await getMediaInfo(filePath);
+  const now = new Date().toISOString();
+
+  // Compute offset: place after the last clip on the track
+  const existingClips = await db.select().from(schema.clips).where(eq(schema.clips.trackId, trackId));
+  let maxEnd = 0;
+  for (const c of existingClips) {
+    const clipEnd = (c.offset || 0) + computeEffectiveDuration(
+      (c.trimEnd || c.duration || 0) - (c.trimStart || 0),
+      c.speed || 1, c.speedRampIn || 0, c.speedRampOut || 0
+    );
+    if (clipEnd > maxEnd) maxEnd = clipEnd;
+  }
+
+  const clipData: any = {
+    id: clipId,
+    trackId,
+    type: info.hasVideo ? "video" : "audio",
+    filePath: storedName,
+    fileName: file.name,
+    duration: info.duration,
+    trimStart: 0,
+    trimEnd: info.duration,
+    offset: maxEnd,
+    order: existingClips.length,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  if (info.hasVideo) {
+    clipData.width = info.width;
+    clipData.height = info.height;
+    clipData.frameRate = info.frameRate;
+    clipData.codec = info.videoCodec;
+    const thumbDir = await generateThumbnails(clipId, filePath, info.duration);
+    clipData.thumbnailsPath = thumbDir;
+  }
+
+  if (info.hasAudio) {
+    clipData.sampleRate = info.sampleRate;
+    clipData.channels = info.channels;
+    if (!info.hasVideo) {
+      const waveform = await generateWaveformData(filePath);
+      clipData.waveformData = JSON.stringify(waveform);
+    }
+  }
+
+  await db.insert(schema.clips).values(clipData);
+
+  // Track as an asset in the library
+  await db.insert(schema.assets).values({
+    id: newId(),
+    projectId: track.projectId,
+    type: info.hasVideo ? "video" : "audio",
+    filePath: storedName,
+    fileName: file.name,
+    generationTool: "user_upload",
+    width: info.hasVideo ? info.width : undefined,
+    height: info.hasVideo ? info.height : undefined,
+    duration: info.duration,
+    fileSize: arrayBuffer.byteLength,
+    onTimeline: 1,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  return c.json({ success: true, clipId }, 201);
+});
+
+// Move a clip to a different track
+app.put("/clips/:clipId/move", async (c) => {
+  const clipId = c.req.param("clipId");
+  const body = await c.req.json();
+  const { targetTrackId } = body;
+
+  const [clip] = await db.select().from(schema.clips).where(eq(schema.clips.id, clipId));
+  if (!clip) return c.json({ error: "Clip not found" }, 404);
+
+  const [targetTrack] = await db.select().from(schema.tracks).where(eq(schema.tracks.id, targetTrackId));
+  if (!targetTrack) return c.json({ error: "Target track not found" }, 404);
+
+  const sourceTrackId = clip.trackId;
+  const now = new Date().toISOString();
+
+  await db.update(schema.clips)
+    .set({ trackId: targetTrackId, updatedAt: now })
+    .where(eq(schema.clips.id, clipId));
+
+  return c.json({ success: true, sourceTrackId });
+});
+
+// Duplicate a clip at a new offset
+app.post("/clips/:clipId/duplicate", async (c) => {
+  const clipId = c.req.param("clipId");
+  const body = await c.req.json();
+  const { offset } = body;
+
+  const [clip] = await db.select().from(schema.clips).where(eq(schema.clips.id, clipId));
+  if (!clip) return c.json({ error: "Clip not found" }, 404);
+
+  const now = new Date().toISOString();
+  const newId_ = newId();
+  const { id: _id, createdAt: _ca, updatedAt: _ua, ...rest } = clip;
+  await db.insert(schema.clips).values({
+    ...rest,
+    id: newId_,
+    offset: offset ?? clip.offset,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  return c.json({ success: true, clipId: newId_ }, 201);
 });
 
 // Reorder tracks

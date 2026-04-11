@@ -35,10 +35,11 @@ export class ComfyUIVideoPlugin implements VideoGeneratorPlugin {
 
   async generateVideo(params: VideoGenerationParams): Promise<GenerationResult> {
     const config = await getComfyConfig();
-    const baseUrl = config.baseUrl || "http://localhost:8188";
+    const defaultBaseUrl = config.baseUrl || "http://localhost:8188";
 
     const hasSource = !!params.startFrame;
-    const workflowType = hasSource ? "i2v" : "t2v";
+    const hasAudio = !!params.sourceAudio;
+    const workflowType = hasSource && hasAudio ? "ia2v" : hasSource ? "i2v" : "t2v";
     const workflow = await resolveWorkflow("comfyui", workflowType, params.workflowId);
 
     if (!workflow) {
@@ -48,12 +49,31 @@ export class ComfyUIVideoPlugin implements VideoGeneratorPlugin {
       return { success: false, error: "Workflow has no JSON" };
     }
 
+    // Validate required inputs based on the resolved workflow type
+    const wfType = workflow.workflowType;
+    if ((wfType === "i2v" || wfType === "ia2v") && !params.startFrame) {
+      return {
+        success: false,
+        error: `Workflow "${workflow.name}" is type ${wfType} and requires a source image. Provide start_frame (path to an image file, e.g. from generate_image result) or source_clip_id (to extract last frame from an existing clip).`,
+      };
+    }
+    if (wfType === "ia2v" && !params.sourceAudio) {
+      return {
+        success: false,
+        error: `Workflow "${workflow.name}" is type ia2v and requires source audio. Provide source_audio (path to audio file, e.g. from generate_tts or generate_audio result) or source_audio_clip_id.`,
+      };
+    }
+
+    const baseUrl = workflow.overrideBaseUrl || defaultBaseUrl;
     const result = await executeWorkflow(baseUrl, workflow.workflowJson, {
       prompt: params.prompt,
+      negativePrompt: params.negativePrompt,
       width: params.width,
       height: params.height,
       frames: params.frames,
       sourceImagePath: params.startFrame,
+      sourceAudioPath: params.sourceAudio,
+      duration: params.audioDuration,
       seed: params.seed,
     }, workflow);
 

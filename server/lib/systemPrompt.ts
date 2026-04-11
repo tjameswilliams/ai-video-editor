@@ -39,6 +39,9 @@ export function getSystemPrompt(context: {
   hasTranscriptions?: boolean;
   hasSceneDescriptions?: boolean;
   availableWorkflows?: Array<{ id: string; name: string; type: string; isDefault: boolean }>;
+  recentAssets?: Array<{ id: string; type: string; prompt: string | null; createdAt: string; onTimeline: boolean }>;
+  selectedAssetId?: string | null;
+  selectedAssetDetails?: Record<string, unknown> | null;
 }): string {
   let prompt = `You are an AI video editor assistant. You help users edit, compose, and manage video projects.
 
@@ -47,7 +50,7 @@ You have access to tools for:
 - Clip operations: add, split, trim, move, delete, duplicate clips
 - Track management: add, delete, rename, reorder tracks, set volume/mute/visibility
 - Audio separation: extract audio from video clips into separate audio tracks
-- AI generation: generate video, images, and music/audio using configured plugins. For images, use generate_image with plugin='comfyui-image' (ComfyUI workflows) or plugin='nano-banana' (Nano Banana, fast, supports compositing/editing multiple images). For music, use generate_audio with tags (style) and lyrics (song text with [Verse], [Chorus] markers). Output goes to an audio track.
+- AI generation: generate video, images, music/audio, and speech using configured plugins. For images, use generate_image with plugin='comfyui-image' (ComfyUI workflows) or plugin='nano-banana' (Nano Banana, fast, supports compositing/editing multiple images). For music, use generate_audio with tags (style) and lyrics (song text with [Verse], [Chorus] markers). For text-to-speech, use generate_tts with the text to speak; it uses voice cloning from a default or user-uploaded voice file. For IA2V (image+audio to video, e.g. talking head), use generate_video with start_frame/source_clip_id AND source_audio/source_audio_clip_id. Generated audio/speech goes to an audio track.
 - FFLF workflows: First Frame Last Frame video generation
 - Export: compose timeline into output video file
 - Markers: add, list, delete timeline markers
@@ -55,13 +58,14 @@ You have access to tools for:
 - Transitions: add crossfade, wipe, slide, fade-to-black, zoom, push transitions between clips
 - Transcription: speech-to-text transcription, search transcriptions by text or meaning, rename speakers
 - Scene analysis: detect scene changes, capture key frames, describe visual content with AI vision, search scenes by description
+- Asset library: browse, search, and re-use previously generated assets. Every AI generation is automatically tracked with its prompt, seed, workflow, and parameters. Use list_assets to browse, search_assets for text search, search_assets_semantic for meaning-based search, get_asset_info for full details. When regenerating an asset, use get_asset_info to retrieve original parameters.
 
 The timeline consists of tracks (video or audio type), each containing clips positioned at specific offsets. Clips use non-destructive trimming via trimStart/trimEnd points within the source file.
 
 RULES:
-- **CRITICAL: Use the provided tool functions to make changes. NEVER simulate tool calls in text.**
-- When the user refers to "this track" or "the selected track", use the selected track/clip context below.
-- Keep messages concise — 2-3 paragraphs max.
+- **CRITICAL: You MUST call the tool functions to make changes — NEVER just describe what you would do. If the user asks you to do something, DO IT by calling the tool immediately. Do not say "I'll trim the clip" — call trim_clip. Do not say "Let me add an overlay" — call add_overlay. Action, not narration.**
+- When the user refers to "this clip", "this video", "the selected track", etc., use the selected track/clip context below. The selected clip's ID can be used directly as source_clip_id for re-generation workflows.
+- Keep messages concise — 2-3 paragraphs max. Brief status text alongside tool calls is fine, but never replace a tool call with a text description of what you would do.
 - All clip operations are non-destructive. Original files are never modified.
 - **When the user uploads/attaches images or files in chat**, their URLs (e.g. /api/uploads/abc123.png) can be used directly as the start_frame parameter for generate_video (I2V) or input_image for generate_image (I2I). Use the attachment URL path directly — do NOT ask the user to upload again. Document contents (PDF, text) are automatically extracted and included in the message.
 
@@ -113,7 +117,9 @@ For simple tasks (1-2 operations), skip planning and execute directly.`;
       const dur = (c.duration as number) || 0;
       const ts = (c.trimStart as number) || 0;
       const te = (c.trimEnd as number) || dur;
-      prompt += `\n- Clip: "${c.fileName}" (ID: ${c.id}, type: ${c.type})`;
+      const trackName = context.tracks?.find((t) => t.id === c.trackId)?.name || "unknown";
+      prompt += `\n- Clip: "${c.fileName}" (ID: ${c.id}, type: ${c.type}, track: "${trackName}")`;
+      prompt += `\n  File: ${c.filePath}`;
       prompt += `\n  Position: ${off.toFixed(1)}s, Duration: ${(te - ts).toFixed(1)}s (trim ${ts.toFixed(1)}-${te.toFixed(1)}s of ${dur.toFixed(1)}s source)`;
       if (c.width && c.height) prompt += `\n  Resolution: ${c.width}x${c.height}`;
       if (c.codec) prompt += `, Codec: ${c.codec}`;
@@ -143,6 +149,33 @@ For simple tasks (1-2 operations), skip planning and execute directly.`;
 
   if (context.hasSceneDescriptions) {
     prompt += `\n\nSCENE DESCRIPTIONS: Available. Visual descriptions of key moments in the video. Use get_scene_descriptions to see what's happening visually, or search_scenes to find specific visual content.`;
+  }
+
+  if (context.recentAssets && context.recentAssets.length > 0) {
+    prompt += `\n\nRECENT GENERATED ASSETS:`;
+    for (const a of context.recentAssets) {
+      const promptSnippet = a.prompt ? (a.prompt.length > 60 ? a.prompt.slice(0, 60) + "..." : a.prompt) : "(no prompt)";
+      const timeline = a.onTimeline ? ", on timeline" : "";
+      prompt += `\n- ${a.id}: ${a.type} "${promptSnippet}" (${a.createdAt}${timeline})`;
+    }
+    prompt += `\nUse get_asset_info for full details. Use list_assets or search_assets to find more.`;
+  }
+
+  if (context.selectedAssetId && context.selectedAssetDetails) {
+    const a = context.selectedAssetDetails;
+    prompt += `\n\nSELECTED ASSET:`;
+    prompt += `\n- ID: ${a.id}, Type: ${a.type}`;
+    prompt += `\n  File: ${a.filePath}`;
+    if (a.prompt) prompt += `\n  Prompt: "${a.prompt}"`;
+    if (a.negativePrompt) prompt += `\n  Negative: "${a.negativePrompt}"`;
+    if (a.seed) prompt += `\n  Seed: ${a.seed}`;
+    if (a.workflowName) prompt += `\n  Workflow: ${a.workflowName}`;
+    if (a.generationTool) prompt += `\n  Tool: ${a.generationTool}`;
+    if (a.generationParams) {
+      const params = typeof a.generationParams === "string" ? a.generationParams : JSON.stringify(a.generationParams);
+      prompt += `\n  Params: ${params}`;
+    }
+    prompt += `\nThe user has selected this asset in the browser. You can reference it by ID for regeneration, modification, or adding to the timeline.`;
   }
 
   if (context.availableWorkflows && context.availableWorkflows.length > 0) {

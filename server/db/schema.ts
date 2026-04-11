@@ -1,9 +1,19 @@
 import { sqliteTable, text, integer, real } from "drizzle-orm/sqlite-core";
 
+export const folders = sqliteTable("folders", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  parentId: text("parent_id"),
+  order: integer("order").default(0),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const projects = sqliteTable("projects", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   description: text("description").default(""),
+  folderId: text("folder_id").references(() => folders.id, { onDelete: "set null" }),
   frameRate: real("frame_rate").default(30),
   resolution: text("resolution").default("1920x1080"),
   createdAt: text("created_at").notNull(),
@@ -62,6 +72,16 @@ export const clips = sqliteTable("clips", {
   speedRampOut: real("speed_ramp_out").default(0),
   fadeIn: real("fade_in").default(0),
   fadeOut: real("fade_out").default(0),
+  // Canvas position & size (percentage-based, like overlays)
+  canvasX: real("canvas_x").default(50),       // center x (0-100)
+  canvasY: real("canvas_y").default(50),       // center y (0-100)
+  canvasWidth: real("canvas_width").default(100),  // width as % of output
+  canvasHeight: real("canvas_height").default(100), // height as % of output
+  // Chroma key (green screen)
+  chromaKeyEnabled: integer("chroma_key_enabled").default(0),
+  chromaKeyColor: text("chroma_key_color").default("#00ff00"),
+  chromaKeySimilarity: real("chroma_key_similarity").default(0.3),
+  chromaKeyBlend: real("chroma_key_blend").default(0.05),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -188,13 +208,17 @@ export const workflows = sqliteTable("workflows", {
   pluginId: text("plugin_id").notNull().default("comfyui"),
   name: text("name").notNull(),
   description: text("description").default(""), // human-readable description for the AI agent
-  workflowType: text("workflow_type").notNull(), // t2v | i2v | t2i | i2i
+  workflowType: text("workflow_type").notNull(), // t2v | i2v | t2i | i2i | t2m | tts | ia2v
   workflowJson: text("workflow_json"),
   promptNodeId: text("prompt_node_id"),
   outputNodeId: text("output_node_id"),
   imageInputNodeId: text("image_input_node_id"),
+  audioInputNodeId: text("audio_input_node_id"),
+  voiceInputNodeId: text("voice_input_node_id"),
+  defaultVoiceFile: text("default_voice_file"),
   defaultCfg: real("default_cfg"),
   postfix: text("postfix").default(""),
+  overrideBaseUrl: text("override_base_url"),
   isDefault: integer("is_default").default(0),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
@@ -216,6 +240,40 @@ export const plans = sqliteTable("plans", {
   steps: text("steps").notNull().default("[]"), // JSON: PlanStep[]
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
+});
+
+export const assets = sqliteTable("assets", {
+  id: text("id").primaryKey(),
+  projectId: text("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+  type: text("type").notNull(), // "video" | "image" | "tts" | "audio"
+  filePath: text("file_path").notNull(),
+  fileName: text("file_name").notNull(),
+  prompt: text("prompt"),
+  negativePrompt: text("negative_prompt"),
+  seed: integer("seed"),
+  workflowId: text("workflow_id"),
+  workflowName: text("workflow_name"),
+  generationTool: text("generation_tool").notNull(), // generate_video | generate_image | generate_tts | generate_audio
+  generationParams: text("generation_params"), // JSON blob of all params
+  sourceAssetIds: text("source_asset_ids"), // JSON array of parent asset IDs
+  sourceClipId: text("source_clip_id"),
+  duration: real("duration"),
+  width: integer("width"),
+  height: integer("height"),
+  fileSize: integer("file_size"),
+  tags: text("tags").default("[]"),
+  favorite: integer("favorite").default(0),
+  onTimeline: integer("on_timeline").default(0),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const assetEmbeddings = sqliteTable("asset_embeddings", {
+  id: text("id").primaryKey(),
+  assetId: text("asset_id").notNull().references(() => assets.id, { onDelete: "cascade" }),
+  text: text("text").notNull(),
+  embedding: text("embedding").notNull(),
+  createdAt: text("created_at").notNull(),
 });
 
 export const mcpServers = sqliteTable("mcp_servers", {

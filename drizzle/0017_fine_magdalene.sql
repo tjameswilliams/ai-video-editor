@@ -1,0 +1,1 @@
+ALTER TABLE `workflows` ADD `audio_input_node_id` text;

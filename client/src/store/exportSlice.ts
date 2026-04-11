@@ -2,17 +2,27 @@ import type { StateCreator } from "zustand";
 import { api } from "../api/client";
 import type { AppState } from "./index";
 
+export interface ExportOptions {
+  format?: string;
+  resolution?: string;
+  quality?: string;
+}
+
 export interface ExportSlice {
   isExporting: boolean;
   exportProgress: number;
   exportStage: string;
-  exportProject: (options?: { format?: string }) => Promise<void>;
+  showExportDialog: boolean;
+  setShowExportDialog: (show: boolean) => void;
+  exportProject: (options?: ExportOptions) => Promise<void>;
 }
 
 export const createExportSlice: StateCreator<AppState, [], [], ExportSlice> = (set, get) => ({
   isExporting: false,
   exportProgress: 0,
   exportStage: "",
+  showExportDialog: false,
+  setShowExportDialog: (show) => set({ showExportDialog: show }),
   exportProject: async (options = {}) => {
     const project = get().project;
     if (!project || get().isExporting) return;

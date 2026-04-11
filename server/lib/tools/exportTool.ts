@@ -7,6 +7,9 @@ import { composeTimeline, getFilePath, type TimelineComposition, type OverlaySpe
 export const exportTools: Record<string, ToolHandler> = {
   compose_and_export: async (args, projectId) => {
     const format = (args.format as string) || "mp4";
+    const resolutionOverride = args.resolution as string | undefined;
+    const quality = (args.quality as string) || "medium";
+    const crf = quality === "high" ? 18 : quality === "low" ? 28 : 23;
 
     const [project] = await db.select().from(schema.projects).where(eq(schema.projects.id, projectId));
     if (!project) return { success: false, result: "Project not found" };
@@ -106,7 +109,8 @@ export const exportTools: Record<string, ToolHandler> = {
       }
     }
 
-    const [w, h] = (project.resolution || "1920x1080").split("x").map(Number);
+    const resString = resolutionOverride || project.resolution || "1920x1080";
+    const [w, h] = resString.split("x").map(Number);
     const outputId = newId();
     const outputPath = getFilePath(`export_${outputId}.${format}`);
 
@@ -118,6 +122,8 @@ export const exportTools: Record<string, ToolHandler> = {
       audioClips,
       overlays: overlays.length > 0 ? overlays : undefined,
       transitions: compositionTransitions.length > 0 ? compositionTransitions : undefined,
+      crf,
+      format,
     };
 
     const result = await composeTimeline(composition, outputPath);

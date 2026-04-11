@@ -1,0 +1,1 @@
+ALTER TABLE workflows ADD override_base_url text;

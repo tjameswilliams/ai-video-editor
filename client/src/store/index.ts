@@ -7,7 +7,16 @@ import { createChatSlice, type ChatSlice } from "./chatSlice";
 import { createExportSlice, type ExportSlice } from "./exportSlice";
 import { createSelectionSlice, type SelectionSlice } from "./selectionSlice";
 import { createOverlaySlice, type OverlaySlice } from "./overlaySlice";
-import type { Marker } from "../types";
+import { createFolderSlice, type FolderSlice } from "./folderSlice";
+import { createAssetSlice, type AssetSlice } from "./assetSlice";
+import type { Marker, ComfyWorkflowSummary } from "../types";
+
+interface WorkflowSlice {
+  workflows: ComfyWorkflowSummary[];
+  loadingWorkflows: boolean;
+  loadWorkflows: () => Promise<void>;
+  toggleWorkflow: (id: string, enabled: boolean) => Promise<void>;
+}
 
 interface UndoSlice {
   canUndo: boolean;
@@ -40,9 +49,12 @@ export type AppState =
   & ExportSlice
   & SelectionSlice
   & OverlaySlice
+  & FolderSlice
+  & AssetSlice
   & UndoSlice
   & SettingsSlice
-  & MarkerSlice;
+  & MarkerSlice
+  & WorkflowSlice;
 
 export const useStore = create<AppState>((...a) => {
   const [set, get] = a;
@@ -54,6 +66,8 @@ export const useStore = create<AppState>((...a) => {
     ...createExportSlice(...a),
     ...createSelectionSlice(...a),
     ...createOverlaySlice(...a),
+    ...createFolderSlice(...a),
+    ...createAssetSlice(...a),
 
     // Undo/Redo
     canUndo: false,
@@ -97,6 +111,26 @@ export const useStore = create<AppState>((...a) => {
     },
     showSettings: false,
     setShowSettings: (v) => set({ showSettings: v }),
+
+    // Workflows
+    workflows: [],
+    loadingWorkflows: false,
+    loadWorkflows: async () => {
+      set({ loadingWorkflows: true });
+      try {
+        const workflows = await api.listComfyWorkflows();
+        set({ workflows });
+      } catch {}
+      set({ loadingWorkflows: false });
+    },
+    toggleWorkflow: async (id, enabled) => {
+      const updated = await api.updateComfyWorkflow(id, { enabled });
+      set({
+        workflows: get().workflows.map((wf) =>
+          wf.id === id ? { ...wf, enabled: updated.enabled } : wf
+        ),
+      });
+    },
 
     // Markers
     markers: [],

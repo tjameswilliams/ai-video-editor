@@ -1,8 +1,10 @@
 import { useState, useEffect, useCallback } from "react";
 import { useStore } from "../store";
+import { WorkflowCheckboxDropdown } from "./comfy/WorkflowCheckboxDropdown";
 
 const TABS = [
   { id: "llm", label: "LLM" },
+  { id: "vision", label: "Vision" },
   { id: "stt", label: "Speech-to-Text" },
   { id: "embeddings", label: "Embeddings" },
   { id: "comfyui", label: "ComfyUI" },
@@ -24,6 +26,9 @@ export function SettingsModal() {
   const [sttApiBaseUrl, setSttApiBaseUrl] = useState(settings.sttApiBaseUrl || "https://api.openai.com/v1");
   const [sttApiKey, setSttApiKey] = useState(settings.sttApiKey || "");
   const [sttModel, setSttModel] = useState(settings.sttModel || "gpt-4o-transcribe-diarize");
+  const [visionApiBaseUrl, setVisionApiBaseUrl] = useState(settings.visionApiBaseUrl || "");
+  const [visionApiKey, setVisionApiKey] = useState(settings.visionApiKey || "");
+  const [visionModel, setVisionModel] = useState(settings.visionModel || "");
   const [embeddingApiBaseUrl, setEmbeddingApiBaseUrl] = useState(settings.embeddingApiBaseUrl || "");
   const [embeddingApiKey, setEmbeddingApiKey] = useState(settings.embeddingApiKey || "");
   const [embeddingModel, setEmbeddingModel] = useState(settings.embeddingModel || "text-embedding-3-small");
@@ -37,13 +42,16 @@ export function SettingsModal() {
     setSttApiBaseUrl(settings.sttApiBaseUrl || "https://api.openai.com/v1");
     setSttApiKey(settings.sttApiKey || "");
     setSttModel(settings.sttModel || "gpt-4o-transcribe-diarize");
+    setVisionApiBaseUrl(settings.visionApiBaseUrl || "");
+    setVisionApiKey(settings.visionApiKey || "");
+    setVisionModel(settings.visionModel || "");
     setEmbeddingApiBaseUrl(settings.embeddingApiBaseUrl || "");
     setEmbeddingApiKey(settings.embeddingApiKey || "");
     setEmbeddingModel(settings.embeddingModel || "text-embedding-3-small");
   }, [settings]);
 
   const handleSave = async () => {
-    await updateSettings({ apiBaseUrl, apiKey, model, temperature, contextWindow, sttApiBaseUrl, sttApiKey, sttModel, embeddingApiBaseUrl, embeddingApiKey, embeddingModel });
+    await updateSettings({ apiBaseUrl, apiKey, model, temperature, contextWindow, visionApiBaseUrl, visionApiKey, visionModel, sttApiBaseUrl, sttApiKey, sttModel, embeddingApiBaseUrl, embeddingApiKey, embeddingModel });
     setShowSettings(false);
   };
 
@@ -81,6 +89,15 @@ export function SettingsModal() {
               <Field label="Model" value={model} onChange={setModel} />
               <Field label="Temperature" value={temperature} onChange={setTemperature} />
               <Field label="Context Window" value={contextWindow} onChange={setContextWindow} />
+            </div>
+          )}
+
+          {tab === "vision" && (
+            <div className="space-y-3">
+              <p className="text-[10px] text-zinc-500 mb-1">For analyzing uploaded images in chat. Uses a vision-capable model to describe images so the main LLM can understand them. Leave blank to use main LLM settings.</p>
+              <Field label="Vision API URL" value={visionApiBaseUrl} onChange={setVisionApiBaseUrl} />
+              <Field label="Vision API Key" value={visionApiKey} onChange={setVisionApiKey} type="password" />
+              <Field label="Vision Model" value={visionModel} onChange={setVisionModel} />
             </div>
           )}
 
@@ -138,9 +155,12 @@ function Field({
 }
 
 function ComfyUISettings() {
+  const workflows = useStore((s) => s.workflows);
+  const loadingWorkflows = useStore((s) => s.loadingWorkflows);
+  const loadWorkflows = useStore((s) => s.loadWorkflows);
+  const toggleWorkflow = useStore((s) => s.toggleWorkflow);
   const [url, setUrl] = useState("http://localhost:8188");
   const [testResult, setTestResult] = useState<string | null>(null);
-  const [workflows, setWorkflows] = useState<Array<{ id: string; name: string; description: string; workflowType: string; postfix?: string; isDefault: number }>>([]);
   const [uploading, setUploading] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
 
@@ -149,11 +169,7 @@ function ComfyUISettings() {
       if (c.baseUrl) setUrl(c.baseUrl);
     }).catch(() => {});
     loadWorkflows();
-  }, []);
-
-  const loadWorkflows = () => {
-    fetch("/api/plugins/comfyui/workflows").then((r) => r.json()).then(setWorkflows).catch(() => {});
-  };
+  }, [loadWorkflows]);
 
   const handleSaveUrl = async () => {
     await fetch("/api/plugins/comfyui/config", {
@@ -223,6 +239,10 @@ function ComfyUISettings() {
     loadWorkflows();
   };
 
+  const handleToggleWorkflow = async (id: string, enabled: boolean) => {
+    await toggleWorkflow(id, enabled);
+  };
+
   const handleSetDefault = async (id: string) => {
     await fetch(`/api/plugins/comfyui/workflows/${id}`, {
       method: "PUT",
@@ -238,6 +258,8 @@ function ComfyUISettings() {
     t2v: "bg-green-600/30 text-green-300",
     i2v: "bg-orange-600/30 text-orange-300",
     t2m: "bg-pink-600/30 text-pink-300",
+    tts: "bg-teal-600/30 text-teal-300",
+    ia2v: "bg-cyan-600/30 text-cyan-300",
   };
 
   return (
@@ -266,13 +288,21 @@ function ComfyUISettings() {
 
       <div className="flex items-center justify-between">
         <span className="text-xs text-zinc-400">Workflows</span>
-        <button
-          onClick={handleUploadWorkflow}
-          disabled={uploading}
-          className="text-[10px] px-2 py-0.5 rounded bg-blue-600/80 hover:bg-blue-500 text-white disabled:opacity-50"
-        >
-          {uploading ? "Uploading..." : "+ Upload JSON"}
-        </button>
+        <div className="flex items-center gap-2">
+          <WorkflowCheckboxDropdown
+            workflows={workflows}
+            loading={loadingWorkflows}
+            onToggle={handleToggleWorkflow}
+            buttonClassName="flex items-center gap-1.5 rounded bg-zinc-800 px-2 py-1 text-[10px] text-zinc-300 hover:bg-zinc-700"
+          />
+          <button
+            onClick={handleUploadWorkflow}
+            disabled={uploading}
+            className="text-[10px] px-2 py-0.5 rounded bg-blue-600/80 hover:bg-blue-500 text-white disabled:opacity-50"
+          >
+            {uploading ? "Uploading..." : "+ Upload JSON"}
+          </button>
+        </div>
       </div>
 
       {workflows.length === 0 ? (
@@ -309,7 +339,11 @@ function ComfyUISettings() {
                 <div className="text-[9px] text-zinc-500 mt-1 ml-1">{wf.description}</div>
               )}
               {editingId === wf.id && (
-                <WorkflowEditor wfId={wf.id} initial={wf} onSaved={loadWorkflows} />
+                <WorkflowEditor
+                  wfId={wf.id}
+                  initial={{ ...wf, description: wf.description || "", postfix: wf.postfix || "", overrideBaseUrl: wf.overrideBaseUrl || "" }}
+                  onSaved={loadWorkflows}
+                />
               )}
             </div>
           ))}
@@ -321,13 +355,14 @@ function ComfyUISettings() {
 
 function WorkflowEditor({ wfId, initial, onSaved }: {
   wfId: string;
-  initial: { name: string; description: string; workflowType: string; postfix?: string };
+  initial: { name: string; description: string; workflowType: string; postfix?: string; overrideBaseUrl?: string };
   onSaved: () => void;
 }) {
   const [name, setName] = useState(initial.name);
   const [description, setDescription] = useState(initial.description);
   const [workflowType, setWorkflowType] = useState(initial.workflowType);
   const [postfix, setPostfix] = useState(initial.postfix || "");
+  const [overrideBaseUrl, setOverrideBaseUrl] = useState(initial.overrideBaseUrl || "");
   const [showJson, setShowJson] = useState(false);
   const [jsonValue, setJsonValue] = useState<string>("");
   const [jsonLoading, setJsonLoading] = useState(false);
@@ -465,6 +500,8 @@ function WorkflowEditor({ wfId, initial, onSaved }: {
           <option value="t2i">Text to Image (t2i)</option>
           <option value="i2i">Image to Image (i2i)</option>
           <option value="t2m">Text to Music (t2m)</option>
+          <option value="tts">Text to Speech (tts)</option>
+          <option value="ia2v">Image+Audio to Video (ia2v)</option>
         </select>
       </div>
       <div>
@@ -475,6 +512,17 @@ function WorkflowEditor({ wfId, initial, onSaved }: {
           onChange={(e) => setPostfix(e.target.value)}
           onBlur={() => saveField({ postfix })}
           placeholder="Style suffix appended to all prompts"
+          className={inputCls}
+        />
+      </div>
+      <div>
+        <label className="text-[9px] text-zinc-500 block mb-0.5">Override Server URL (optional)</label>
+        <input
+          type="text"
+          value={overrideBaseUrl}
+          onChange={(e) => setOverrideBaseUrl(e.target.value)}
+          onBlur={() => saveField({ overrideBaseUrl: overrideBaseUrl.trim() || null })}
+          placeholder="Leave blank to use the global ComfyUI URL"
           className={inputCls}
         />
       </div>
