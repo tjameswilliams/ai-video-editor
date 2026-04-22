@@ -3,46 +3,89 @@
 </p>
 
 <p align="center">
-  <strong>An AI-powered non-linear video editor with multi-track timeline, intelligent editing assistant, and media generation.</strong>
+  <strong>The open-source, AI-native video editor. Describe what you want — the AI edits your timeline, generates media, and animates infographics in React.</strong>
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/runtime-Bun-f9f1e1?logo=bun" alt="Bun">
   <img src="https://img.shields.io/badge/React-19-61dafb?logo=react" alt="React 19">
+  <img src="https://img.shields.io/badge/Remotion-4-00d1b2" alt="Remotion 4">
   <img src="https://img.shields.io/badge/MCP-compatible-blue" alt="MCP Compatible">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
 </p>
 
 ---
 
-AI-powered video editor with a multi-track timeline, an AI chat assistant that can edit your project through natural language, and built-in video/image/audio generation. Works with any OpenAI API-compatible backend (Ollama, OpenAI, Anthropic, vLLM, LMStudio) — no vendor lock-in. The AI assistant uses tool-calling to directly manipulate the timeline — splitting clips, adding transitions, generating media, and compositing exports.
+**AI Video Editor** is a professional-grade non-linear editor built around an AI assistant that can actually *do the work*. Talk to it like a collaborator — "cut the intro, add captions in TikTok style, drop a lower-third when Alex starts talking, end with a bar chart of the Q3 numbers" — and watch your timeline assemble itself.
+
+Under the hood: a multi-track timeline, Remotion-powered motion graphics with 20+ built-in components, an LLM that can author *new* animated React components on demand, first-class support for any OpenAI-compatible provider (Ollama, OpenAI, Anthropic, vLLM, LMStudio), and a fully working MCP server so tools like Claude Desktop and Cursor can edit your projects too.
+
+No vendor lock-in. No per-seat pricing. Your files, your keys, your machine.
 
 <p align="center">
   <img src="docs/screenshot.png" alt="AI Video Editor Screenshot" width="90%">
 </p>
 
+## Why AI Video Editor
+
+- **Natural-language editing that actually works.** 50+ tool-calling operations mean the AI doesn't just *suggest* edits — it performs them. Split, trim, reorder, transition, annotate, render, export.
+- **Motion graphics powered by Remotion.** Every overlay is a React component. Crisp vectors, smooth springs, frame-perfect timing — and when no built-in template fits, the AI writes a brand-new component for you.
+- **Bring your own LLM.** Free and local with Ollama, or plug in the frontier. Authoring, chat, and vision tasks can all use different providers.
+- **Works offline.** Electron desktop app with bundled FFmpeg. Your footage never leaves your machine unless you choose a hosted generator.
+- **Agentic by design.** Built-in MCP server so external agents can drive the editor; built-in MCP client so the editor can drive external tools.
+
 ## Features
 
-- **Multi-track timeline** — video, audio, and graphics tracks with drag-and-drop clip arrangement
-- **AI chat assistant** — LLM-powered assistant with tool-calling for hands-free timeline editing
-- **Media generation** — text-to-video, image-to-video, text-to-image, and audio generation via ComfyUI and Nano Banana
-- **Transitions** — crossfade, wipe, slide, zoom, push, and fade-to-black with configurable easing
-- **Text/shape/image overlays** — graphics overlays with enter/exit animations and keyframes
-- **Audio transcription** — speech-to-text with speaker detection and semantic search
-- **Scene analysis** — automatic scene detection, key frame capture, and AI vision descriptions
-- **Speed & effects** — clip speed (0.25x–4x) with ramp in/out, audio fade in/out, per-clip volume
-- **Linked audio sync-lock** — extracted audio stays locked to its video clip across edits
-- **Undo/redo** — full edit history with entity snapshots and file backups
-- **Export** — FFmpeg-based compositing with transitions, overlays, and speed ramps
-- **MCP server** — 40+ tools exposed for external AI integration (Claude Desktop, Cursor, Claude Code)
-- **MCP client** — connect external MCP servers for additional capabilities (image generation, etc.)
-- **Multi-step plans** — structured editing workflows the AI can propose and execute step-by-step
-- **Any LLM provider** — works with Ollama, OpenAI, Anthropic, vLLM, LMStudio, or any OpenAI-compatible API
-- **Electron desktop app** — standalone app with bundled FFmpeg
+### AI-native editing
+- **Chat-driven timeline** — ask for edits in plain language; the assistant invokes tools to make them happen
+- **Multi-step plans** — the AI proposes structured editing workflows you can review, approve, and execute step-by-step
+- **Scene intelligence** — automatic scene detection, keyframe capture, and vision-LLM frame descriptions you can semantically search ("find the shot with the red car")
+- **Audio intelligence** — speech-to-text with speaker diarization, semantic transcript search, and AI-generated captions synced to the timeline
+- **Auto-annotate** — point at an object in frame; the vision model locates it and drops an animated callout on top
+
+### Remotion-powered infographics
+- **20+ built-in components** rendered by React + Remotion, not burned-in canvas:
+  - Text, title cards (fullscreen / minimal), lower thirds (classic / modern)
+  - Shapes (rect, circle), image overlays
+  - Callouts (circle, arrow, pointer), highlight annotations
+  - Data viz (animated bar charts, counters, progress bars)
+  - Lists (checklist, timeline), kinetic captions, audiograms, syntax-highlighted code reveals
+- **Data-driven infographics** — `add_captions_from_transcription` builds TikTok/karaoke/subtitle captions from the transcript; `add_audiogram` samples the waveform and animates it
+- **Smart render router** — fast canvas path for simple overlays, full Remotion pipeline for animated/keyframed/custom components
+- **Scope-aware bundle cache** — per-project Remotion bundles mean smoke-renders and exports stay fast even with 100+ custom components in the library
+
+### AI-authored custom components
+When the 20 built-ins don't fit, the assistant can **write a brand-new Remotion component in TSX** for you:
+- LLM authors the component from your brief
+- Static validator enforces the safe import surface (no filesystem, no network, no `eval`)
+- Component is compiled, registered, and smoke-rendered at 320×180
+- Optional vision-LLM review loop critiques the output frame and requests revisions
+- Successful components are saved to your library and reusable across projects
+
+### Timeline & compositing
+- **Multi-track** — video, audio, and graphics tracks with drag-and-drop, splits, trims, duplications, freeze-frames, speed ramps (0.25×–4×)
+- **Transitions** — crossfade, wipe, slide, zoom, push, fade-to-black with configurable easing
+- **Keyframed overlays** — position, scale, rotation, opacity over time; or let the AI drive them
+- **Linked audio sync-lock** — extracted audio stays glued to its source video clip through every edit
+- **Per-clip audio** — fade in/out, volume, mute, audio separation
+- **Full undo/redo** — entity snapshots + file backups so nothing is ever truly lost
+
+### Media generation
+- **Pluggable generator registry** — drop in a new image/video/audio/TTS backend by implementing the plugin interface
+- **Ships with ComfyUI** — text-to-video, image-to-video, text-to-image, text-to-speech, audio generation using your local ComfyUI workflows
+- **Ships with Nano Banana** — hosted image generation
+- **MCP-connected generators** — any MCP server exposing generation tools works too
+
+### Integrations & extensibility
+- **MCP server** — 50+ tools exposed for external AI clients (Claude Desktop, Cursor, Claude Code, or anything MCP-compatible)
+- **MCP client** — connect external MCP servers through Settings to give the in-app assistant new capabilities
+- **Any LLM provider** — Ollama, OpenAI, Anthropic, vLLM, LMStudio, or any OpenAI-compatible endpoint; separate provider configs for chat, authoring, and vision
+- **Web fetch tools** — the AI can read reference URLs (articles, PDFs) to inform titles, captions, and scripts
+- **Electron desktop app** — standalone build with bundled FFmpeg (`package:mac` / `package:win` / `package:linux`)
 
 ## Quick Start
 
-**Prerequisites:** [Bun](https://bun.sh/), [FFmpeg](https://ffmpeg.org/), and any OpenAI-compatible LLM provider
+**Prerequisites:** [Bun](https://bun.sh/), [FFmpeg](https://ffmpeg.org/), and any OpenAI-compatible LLM provider (local or hosted).
 
 ```bash
 git clone <repo-url>
@@ -51,31 +94,66 @@ bun install
 bun run dev
 ```
 
-The app will be available at [http://localhost:5173](http://localhost:5173) (client) with the API server on port 3001.
+Open [http://localhost:5173](http://localhost:5173). The API runs on port 3001.
+
+Want a standalone desktop build?
+
+```bash
+bun run package:mac     # or :win / :linux
+```
 
 ## LLM Configuration
 
-Works with any OpenAI API-compatible backend — no vendor lock-in. Configure your provider through the Settings UI:
+Configure your provider in **Settings** — no config files to hand-edit.
 
 | Setting | Default | Examples |
 |---------|---------|----------|
 | API Base URL | `http://localhost:11434/v1` | Ollama, vLLM, LMStudio, OpenAI, Anthropic |
 | API Key | *(required for hosted)* | `sk-...`, `ollama` for local |
-| Model | `llama3.2` | `gpt-4o`, `claude-sonnet-4-20250514`, any local model |
+| Model | `llama3.2` | `gpt-4o`, `claude-sonnet-4-5`, any local model |
+
+**Per-task overrides** — chat, component authoring, and vision analysis can each point at a different provider. Run a fast local model for day-to-day edits and reach for a frontier model only when you need it to hand-write a motion graphic.
 
 **Tested providers:** [Ollama](https://ollama.com/), [OpenAI](https://openai.com/), [Anthropic](https://anthropic.com/), [vLLM](https://docs.vllm.ai/), [LMStudio](https://lmstudio.ai/), and any OpenAI-compatible endpoint.
 
+## Infographic Library
+
+Open the **Graphics** drawer in the editor to browse the library, or let the AI pick the right component for your brief. Each component has a typed Zod schema, a live property-panel editor, and sensible defaults.
+
+Categories shipped out of the box:
+
+| Category | Components |
+|----------|------------|
+| Text & titles | `text.basic`, `titleCard.fullscreen`, `titleCard.minimal`, `lowerThird.classic`, `lowerThird.modern` |
+| Shapes & images | `shape.rect`, `shape.circle`, `image.basic` |
+| Annotations | `callout.circle`, `callout.arrow`, `callout.pointer`, `annotation.highlight` |
+| Data viz | `dataViz.barChart`, `dataViz.counter`, `dataViz.progressBar` |
+| Lists | `list.checklist`, `list.timeline` |
+| Captions & audio | `captions.kinetic`, `audiogram.bars` |
+| Developer | `code.reveal` (syntax-highlighted code reveal) |
+
+## AI-Authored Custom Components
+
+Ask for something no built-in covers — "animate the words Ship It with a rubber-stamp effect that hits on beat" — and the assistant will author a fresh Remotion component. The pipeline:
+
+1. **Generate** — LLM emits a single-file TSX component obeying a sandboxed import surface.
+2. **Validate** — static checks reject disallowed imports, `eval`, network calls, filesystem access.
+3. **Compile** — TypeScript → JavaScript, written to `infographics/custom/<hash>/`.
+4. **Smoke render** — 320×180 test render with a scoped Remotion bundle catches runtime errors before the overlay ever lands on your timeline.
+5. **Optional vision review** — a vision LLM looks at the output frame and requests revisions if it doesn't match the brief.
+6. **Retry with feedback** — failures re-prompt the model with the prior source + specific errors so it can *patch* instead of starting over.
+
+Components that succeed are saved to your library and can be re-used across projects.
+
 ## MCP Server
 
-AI Video Editor exposes an MCP server so external AI tools can edit your video projects programmatically.
-
-### Run standalone
+Let Claude Desktop, Cursor, Claude Code, or any MCP-compatible client drive your editor.
 
 ```bash
 bun run mcp
 ```
 
-### Connect from Claude Desktop / Claude Code
+Wire it up:
 
 ```json
 {
@@ -89,61 +167,63 @@ bun run mcp
 }
 ```
 
-### Available MCP Tools
+**Exposed tool groups:**
 
-**Project & query:** `list_projects`, `get_project_status`, `get_clip_info`, `get_timeline_overview`
-
-**Clip operations:** `add_clip`, `split_clip`, `trim_clip`, `move_clip`, `delete_clip`, `duplicate_clip`, `freeze_frame`, `set_clip_speed`, `set_clip_fade`, `set_clip_lock`
-
-**Track operations:** `add_track`, `delete_track`, `rename_track`, `reorder_tracks`, `set_track_volume`, `set_track_mute`, `set_track_visibility`
-
-**Overlays:** `add_text_overlay`, `add_shape_overlay`, `add_image_overlay`, `update_overlay`, `delete_overlay`, `list_overlays`, `set_overlay_animation`
-
-**Transitions:** `add_transition`, `update_transition`, `delete_transition`, `list_transitions`
-
-**Generation:** `generate_video`, `generate_image`, `generate_audio`
-
-**Audio & analysis:** `extract_audio`, `transcribe_track`, `search_transcription`, `search_transcript_semantic`, `rename_speaker`, `analyze_scenes`, `get_scene_descriptions`, `search_scenes`, `describe_frame_at`, `extract_last_frame`
-
-**Timeline:** `add_marker`, `list_markers`, `delete_marker`, `compose_and_export`
+- **Project & query** — `list_projects`, `get_project_status`, `get_clip_info`, `get_timeline_overview`
+- **Clips** — `add_clip`, `split_clip`, `trim_clip`, `move_clip`, `delete_clip`, `duplicate_clip`, `freeze_frame`, `set_clip_speed`, `set_clip_fade`, `set_clip_lock`
+- **Tracks** — `add_track`, `delete_track`, `rename_track`, `reorder_tracks`, `set_track_volume`, `set_track_mute`, `set_track_visibility`
+- **Infographics (Remotion)** — `list_infographic_components`, `add_infographic`, `update_infographic`, `add_captions_from_transcription`, `add_audiogram`, `annotate_item`, `suggest_annotation_position`, `create_custom_infographic`
+- **Legacy overlays** — `add_text_overlay`, `add_shape_overlay`, `add_image_overlay`, `update_overlay`, `delete_overlay`, `list_overlays`, `set_overlay_animation`
+- **Transitions** — `add_transition`, `update_transition`, `delete_transition`, `list_transitions`
+- **Generation** — `generate_video`, `generate_image`, `generate_audio` (pluggable backends)
+- **Audio & analysis** — `extract_audio`, `separate_audio`, `transcribe_track`, `search_transcription`, `search_transcript_semantic`, `rename_speaker`, `analyze_scenes`, `get_scene_descriptions`, `search_scenes`, `describe_frame_at`, `extract_last_frame`
+- **Assets & web** — `list_assets`, `import_asset`, `fetch_url`, `fetch_pdf`
+- **Timeline & export** — `add_marker`, `list_markers`, `delete_marker`, `compose_and_export`
+- **Planning** — `create_plan`, `execute_plan_step`, `update_plan`
 
 ## MCP Client
 
-Connect external MCP servers through the Settings UI to give the AI assistant additional capabilities like image generation:
+Give the in-app assistant new capabilities by connecting external MCP servers:
 
 1. Open **Settings**
 2. Scroll to **MCP Servers**
 3. Click **+ Add Server** and configure command/args
 
-Example — adding Nano Banana for image generation:
-
-| Field | Value |
-|-------|-------|
-| Name | `nano-banana` |
-| Command | `npx` |
-| Args | `-y`, `@anthropic/nano-banana-mcp` |
+The server's tools show up in the assistant's tool catalog on the next turn.
 
 ## Project Structure
 
 ```
-client/              React + Vite frontend
+client/                React 19 + Vite frontend
   src/
-    components/      UI components (editor, chat, sidebar, settings)
-    store/           Zustand state management
-    api/             API client
-    lib/             Chat streaming, SSE parser, overlay renderer
-server/              Bun + Hono backend
-  routes/            API endpoints (chat, tracks, overlays, transitions, export)
-  db/                SQLite schema + Drizzle ORM
+    components/        Editor, chat, sidebar, settings UI
+    store/             Zustand state
+    api/ lib/          API client, SSE parser, overlay renderer
+
+server/                Bun + Hono backend
+  routes/              Chat, tracks, overlays, transitions, export, etc.
+  db/                  SQLite + Drizzle ORM
   lib/
-    tools/           13 tool modules (clip ops, track ops, overlays, transitions, etc.)
-    plugins/         Generation plugins (ComfyUI, Nano Banana)
-    mcp/             MCP server (outgoing) & client manager (incoming)
-    llm.ts           LLM integration (streaming + tool execution)
-    video.ts         FFmpeg/FFprobe wrappers
-    undoManager.ts   Undo/redo with entity snapshots
-electron/            Electron desktop app wrapper
-drizzle/             Database migrations
+    tools/             18 tool modules — the AI's hands on the timeline
+    codegen/           LLM component authoring: prompt, validate, compile, smoke-render, vision review
+    plugins/           Pluggable generators (ComfyUI, Nano Banana)
+    mcp/               MCP server (outgoing) & client manager (incoming)
+    remotionBundle.ts  Scope-aware Remotion bundle cache
+    remotionRender.ts  Per-overlay WebM rendering for compositing
+    overlayRouter.ts   Canvas vs Remotion dispatch per overlay
+    video.ts           FFmpeg / FFprobe wrappers
+    undoManager.ts     Undo/redo with entity snapshots
+
+infographics/          Remotion component library (the studio)
+  components/          20+ built-in components (text, shape, dataViz, ...)
+  custom/              AI-authored components, one directory per hash
+  schemas/             Zod prop schemas for every component
+  manifest.ts          Single source of truth for the library
+  Composition.tsx      Remotion entry point
+
+electron/              Desktop app wrapper (bundles FFmpeg)
+drizzle/               Database migrations
+scripts/               Build scripts (incl. Electron bundler)
 ```
 
 ## Tech Stack
@@ -151,11 +231,20 @@ drizzle/             Database migrations
 - **Runtime:** [Bun](https://bun.sh/) (dev) / Node.js (Electron)
 - **Backend:** [Hono](https://hono.dev/), SQLite via [Drizzle ORM](https://orm.drizzle.team/)
 - **Frontend:** React 19, [Zustand](https://zustand-demo.pmnd.rs/), [Tailwind CSS 4](https://tailwindcss.com/)
-- **Video:** [FFmpeg](https://ffmpeg.org/) for processing, compositing, and export
+- **Motion graphics:** [Remotion 4](https://remotion.dev/) — every animated overlay is a React component
+- **Video:** [FFmpeg](https://ffmpeg.org/) for compositing and export
 - **AI:** Any OpenAI-compatible API (Ollama, OpenAI, Anthropic, vLLM, LMStudio), [Model Context Protocol](https://modelcontextprotocol.io/)
-- **Generation:** [ComfyUI](https://github.com/comfyanonymous/ComfyUI), Nano Banana
+- **Generation:** [ComfyUI](https://github.com/comfyanonymous/ComfyUI), Nano Banana, pluggable
 - **Desktop:** [Electron](https://www.electronjs.org/)
+
+## Contributing
+
+Issues and PRs welcome. Three especially high-leverage areas:
+
+- **New infographic components** — add a React component under `infographics/components/`, a Zod schema, and a manifest entry. The library auto-discovers the rest.
+- **New generator plugins** — implement the plugin interface in `server/lib/plugins/` to add another image/video/audio/TTS backend.
+- **New MCP tools** — add a handler under `server/lib/tools/` and register it in `tools/index.ts`.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) — use it at work, fork it, sell what you build with it.

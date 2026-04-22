@@ -190,6 +190,12 @@ export async function splitVideo(
 
 export interface OverlaySpec {
   type: "text" | "shape" | "image";
+  /**
+   * Infographic component id (e.g. "text.basic", "callout.circle"). May be
+   * unset on rows created before the overlay migration; downstream code
+   * treats a missing component as "use the legacy canvas path".
+   */
+  component?: string;
   startTime: number;
   endTime: number;
   x: number;
@@ -206,6 +212,8 @@ export interface OverlaySpec {
   enterDuration: number;
   exitDuration: number;
   filePath?: string;
+  /** Set by overlayRouter when this overlay was rendered via Remotion to a WebM. */
+  preRenderedAsVideo?: boolean;
   trackOrder?: number; // z-order position of the graphics track this overlay belongs to
   overlayOrder?: number; // z-order within the track (lower = background, higher = foreground)
 }
@@ -344,6 +352,11 @@ export interface VideoClipSpec {
   canvasY?: number;     // center Y, default 50
   canvasWidth?: number;  // width %, default 100
   canvasHeight?: number; // height %, default 100
+  // Per-track backdrop look resolved with any clip-level override applied.
+  // See infographics/backdrop.ts for how presets map to FFmpeg filters.
+  backdropEffect?: string;   // "none" | "mute" | "mono" | "dim" | "blur" | "tint"
+  backdropIntensity?: number; // 0..1
+  backdropColor?: string;     // hex; only used for "tint"
 }
 
 export interface VideoTrackSpec {
@@ -354,6 +367,14 @@ export interface VideoTrackSpec {
 
 export interface TimelineComposition {
   resolution: { width: number; height: number };
+  /**
+   * Authored ("design") resolution the overlays were built against, used to
+   * size Remotion infographic renders so text stays proportional to the
+   * overlay box when the export resolution differs from the project's
+   * original. FFmpeg then scales the Remotion output to fit the export
+   * overlay dimensions. Falls back to `resolution` when unset.
+   */
+  designResolution?: { width: number; height: number };
   frameRate: number;
   duration: number;
   videoClips: VideoClipSpec[];
@@ -550,6 +571,10 @@ function buildClipFilter(
       vFilter += `,fade=t=out:st=${Math.max(0, effectiveDur - clip.fadeOut)}:d=${clip.fadeOut}:alpha=1`;
     }
 
+    // Backdrop look applies to the clip's pixels before it's composited
+    // onto the transparent canvas.
+    vFilter += resolveBackdropFilterFragment(clip);
+
     const clipLabel = `${label}_clip`;
     vFilter += `[${clipLabel}]`;
     filterParts.push(vFilter);
@@ -594,8 +619,28 @@ function buildClipFilter(
       : `,fade=t=out:st=${Math.max(0, effectiveDur - clip.fadeOut)}:d=${clip.fadeOut}`;
   }
 
+  // Backdrop look (applied LAST so it affects the composited pixels).
+  vFilter += resolveBackdropFilterFragment(clip);
+
   vFilter += `[${label}]`;
   return { filter: vFilter, effectiveDur };
+}
+
+/**
+ * Resolve the per-clip backdrop into an FFmpeg filter fragment. Imports the
+ * shared helper from infographics/ so preview + export stay in sync.
+ */
+function resolveBackdropFilterFragment(clip: VideoClipSpec): string {
+  const effect = (clip.backdropEffect ?? "none") as string;
+  const intensity = clip.backdropIntensity ?? 0;
+  if (effect === "none" || intensity <= 0) return "";
+  // Lazy-require to keep the hot path clean; helper is pure so memo-safe.
+  const { backdropToFfmpegFilter } = require("../../infographics/backdrop") as typeof import("../../infographics/backdrop");
+  return backdropToFfmpegFilter({
+    effect: effect as import("../../infographics/backdrop").BackdropEffect,
+    intensity,
+    color: clip.backdropColor ?? "#000000",
+  });
 }
 
 /**
@@ -671,6 +716,12 @@ export async function composeTimeline(
   onProgress?: (timeSeconds: number) => void
 ): Promise<{ success: boolean; error?: string }> {
   const { resolution, frameRate, videoClips, audioClips } = composition;
+  // Design resolution the overlays were authored at. When it differs from
+  // `resolution` (e.g. 1920x1080 project exported as 1080x1920), infographic
+  // overlays are rendered at their design pixel size so text stays
+  // proportional to the overlay box; FFmpeg then scales to the export
+  // overlay dimensions.
+  const designResolution = composition.designResolution ?? resolution;
   const args: string[] = [];
 
   // Determine if we're using multi-track mode
@@ -711,6 +762,13 @@ export async function composeTimeline(
       "-vf", `scale=${resolution.width}:${resolution.height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=max(${resolution.width}\\,iw):max(${resolution.height}\\,ih):(ow-iw)/2:(oh-ih)/2`,
       "-r", frameRate.toString(),
       "-c:v", "libx264", "-preset", "medium", "-crf", String(composition.crf ?? 23),
+      // Force 4:2:0 chroma subsampling on the final encode. Without this, the
+      // output inherits whatever pixel format won out in the filter graph —
+      // which with yuva444p Remotion overlays in play ends up as yuv444p.
+      // Social platforms (X, Instagram, YouTube web uploads) reject anything
+      // other than yuv420p for H.264, often with misleading errors like
+      // "aspect ratio too small".
+      "-pix_fmt", "yuv420p",
       outputPath,
     ];
     if (onProgress) {
@@ -828,9 +886,10 @@ export async function composeTimeline(
         // Ensure we have a base to composite graphics onto
         ensureBaseCanvas();
 
-        // Render graphics overlays at this z-level
-        const { preRenderOverlays } = await import("./overlayCanvas");
-        const { specs: renderedSpecs, tempFiles } = await preRenderOverlays(layer.overlays, resolution);
+        // Render graphics overlays at this z-level (router dispatches between
+        // legacy canvas and Remotion per overlay; see server/lib/overlayRouter.ts).
+        const { prepareOverlays } = await import("./overlayRouter");
+        const { specs: renderedSpecs, tempFiles } = await prepareOverlays(layer.overlays, resolution, frameRate, designResolution);
         overlayTempFilesMultiTrack.push(...tempFiles);
 
         const { buildOverlayFilters } = await import("./overlayFilters");
@@ -1031,12 +1090,36 @@ export async function composeTimeline(
   }
 
   // Apply overlay filters after video compositing (only for single-track mode;
-  // in multi-track mode, overlays are already interleaved by z-order above)
+  // in multi-track mode, overlays are already interleaved by z-order above).
   const overlaySpecs = [...(composition.overlays || [])].sort((a, b) => (a.overlayOrder ?? 0) - (b.overlayOrder ?? 0));
   let overlayTempFiles: string[] = [];
+
+  // If there are overlays but NO video clips, fabricate a color base canvas
+  // so the overlays have something to composite onto. Without this the export
+  // produces audio-only output (filterComplex contains only [N:a] filters).
+  // Duration = longest of any overlay's endTime or any audio clip's end.
+  if (!isMultiTrack && overlaySpecs.length > 0 && !videoFinalLabel) {
+    let baseDuration = 0;
+    for (const o of overlaySpecs) {
+      if (o.endTime > baseDuration) baseDuration = o.endTime;
+    }
+    for (const a of audioClips) {
+      const rawDur = a.trimEnd - a.trimStart;
+      const effDur = computeEffectiveDuration(rawDur, a.speed || 1, a.speedRampIn || 0, a.speedRampOut || 0);
+      const end = (a.offset || 0) + effDur;
+      if (end > baseDuration) baseDuration = end;
+    }
+    if (baseDuration <= 0) baseDuration = 10;
+    const baseLabel = "vbase";
+    filterParts.push(
+      `color=c=black:s=${resolution.width}x${resolution.height}:r=${frameRate}:d=${baseDuration.toFixed(4)},format=yuv420p[${baseLabel}]`
+    );
+    videoFinalLabel = baseLabel;
+  }
+
   if (!isMultiTrack && overlaySpecs.length > 0 && videoFinalLabel) {
-    const { preRenderOverlays } = await import("./overlayCanvas");
-    const { specs: renderedSpecs, tempFiles } = await preRenderOverlays(overlaySpecs, resolution);
+    const { prepareOverlays } = await import("./overlayRouter");
+    const { specs: renderedSpecs, tempFiles } = await prepareOverlays(overlaySpecs, resolution, frameRate, designResolution);
     overlayTempFiles = tempFiles;
 
     const { buildOverlayFilters } = await import("./overlayFilters");
@@ -1092,6 +1175,13 @@ export async function composeTimeline(
   if (audioOutputs.length > 0) args.push("-map", "[aout]");
 
   args.push("-c:v", "libx264", "-preset", "medium", "-crf", String(composition.crf ?? 23));
+  // Force 4:2:0 chroma subsampling on the final encode. Without this, the
+  // output inherits whatever pixel format won out in the filter graph — which
+  // with yuva444p Remotion overlays in play ends up as yuv444p. Social
+  // platforms (X, Instagram, YouTube web uploads) reject anything other than
+  // yuv420p for H.264, often with misleading errors like "aspect ratio too
+  // small".
+  args.push("-pix_fmt", "yuv420p");
   if (audioOutputs.length > 0) {
     args.push("-c:a", "aac", "-b:a", "192k");
   }

@@ -56,6 +56,10 @@ export interface Track {
   locked: number | null;
   visible: number | null;
   color: string | null;
+  /** Per-track look treatment applied to every video clip. Clip-level override wins if set. */
+  backdropEffect?: string | null;   // "none" | "mute" | "mono" | "dim" | "blur" | "tint"
+  backdropIntensity?: number | null; // 0..1
+  backdropColor?: string | null;
   clips: Clip[];
   overlays?: Overlay[];
   transitions?: Transition[];
@@ -115,6 +119,10 @@ export interface Clip {
   chromaKeyColor: string | null;
   chromaKeySimilarity: number | null;
   chromaKeyBlend: number | null;
+  /** Per-clip override of the track's backdrop look. Null = inherit. */
+  backdropEffect?: string | null;
+  backdropIntensity?: number | null;
+  backdropColor?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -123,6 +131,13 @@ export interface Overlay {
   id: string;
   trackId: string;
   type: "text" | "shape" | "image";
+  /**
+   * Infographic component id (e.g. "text.basic", "callout.circle"). Back-
+   * filled on server boot for legacy rows (server/lib/overlayMigration.ts).
+   */
+  component?: string | null;
+  /** Bumped when a component's prop shape changes. */
+  schemaVersion?: number | null;
   name: string;
   startTime: number;
   endTime: number;

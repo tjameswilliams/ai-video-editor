@@ -35,6 +35,7 @@ app.post("/projects/:projectId/export", async (c) => {
         const props = JSON.parse(o.properties || "{}");
         overlays.push({
           type: o.type as "text" | "shape" | "image",
+          component: o.component ?? undefined,
           startTime: o.startTime, endTime: o.endTime,
           x: o.x || 50, y: o.y || 50, width: o.width || 50, height: o.height || 10,
           rotation: o.rotation || 0, opacity: o.opacity || 1,
@@ -67,6 +68,10 @@ app.post("/projects/:projectId/export", async (c) => {
       if (clip.type === "video" && track.visible) {
         videoClipIds.push(clip.id);
         trackVideoClipIds.push(clip.id);
+        // Resolve track-level backdrop with any clip-level override.
+        const backdropEffect = (clip.backdropEffect ?? track.backdropEffect ?? "none") as string;
+        const backdropIntensity = clip.backdropIntensity ?? track.backdropIntensity ?? 0.5;
+        const backdropColor = clip.backdropColor ?? track.backdropColor ?? "#000000";
         const clipSpec = {
           filePath: getFilePath(clip.filePath),
           offset: clip.offset || 0,
@@ -84,6 +89,7 @@ app.post("/projects/:projectId/export", async (c) => {
           canvasY: clip.canvasY ?? 50,
           canvasWidth: clip.canvasWidth ?? 100,
           canvasHeight: clip.canvasHeight ?? 100,
+          backdropEffect, backdropIntensity, backdropColor,
         };
         videoClips.push(clipSpec);
         trackVideoClips.push(clipSpec);
@@ -134,6 +140,12 @@ app.post("/projects/:projectId/export", async (c) => {
 
   const resString = resolutionOverride || project.resolution || "1920x1080";
   const [w, h] = resString.split("x").map(Number);
+  // Design resolution the project (and its overlays) was authored at — used
+  // to size infographic renders so text stays proportional to the overlay
+  // box when the export resolution differs. Falls back to the export
+  // resolution when the project has none set.
+  const designResString = project.resolution || resString;
+  const [dw, dh] = designResString.split("x").map(Number);
   const outputId = newId();
   const outputPath = getFilePath(`export_${outputId}.${format}`);
   const crf = quality === "high" ? 18 : quality === "low" ? 28 : 23;
@@ -141,6 +153,7 @@ app.post("/projects/:projectId/export", async (c) => {
 
   const composition: TimelineComposition = {
     resolution: { width: w, height: h },
+    designResolution: { width: dw, height: dh },
     frameRate: project.frameRate || 30,
     duration: 0,
     videoClips,

@@ -30,6 +30,7 @@ export const exportTools: Record<string, ToolHandler> = {
           const props = JSON.parse(o.properties || "{}");
           overlays.push({
             type: o.type as "text" | "shape" | "image",
+            component: o.component ?? undefined,
             startTime: o.startTime,
             endTime: o.endTime,
             x: o.x || 50,
@@ -75,6 +76,9 @@ export const exportTools: Record<string, ToolHandler> = {
             speedRampOut: clip.speedRampOut || 0,
             fadeIn: clip.fadeIn || 0,
             fadeOut: clip.fadeOut || 0,
+            backdropEffect: (clip.backdropEffect ?? track.backdropEffect ?? "none") as string,
+            backdropIntensity: clip.backdropIntensity ?? track.backdropIntensity ?? 0.5,
+            backdropColor: clip.backdropColor ?? track.backdropColor ?? "#000000",
           });
         }
         const hasAudio = clip.type === "audio" || (clip.type === "video" && clip.sampleRate);

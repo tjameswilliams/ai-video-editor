@@ -1,6 +1,13 @@
 import type { Overlay, Keyframe } from "../types";
 
-/** Parse JSON fields that may be strings */
+/**
+ * Client-side overlay positioning. Keeps keyframe + enter/exit animation
+ * logic in a single place so the DraggableOverlay bounding box stays in
+ * sync with the Remotion <Player> it wraps. Content-specific CSS (fonts,
+ * backgrounds, shape borders) no longer lives here — those are rendered
+ * by the infographics/ React components.
+ */
+
 function parseProps(overlay: Overlay): { properties: Record<string, unknown>; keyframes: Keyframe[] } {
   const properties = typeof overlay.properties === "string"
     ? JSON.parse(overlay.properties) : overlay.properties;
@@ -9,12 +16,10 @@ function parseProps(overlay: Overlay): { properties: Record<string, unknown>; ke
   return { properties: properties || {}, keyframes: keyframes || [] };
 }
 
-/** Filter overlays visible at the given time */
 export function getActiveOverlays(overlays: Overlay[], currentTime: number): Overlay[] {
   return overlays.filter((o) => currentTime >= o.startTime && currentTime < o.endTime);
 }
 
-/** Easing functions */
 function ease(t: number, easing: string = "linear"): number {
   t = Math.max(0, Math.min(1, t));
   switch (easing) {
@@ -25,25 +30,22 @@ function ease(t: number, easing: string = "linear"): number {
   }
 }
 
-/** Interpolate between keyframe values at a given relative time */
 export function interpolateKeyframes(
   keyframes: Keyframe[],
   relativeTime: number,
-  baseValues: Record<string, unknown>
+  _baseValues: Record<string, unknown>,
 ): Record<string, unknown> {
   if (!keyframes || keyframes.length === 0) return {};
 
   const result: Record<string, unknown> = {};
   const sorted = [...keyframes].sort((a, b) => a.time - b.time);
 
-  // Collect all animated property names
   const propNames = new Set<string>();
   for (const kf of sorted) {
     for (const key of Object.keys(kf.properties)) propNames.add(key);
   }
 
   for (const prop of propNames) {
-    // Find surrounding keyframes for this property
     let before: { time: number; value: unknown; easing?: string } | null = null;
     let after: { time: number; value: unknown; easing?: string } | null = null;
 
@@ -71,33 +73,26 @@ export function interpolateKeyframes(
   return result;
 }
 
-/** Compute animation-adjusted opacity for enter/exit presets */
 function computeAnimationOpacity(overlay: Overlay, relativeTime: number, totalDuration: number): number {
   let opacity = overlay.opacity;
   const enterDur = overlay.enterDuration || 0;
   const exitDur = overlay.exitDuration || 0;
 
-  // Fade in
   if (overlay.enterAnimation !== "none" && enterDur > 0 && relativeTime < enterDur) {
     opacity *= relativeTime / enterDur;
   }
-
-  // Fade out
   const timeFromEnd = totalDuration - relativeTime;
   if (overlay.exitAnimation !== "none" && exitDur > 0 && timeFromEnd < exitDur) {
     opacity *= timeFromEnd / exitDur;
   }
-
   return opacity;
 }
 
-/** Compute animation-adjusted transform for enter/exit presets */
 function computeAnimationTransform(overlay: Overlay, relativeTime: number, totalDuration: number): string {
   const transforms: string[] = [];
   const enterDur = overlay.enterDuration || 0;
   const exitDur = overlay.exitDuration || 0;
 
-  // Enter animation offset
   if (enterDur > 0 && relativeTime < enterDur) {
     const t = relativeTime / enterDur;
     const eased = ease(t, "easeOut");
@@ -110,7 +105,6 @@ function computeAnimationTransform(overlay: Overlay, relativeTime: number, total
     }
   }
 
-  // Exit animation offset
   const timeFromEnd = totalDuration - relativeTime;
   if (exitDur > 0 && timeFromEnd < exitDur) {
     const t = timeFromEnd / exitDur;
@@ -123,30 +117,26 @@ function computeAnimationTransform(overlay: Overlay, relativeTime: number, total
     }
   }
 
-  // Base rotation
   if (overlay.rotation) {
     transforms.push(`rotate(${overlay.rotation}deg)`);
   }
-
   return transforms.join(" ");
 }
 
-/** Compute CSS styles for an overlay at the current time.
- *  outputHeight is the project's target resolution height (e.g. 1080).
- *  Font sizes and padding are defined at that resolution and scaled
- *  proportionally to the preview container. */
-export function computeOverlayStyle(
+/**
+ * Bounding-box-only CSS: position, size, opacity, transform. The inner
+ * <Player> (InfographicLayer) renders the overlay content itself.
+ */
+export function computeOverlayBoxStyle(
   overlay: Overlay,
   currentTime: number,
   containerWidth: number,
   containerHeight: number,
-  outputHeight: number = 1080,
 ): React.CSSProperties {
-  const { properties, keyframes } = parseProps(overlay);
+  const { keyframes } = parseProps(overlay);
   const relativeTime = currentTime - overlay.startTime;
   const totalDuration = overlay.endTime - overlay.startTime;
 
-  // Apply keyframe interpolation
   const interpolated = interpolateKeyframes(keyframes, relativeTime, {
     x: overlay.x, y: overlay.y, width: overlay.width, height: overlay.height,
     opacity: overlay.opacity, rotation: overlay.rotation,
@@ -159,13 +149,11 @@ export function computeOverlayStyle(
   const baseOpacity = (interpolated.opacity as number) ?? overlay.opacity;
   const rotation = (interpolated.rotation as number) ?? overlay.rotation;
 
-  // Convert percentage to pixels
   const pxX = (x / 100) * containerWidth;
   const pxY = (y / 100) * containerHeight;
   const pxW = (w / 100) * containerWidth;
   const pxH = (h / 100) * containerHeight;
 
-  // Anchor offset
   const anchorX = overlay.anchorX ?? 0.5;
   const anchorY = overlay.anchorY ?? 0.5;
   const left = pxX - pxW * anchorX;
@@ -175,7 +163,7 @@ export function computeOverlayStyle(
   const animOpacity = computeAnimationOpacity(overlayWithInterp, relativeTime, totalDuration);
   const animTransform = computeAnimationTransform(overlayWithInterp, relativeTime, totalDuration);
 
-  const style: React.CSSProperties = {
+  return {
     position: "absolute",
     left,
     top,
@@ -185,51 +173,4 @@ export function computeOverlayStyle(
     transform: animTransform || undefined,
     pointerEvents: "none",
   };
-
-  // Scale factor: font sizes and padding are defined at the output resolution,
-  // scale them to fit the preview container.
-  const scale = containerHeight / outputHeight;
-
-  // Type-specific styling
-  if (overlay.type === "text") {
-    const rawFontSize = (properties.fontSize as number) || 24;
-    const rawPadding = (properties.padding as number) || 0;
-    const rawBorderRadius = (properties.borderRadius as number) || 0;
-    const textAlign = (properties.textAlign as string) || "center";
-    const verticalAlign = (properties.verticalAlign as string) || "center";
-    const flexMap: Record<string, string> = { left: "flex-start", center: "center", right: "flex-end", top: "flex-start", bottom: "flex-end" };
-    Object.assign(style, {
-      display: "flex",
-      flexDirection: "column" as const,
-      alignItems: flexMap[textAlign] || "center",
-      justifyContent: flexMap[verticalAlign] || "center",
-      textAlign: textAlign as "left" | "center" | "right",
-      fontFamily: (properties.fontFamily as string) || "sans-serif",
-      fontSize: rawFontSize * scale,
-      fontWeight: (properties.fontWeight as string) || "normal",
-      fontStyle: (properties.fontStyle as string) || "normal",
-      color: (properties.color as string) || "#ffffff",
-      backgroundColor: (properties.backgroundColor as string) || "transparent",
-      padding: rawPadding * scale,
-      borderRadius: rawBorderRadius * scale,
-      lineHeight: (properties.lineHeight as number) || 1.2,
-      textShadow: (properties.shadow as string) || undefined,
-      overflow: "hidden",
-      whiteSpace: "pre-wrap" as const,
-      wordBreak: "break-word" as const,
-    });
-  } else if (overlay.type === "shape") {
-    const shape = (properties.shape as string) || "rect";
-    const rawStrokeWidth = (properties.strokeWidth as number) || 0;
-    const rawBorderRadius = (properties.borderRadius as number) || 0;
-    Object.assign(style, {
-      backgroundColor: (properties.fillColor as string) || "transparent",
-      border: rawStrokeWidth
-        ? `${rawStrokeWidth * scale}px solid ${(properties.strokeColor as string) || "#ffffff"}`
-        : undefined,
-      borderRadius: shape === "circle" ? "50%" : (rawBorderRadius * scale),
-    });
-  }
-
-  return style;
 }

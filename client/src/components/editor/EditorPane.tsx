@@ -4,8 +4,10 @@ const LANE_HEIGHT = 52; // px per lane
 import { useStore } from "../../store";
 import { api } from "../../api/client";
 import { VideoPreview } from "./VideoPreview";
-import { OverlayPropertiesPanel } from "./OverlayPropertiesPanel";
+import { InfographicPropertiesPanel } from "./InfographicPropertiesPanel";
+import { InfographicLibrary } from "./InfographicLibrary";
 import { TransitionPicker } from "./TransitionPicker";
+import { TrackContextMenu } from "./TrackContextMenu";
 import type { Track, Clip, Overlay, Transition } from "../../types";
 
 /**
@@ -121,6 +123,7 @@ export function EditorPane() {
   const reorderTracks = useStore((s) => s.reorderTracks);
 
   const [pxPerSec, setPxPerSec] = useState(50);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const timelineRef = useRef<HTMLDivElement>(null);
   const [selectedTransition, setSelectedTransition] = useState<Transition | null>(null);
   const [confirmDeleteTrackId, setConfirmDeleteTrackId] = useState<string | null>(null);
@@ -265,7 +268,8 @@ export function EditorPane() {
   const timelineWidth = Math.max(totalDuration * pxPerSec + 200, 800);
 
   return (
-    <div className="h-full flex flex-col" onDrop={handleDrop} onDragOver={handleDragOver}>
+    <div className="h-full flex flex-row" onDrop={handleDrop} onDragOver={handleDragOver}>
+      <div className="flex-1 flex flex-col min-w-0">
       {/* Video Preview Area */}
       <div className="h-1/2 border-b border-zinc-800 bg-black flex items-center justify-center">
         {hasVideoClips || hasOverlays ? (
@@ -347,6 +351,15 @@ export function EditorPane() {
         >
           + Shape
         </button>
+        <button
+          onClick={() => setLibraryOpen((v) => !v)}
+          className={`text-[10px] px-2 py-1 rounded text-white ${
+            libraryOpen ? "bg-blue-600" : "bg-blue-600/80 hover:bg-blue-500"
+          }`}
+          title="Browse infographic library"
+        >
+          {libraryOpen ? "× Library" : "+ Library"}
+        </button>
 
         <div className="w-px h-5 bg-zinc-700 mx-1" />
 
@@ -380,7 +393,7 @@ export function EditorPane() {
       {selectedClipId && !selectedOverlayId && <ClipPropertiesPanel clipId={selectedClipId} />}
 
       {/* Overlay Properties Panel */}
-      {selectedOverlayId && <OverlayPropertiesPanel />}
+      {selectedOverlayId && <InfographicPropertiesPanel />}
       {selectedTransition && (
         <TransitionPicker
           transition={selectedTransition}
@@ -545,6 +558,10 @@ export function EditorPane() {
           </div>
         );
       })()}
+      </div>
+      {libraryOpen && (
+        <InfographicLibrary onClose={() => setLibraryOpen(false)} />
+      )}
     </div>
   );
 }
@@ -591,6 +608,10 @@ function TrackRow({
   const trackScenes = sceneDescriptions[track.id] || [];
   const isVideo = track.type === "video";
   const isGraphics = track.type === "graphics";
+  const updateTrack = useStore((s) => s.updateTrack);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [nameDraft, setNameDraft] = useState(track.name);
 
   // Compute lanes for overlapping items
   const { laneMap, laneCount } = useMemo(() => {
@@ -665,7 +686,15 @@ function TrackRow({
       onClick={() => onSelectTrack(track.id)}
     >
       {/* Track Header */}
-      <div className="w-40 shrink-0 p-2 border-r border-zinc-800 bg-zinc-900">
+      <div
+        className="w-40 shrink-0 p-2 border-r border-zinc-800 bg-zinc-900"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setCtxMenu({ x: e.clientX, y: e.clientY });
+        }}
+        title="Right-click for track options"
+      >
         <div className="flex items-center gap-1.5">
           {/* Drag handle */}
           <span className="text-zinc-600 cursor-grab active:cursor-grabbing text-[10px] shrink-0 select-none" title="Drag to reorder layers">
@@ -679,7 +708,27 @@ function TrackRow({
             className="w-2 h-2 rounded-full shrink-0"
             style={{ backgroundColor: track.color || (isVideo ? "#3b82f6" : isGraphics ? "#a855f7" : "#22c55e") }}
           />
-          <span className="text-xs font-medium text-zinc-300 truncate flex-1">{track.name}</span>
+          {renaming ? (
+            <input
+              autoFocus
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") { updateTrack(track.id, { name: nameDraft }); setRenaming(false); }
+                if (e.key === "Escape") { setNameDraft(track.name); setRenaming(false); }
+              }}
+              onBlur={() => { updateTrack(track.id, { name: nameDraft }); setRenaming(false); }}
+              className="flex-1 bg-zinc-950 border border-zinc-700 rounded px-1 text-xs text-zinc-200"
+              onClick={(e) => e.stopPropagation()}
+            />
+          ) : (
+            <span
+              className="text-xs font-medium text-zinc-300 truncate flex-1"
+              onDoubleClick={(e) => { e.stopPropagation(); setNameDraft(track.name); setRenaming(true); }}
+            >
+              {track.name}
+            </span>
+          )}
           <button
             className="text-zinc-600 hover:text-red-400 text-[10px] leading-none shrink-0 p-0.5 rounded hover:bg-zinc-800 transition-colors"
             title="Delete track"
@@ -690,11 +739,32 @@ function TrackRow({
         </div>
         <div className="flex items-center gap-2 mt-1">
           <span className="text-[10px] text-zinc-500 uppercase">{track.type}</span>
-          {isMuted && <span className="text-[10px] text-red-400">M</span>}
+          {isMuted && <span className="text-[10px] text-red-400" title="Muted">M</span>}
+          {track.solo === 1 && <span className="text-[10px] text-yellow-400" title="Solo">S</span>}
+          {track.visible === 0 && <span className="text-[10px] text-zinc-500" title="Hidden">H</span>}
+          {track.locked === 1 && <span className="text-[10px] text-zinc-500" title="Locked">L</span>}
+          {track.backdropEffect && track.backdropEffect !== "none" && (
+            <span
+              className="text-[10px] text-blue-400"
+              title={`Backdrop: ${track.backdropEffect} @ ${Math.round((track.backdropIntensity ?? 0.5) * 100)}%`}
+            >
+              ◉{track.backdropEffect}
+            </span>
+          )}
           {isTranscribing && <span className="text-[10px] text-yellow-400 animate-pulse">Transcribing...</span>}
           {isAnalyzingScenes && <span className="text-[10px] text-cyan-400 animate-pulse">Analyzing...</span>}
         </div>
       </div>
+      {ctxMenu && (
+        <TrackContextMenu
+          track={track}
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          onClose={() => setCtxMenu(null)}
+          onRequestRename={() => { setNameDraft(track.name); setRenaming(true); }}
+          onRequestDelete={() => onDeleteTrack(track.id)}
+        />
+      )}
 
       {/* Clip / Overlay area */}
       <div
@@ -1220,9 +1290,8 @@ function ClipBlock({
   const effectiveDur = clipEffectiveDur(clip);
   const isClipVideo = clip.type === "video";
   const totalDuration = clip.duration || 0;
-  const clipEnd = offset + effectiveDur;
   const clipTranscriptions = transcriptions.filter(
-    (t) => t.endTime > offset && t.startTime < clipEnd
+    (t) => t.endTime > ts && t.startTime < te
   );
 
   const updateClipStore = useStore((s) => s.updateClip);
@@ -1402,8 +1471,8 @@ function ClipBlock({
         <div className="absolute left-0 right-0 bottom-0 h-5 bg-zinc-900/60 border-t border-zinc-700/30 overflow-hidden pointer-events-none">
           {clipTranscriptions.map((t) => {
             const clipWidth = effectiveDur * pxPerSec;
-            const localStart = Math.max(0, t.startTime - offset);
-            const localEnd = Math.min(effectiveDur, t.endTime - offset);
+            const localStart = Math.max(0, (t.startTime - ts) / clipSpeed);
+            const localEnd = Math.min(effectiveDur, (t.endTime - ts) / clipSpeed);
             const left = (localStart / effectiveDur) * clipWidth;
             const segWidth = ((localEnd - localStart) / effectiveDur) * clipWidth;
             if (segWidth < 4) return null;

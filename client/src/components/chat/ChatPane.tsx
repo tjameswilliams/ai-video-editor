@@ -104,9 +104,9 @@ function ToolCallSegment({ toolCall }: { toolCall: ToolCall }) {
         : "bg-zinc-700 text-zinc-400"
     }`}>
       {toolCall.status === "executed" ? "Done" : toolCall.status === "rejected" ? "Failed" : "..."}: {toolCall.name}
-      {toolCall.arguments && ("label" in toolCall.arguments || "track_id" in toolCall.arguments || "text" in toolCall.arguments) && (
+      {toolCall.arguments && ("label" in toolCall.arguments || "brief" in toolCall.arguments || "text" in toolCall.arguments || "track_id" in toolCall.arguments) && (
         <span className="ml-1 text-zinc-400">
-          ({String(toolCall.arguments.label || toolCall.arguments.track_id || toolCall.arguments.text || "").slice(0, 40)})
+          ({String(toolCall.arguments.label || toolCall.arguments.brief || toolCall.arguments.text || toolCall.arguments.track_id || "").slice(0, 60)})
         </span>
       )}
     </div>
@@ -200,6 +200,63 @@ function AssistantMessage({ msg, isLast, isStreaming: streaming }: { msg: ChatMe
           {msg.toolCalls.map((tc) => <ToolCallSegment key={tc.id} toolCall={tc} />)}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Compact context-usage strip: progress bar + manual "Summarize" button.
+ * Renders below the chat header once the backend has reported tokens used
+ * (happens on the first assistant turn). Colors shift to amber at 60%, red
+ * at 80% — the same thresholds the server uses to auto-summarize.
+ */
+function ContextUsageBar() {
+  const contextStatus = useStore((s) => s.contextStatus);
+  const isSummarizing = useStore((s) => s.isSummarizing);
+  const isStreaming = useStore((s) => s.isStreaming);
+  const summarizeChat = useStore((s) => s.summarizeChat);
+  const messages = useStore((s) => s.messages);
+
+  // Hide entirely only when the chat is empty. The bar needs to be visible
+  // after reload too — contextStatus is only populated after a live chat
+  // turn, so we render the Summarize button without a progress fill until
+  // the server reports back.
+  if (messages.length === 0) return null;
+
+  const hasLiveStatus = !!contextStatus;
+  const pct = hasLiveStatus
+    ? Math.min((contextStatus!.used / contextStatus!.total) * 100, 100)
+    : 0;
+  const barColor = pct >= 80 ? "bg-red-500" : pct >= 60 ? "bg-amber-500" : "bg-blue-500";
+  const textColor = pct >= 80 ? "text-red-400" : pct >= 60 ? "text-amber-400" : "text-zinc-500";
+
+  return (
+    <div className="px-3 py-1.5 border-b border-zinc-800/50 flex items-center gap-2 shrink-0">
+      <div className="flex-1 flex items-center gap-2 min-w-0">
+        <div className="flex-1 h-1 bg-zinc-800 rounded-full overflow-hidden">
+          {hasLiveStatus && (
+            <div
+              className={`h-full rounded-full transition-all duration-500 ${barColor}`}
+              style={{ width: `${pct}%` }}
+            />
+          )}
+        </div>
+        <span className={`text-[10px] tabular-nums shrink-0 ${textColor}`}>
+          {hasLiveStatus ? `${Math.round(pct)}%` : "—"}
+        </span>
+      </div>
+      <button
+        onClick={summarizeChat}
+        disabled={isSummarizing || isStreaming || messages.length < 3}
+        className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 hover:text-zinc-100 hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shrink-0"
+        title={
+          messages.length < 3
+            ? "Send a few messages before you can summarize"
+            : "Summarize conversation to free up context"
+        }
+      >
+        {isSummarizing ? "Summarizing..." : "Summarize"}
+      </button>
     </div>
   );
 }
@@ -320,6 +377,9 @@ export function ChatPane() {
           </button>
         </div>
       </div>
+
+      {/* Context usage + manual summarize */}
+      <ContextUsageBar />
 
       {/* Active Plan */}
       {activePlan && activePlan.status !== "completed" && activePlan.status !== "cancelled" && (

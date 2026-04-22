@@ -187,13 +187,25 @@ app.post("/chat", async (c) => {
   let consecutiveErrors = 0;
 
   // Process attachments on messages (images → base64, documents → text extraction)
-  const processedMessages = await Promise.all(clientMessages.map(processAttachments));
+  const processedMessages = (
+    await Promise.all(clientMessages.map(processAttachments))
+  ).filter((m: { role: string; content: unknown }) => {
+    // Moonshot rejects assistant messages with empty content ("must not be
+    // empty"). These get into history when a turn was a pure tool-call (no
+    // text) — the client saves the message with an empty content string and
+    // sends it back on the next turn. We don't ship tool_calls in history,
+    // so the message conveys nothing anyway. Drop it before forwarding.
+    if (m.role !== "assistant") return true;
+    if (Array.isArray(m.content)) return m.content.length > 0;
+    return typeof m.content === "string" && m.content.trim().length > 0;
+  });
 
   const conversation: Array<{
     role: string;
     content: string | Array<{ type: string; text?: string; image_url?: { url: string } }>;
     tool_calls?: Array<{ id: string; type: string; function: { name: string; arguments: string } }>;
     tool_call_id?: string;
+    reasoning_content?: string;
   }> = [
     { role: "system", content: systemPrompt },
     ...processedMessages,
@@ -204,13 +216,33 @@ app.post("/chat", async (c) => {
   const threshold = Math.floor(contextWindow * 0.8);
 
   const encoder = new TextEncoder();
+  const abortSignal = c.req.raw.signal;
   const stream = new ReadableStream({
     async start(controller) {
+      let closed = false;
+      let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+
       function send(event: string, data: unknown) {
-        controller.enqueue(
-          encoder.encode(`data: ${JSON.stringify({ type: event, ...data as object })}\n\n`)
-        );
+        if (closed) return;
+        try {
+          controller.enqueue(
+            encoder.encode(`data: ${JSON.stringify({ type: event, ...data as object })}\n\n`)
+          );
+        } catch {
+          // Controller closed from under us (client disconnect). Mark closed
+          // so subsequent sends short-circuit and the loop breaks on next check.
+          closed = true;
+        }
       }
+
+      const onAbort = () => {
+        closed = true;
+        // Cancel the upstream LLM read so we stop spending tokens after the
+        // client walks away, rather than draining the full response.
+        activeReader?.cancel().catch(() => {});
+      };
+      if (abortSignal.aborted) closed = true;
+      else abortSignal.addEventListener("abort", onAbort, { once: true });
 
       try {
         send("context_status", { used: totalTokens, total: contextWindow });
@@ -240,8 +272,10 @@ app.post("/chat", async (c) => {
 
         // Outer loop: allows auto-continuation when a plan is still executing
         while (planContinuations <= MAX_PLAN_CONTINUATIONS) {
+        if (closed) break;
 
         while (turnCount < maxTurns) {
+          if (closed) break;
           turnCount++;
 
           const midLoopTokens = estimateFullContextUsage(conversation, toolsJson);
@@ -305,6 +339,7 @@ app.post("/chat", async (c) => {
           }
 
           const reader = llmResponse.body.getReader();
+          activeReader = reader;
           const decoder = new TextDecoder();
           let buffer = "";
           let content = "";
@@ -313,7 +348,15 @@ app.post("/chat", async (c) => {
           let finishReason = "";
 
           while (true) {
-            const { done, value } = await reader.read();
+            if (closed) break;
+            let done: boolean | undefined;
+            let value: Uint8Array | undefined;
+            try {
+              ({ done, value } = await reader.read());
+            } catch {
+              // reader.cancel() was called (client aborted) — just stop reading.
+              break;
+            }
             if (done) break;
             buffer += decoder.decode(value, { stream: true });
             const lines = buffer.split("\n");
@@ -351,6 +394,9 @@ app.post("/chat", async (c) => {
               } catch {}
             }
           }
+          activeReader = null;
+
+          if (closed) break;
 
           if (finishReason !== "tool_calls" || toolCalls.length === 0) {
             // If a plan is executing and the LLM stopped without asking a question,
@@ -394,9 +440,15 @@ app.post("/chat", async (c) => {
               type: "function" as const,
               function: { name: tc.function.name, arguments: tc.function.arguments },
             })),
+            // Moonshot/Kimi requires reasoning_content on every assistant
+            // tool-call message when thinking is enabled; other providers
+            // ignore the extra field. Only attach when we actually captured
+            // thinking this turn so we don't send an empty string.
+            ...(thinking ? { reasoning_content: thinking } : {}),
           });
 
           for (const tc of toolCalls) {
+            if (closed) break;
             let args: Record<string, unknown> = {};
             try { args = JSON.parse(tc.function.arguments || "{}"); } catch {}
 
@@ -468,7 +520,11 @@ app.post("/chat", async (c) => {
         console.error("[chat] Stream error:", message, error instanceof Error ? error.stack : "");
         send("error", { message });
       } finally {
-        controller.close();
+        abortSignal.removeEventListener("abort", onAbort);
+        if (!closed) {
+          closed = true;
+          try { controller.close(); } catch {}
+        }
       }
     },
   });

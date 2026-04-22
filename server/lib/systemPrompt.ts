@@ -48,17 +48,18 @@ export function getSystemPrompt(context: {
 You have access to tools for:
 - Project queries: get project status, clip info, timeline overview
 - Clip operations: add, split, trim, move, delete, duplicate clips
-- Track management: add, delete, rename, reorder tracks, set volume/mute/visibility
+- Track management: add, delete, rename, reorder tracks, set volume/mute/visibility, set per-track backdrop look (set_track_backdrop with effect: mute/mono/dim/blur/tint) to tone down footage so infographics placed on top pop
 - Audio separation: extract audio from video clips into separate audio tracks
 - AI generation: generate video, images, music/audio, and speech using configured plugins. For images, use generate_image with plugin='comfyui-image' (ComfyUI workflows) or plugin='nano-banana' (Nano Banana, fast, supports compositing/editing multiple images). For music, use generate_audio with tags (style) and lyrics (song text with [Verse], [Chorus] markers). For text-to-speech, use generate_tts with the text to speak; it uses voice cloning from a default or user-uploaded voice file. For IA2V (image+audio to video, e.g. talking head), use generate_video with start_frame/source_clip_id AND source_audio/source_audio_clip_id. Generated audio/speech goes to an audio track.
 - FFLF workflows: First Frame Last Frame video generation
 - Export: compose timeline into output video file
 - Markers: add, list, delete timeline markers
-- Motion graphics: add text overlays, shape overlays, image overlays with positioning, animation presets (fadeIn, slideUp, etc.), and timing
+- Motion graphics: add_infographic + list_infographic_components render Remotion React components — text, shapes, images, and richer items like lower thirds, callouts, charts, code blocks, audiograms, and kinetic captions. Call list_infographic_components FIRST when the user asks for anything visual, then add_infographic with the chosen id + props (validated against a Zod schema server-side). Edit existing overlays with update_overlay / delete_overlay / list_overlays / set_overlay_animation. For "circle/point at X" requests, use annotate_item (or suggest_annotation_position + add_infographic) to locate the target via the vision model. For TikTok-style captions over a transcribed track, use add_captions_from_transcription (assembles timed spans automatically). For audio waveform visualization, use add_audiogram which pre-samples a clip's amplitudes. When the user wants something no built-in template covers (custom 3D/2D animation, bespoke data-viz, elaborate title sequence), use create_custom_infographic as an ESCAPE HATCH — it authors a bespoke Remotion component from the brief, validates + smoke-renders it, and places the overlay. First-use is slow (~10–30s); fall back to templates when one fits.
 - Transitions: add crossfade, wipe, slide, fade-to-black, zoom, push transitions between clips
 - Transcription: speech-to-text transcription, search transcriptions by text or meaning, rename speakers
 - Scene analysis: detect scene changes, capture key frames, describe visual content with AI vision, search scenes by description
 - Asset library: browse, search, and re-use previously generated assets. Every AI generation is automatically tracked with its prompt, seed, workflow, and parameters. Use list_assets to browse, search_assets for text search, search_assets_semantic for meaning-based search, get_asset_info for full details. When regenerating an asset, use get_asset_info to retrieve original parameters.
+- Web research & sourcing: use web_search to find reference material or stock imagery, fetch_webpage to read the full content of a page, and download_image to pull an image URL into the project asset library (it lands as a regular image asset, usable on the timeline or as an image overlay). Prefer download_image over hotlinking — external URLs expire and are not accessible during export.
 
 The timeline consists of tracks (video or audio type), each containing clips positioned at specific offsets. Clips use non-destructive trimming via trimStart/trimEnd points within the source file.
 

@@ -2,6 +2,13 @@ import { db, schema } from "../db/client";
 import { Agent as HttpAgent, request as httpRequest } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { Readable } from "node:stream";
+import {
+  detectProvider,
+  anthropicChat,
+  anthropicStream,
+  type OAIMessage,
+  type OAITool,
+} from "./llmAnthropic";
 
 type MessageContent =
   | string
@@ -32,6 +39,8 @@ interface LLMConfig {
   model: string;
   temperature: number;
   maxOutputTokens: number;
+  /** "auto" | "anthropic" | "openai" — auto routes by base URL. */
+  provider: string;
 }
 
 export async function getLLMConfig(): Promise<LLMConfig> {
@@ -46,6 +55,33 @@ export async function getLLMConfig(): Promise<LLMConfig> {
     model: map.model || "llama3.2",
     temperature: parseFloat(map.temperature || "0.7"),
     maxOutputTokens: parseInt(map.maxOutputTokens || "16384"),
+    provider: map.provider || "auto",
+  };
+}
+
+/**
+ * Optional override for code-generation tasks (currently the custom-
+ * infographic authoring loop). Mirrors the vision config: setting only
+ * `authoringModel` swaps the model on the same provider; setting URL/key
+ * too lets you point authoring at a totally different provider — useful
+ * because thinking-tuned models like Kimi-k2.6 are great at the planning
+ * agent layer but burn minutes of CoT when asked to generate code.
+ *
+ * Falls through to the main LLM config when fields are blank, so leaving
+ * everything empty preserves existing behavior.
+ */
+export async function getAuthoringLLMConfig(): Promise<{
+  model: string;
+  apiBaseUrl?: string;
+  apiKey?: string;
+}> {
+  const rows = await db.select().from(schema.settings);
+  const map: Record<string, string> = {};
+  for (const row of rows) map[row.key] = row.value;
+  return {
+    model: map.authoringModel || map.model || "llama3.2",
+    apiBaseUrl: map.authoringApiBaseUrl || undefined,
+    apiKey: map.authoringApiKey || undefined,
   };
 }
 
@@ -351,6 +387,23 @@ export function getToolDefinitions() {
             visible: { type: "boolean" },
           },
           required: ["track_id", "visible"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "set_track_backdrop",
+        description: "Apply a track-level visual treatment to every video clip on a track so infographics placed on higher tracks read more clearly. Presets: 'mute' (desaturate + dim), 'mono' (grayscale), 'dim' (darken), 'blur' (defocus), 'tint' (color wash — uses `color`), 'none' (clear). Intensity 0..1 controls strength.",
+        parameters: {
+          type: "object",
+          properties: {
+            track_id: { type: "string" },
+            effect: { type: "string", enum: ["none", "mute", "mono", "dim", "blur", "tint"] },
+            intensity: { type: "number", description: "0..1, default 0.5" },
+            color: { type: "string", description: "Hex color for the 'tint' preset." },
+          },
+          required: ["track_id"],
         },
       },
     },
@@ -703,56 +756,176 @@ export function getToolDefinitions() {
         },
       },
     },
-    // --- Overlays / Motion Graphics ---
+    // --- Infographics (Remotion React components) ---
     {
       type: "function" as const,
       function: {
-        name: "add_text_overlay",
-        description: "Add a text overlay to the timeline. Creates a graphics track if none exists. Use this for titles, captions, lower thirds, etc.",
+        name: "list_infographic_components",
+        description: "Discover the available infographic/motion-graphic components with their id, category, description, example props, and prop schema. Call this FIRST when the user asks for anything visual beyond a plain caption (charts, callouts, lower thirds, etc.) so you know which component to pass to add_infographic.",
         parameters: {
           type: "object",
           properties: {
-            text: { type: "string", description: "The text content to display" },
-            start_time: { type: "number", description: "When the overlay appears (seconds)" },
-            end_time: { type: "number", description: "When the overlay disappears (seconds)" },
-            x: { type: "number", description: "Horizontal position (0-100, percentage, default: 50)" },
-            y: { type: "number", description: "Vertical position (0-100, percentage, default: 80)" },
-            width: { type: "number", description: "Width (0-100, percentage, default: 60)" },
-            height: { type: "number", description: "Height (0-100, percentage, default: 8)" },
-            font_size: { type: "number", description: "Font size in pixels (default: 36)" },
-            color: { type: "string", description: "Text color hex (default: #ffffff)" },
-            background_color: { type: "string", description: "Background color hex with alpha (e.g. #00000080)" },
-            font_weight: { type: "string", enum: ["normal", "bold", "lighter"] },
+            category: {
+              type: "string",
+              enum: ["dataViz", "annotation", "branding", "list", "legacy"],
+              description: "Filter to one category (optional).",
+            },
+          },
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "add_infographic",
+        description: "Add a motion-graphic overlay rendered by a React/Remotion component. First call list_infographic_components to pick a component id and see its props schema. Props are validated against the component's Zod schema on the server — invalid fields come back as a structured error. Covers all overlay use cases: text, shapes, images, callouts, charts, lower thirds, etc.",
+        parameters: {
+          type: "object",
+          properties: {
+            component: { type: "string", description: "Component id from list_infographic_components, e.g. 'text.basic', 'shape.circle', 'callout.circle'." },
+            props: { type: "object", description: "Component-specific props, shape from list_infographic_components." },
+            start_time: { type: "number", description: "Timeline start in seconds." },
+            end_time: { type: "number", description: "Timeline end in seconds. Defaults to start_time + component's defaultDuration." },
+            x: { type: "number", description: "Center x as percent of frame width (0-100). Default 50." },
+            y: { type: "number", description: "Center y as percent of frame height (0-100). Default 50." },
+            width: { type: "number", description: "Width as percent of frame width (0-100). Defaults to the component's recommendedSize." },
+            height: { type: "number", description: "Height as percent of frame height (0-100). Defaults to the component's recommendedSize." },
+            rotation: { type: "number", description: "Rotation in degrees. Default 0." },
+            opacity: { type: "number", description: "Base opacity 0-1. Default 1." },
             enter_animation: { type: "string", enum: ["none", "fadeIn", "slideLeft", "slideRight", "slideUp", "slideDown", "scaleIn"] },
             exit_animation: { type: "string", enum: ["none", "fadeOut", "slideLeft", "slideRight", "slideUp", "slideDown"] },
+            enter_duration: { type: "number" },
+            exit_duration: { type: "number" },
+            name: { type: "string", description: "Label for the overlay in the timeline." },
+            track_id: { type: "string", description: "Graphics track to place on (auto-created if omitted)." },
           },
-          required: ["text", "start_time", "end_time"],
+          required: ["component", "props", "start_time"],
         },
       },
     },
     {
       type: "function" as const,
       function: {
-        name: "add_shape_overlay",
-        description: "Add a shape overlay (rectangle or circle) to the timeline.",
+        name: "create_custom_infographic",
+        description: "ESCAPE HATCH — only use when no built-in component from list_infographic_components fits the brief. Generates a bespoke Remotion React component from a natural-language description, validates/compiles/smoke-renders it, and places the resulting overlay on the timeline. Slow on first use (~10–30s while the LLM authors + Remotion bundles + Chromium renders a test frame). Returns overlay + component id. Failures come back with the specific validation or runtime errors so you can decide whether to retry with a clearer brief or fall back to a template.",
         parameters: {
           type: "object",
           properties: {
-            shape: { type: "string", enum: ["rect", "circle"], description: "Shape type" },
-            start_time: { type: "number" },
-            end_time: { type: "number" },
-            x: { type: "number" },
-            y: { type: "number" },
-            width: { type: "number" },
-            height: { type: "number" },
-            fill_color: { type: "string", description: "Fill color hex with alpha" },
-            stroke_color: { type: "string" },
-            stroke_width: { type: "number" },
+            brief: {
+              type: "string",
+              description: "Natural-language description of the motion graphic: content, style, key animations. The component cannot accept user-editable props — bake your content into the brief (exact text, numbers, colors).",
+            },
+            style_hints: {
+              type: "string",
+              description: "Optional extra guidance — color palette, typography, inspiration ('like an Apple keynote stat reveal').",
+            },
+            start_time: { type: "number", description: "Timeline start in seconds." },
+            end_time: { type: "number", description: "Timeline end in seconds. Defaults to start_time + 4." },
+            x: { type: "number", description: "Center x as percent of frame (0-100). Default 50." },
+            y: { type: "number", description: "Center y as percent of frame (0-100). Default 50." },
+            width: { type: "number", description: "Width as percent of frame. Default 100 (full frame)." },
+            height: { type: "number", description: "Height as percent of frame. Default 100 (full frame)." },
+            rotation: { type: "number" },
+            opacity: { type: "number" },
+            enter_animation: { type: "string", enum: ["none", "fadeIn", "slideLeft", "slideRight", "slideUp", "slideDown", "scaleIn"] },
+            exit_animation: { type: "string", enum: ["none", "fadeOut", "slideLeft", "slideRight", "slideUp", "slideDown"] },
+            name: { type: "string", description: "Label for the overlay in the timeline." },
+            track_id: { type: "string" },
+            max_attempts: { type: "number", description: "Retry budget when the generated component fails validation or smoke render. Default 3, max 5." },
+            use_vision_review: { type: "boolean", description: "After a clean smoke render, show the frame to the vision LLM; allow ONE revision if the output doesn't match the brief. Costs an extra vision call on every generation; leave off unless the user specifically cares about fidelity." },
           },
-          required: ["start_time", "end_time"],
+          required: ["brief", "start_time"],
         },
       },
     },
+    {
+      type: "function" as const,
+      function: {
+        name: "suggest_annotation_position",
+        description: "Use a vision model to locate a described target in a specific video frame. Returns {x, y, width, height} as percentages of frame size, plus confidence. Cached per (clip, time, description). Use before add_infographic when the user asks you to annotate, circle, or point at something in a clip.",
+        parameters: {
+          type: "object",
+          properties: {
+            clip_id: { type: "string" },
+            time_in_clip: { type: "number", description: "Time within the clip's SOURCE timebase (seconds). Usually clip.trimStart + offset-from-clip-start." },
+            target_description: { type: "string", description: "Plain-language target, e.g. 'the red car', 'the laptop screen', 'the speaker's face'." },
+          },
+          required: ["clip_id", "time_in_clip", "target_description"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "add_captions_from_transcription",
+        description: "Build a captions.kinetic infographic from the transcription of a track. Auto-extracts timed spans from the transcriptions table so you don't have to hand-author them. Requires transcribe_track to have run first.",
+        parameters: {
+          type: "object",
+          properties: {
+            track_id: { type: "string", description: "Track id (audio or video) whose transcription to read." },
+            start_time: { type: "number", description: "Project-timeline start in seconds (default 0)." },
+            end_time: { type: "number", description: "Project-timeline end in seconds (default: last transcribed segment)." },
+            overlay_start_time: { type: "number", description: "Timeline time where the overlay begins. Defaults to start_time." },
+            style: { type: "string", enum: ["tiktok", "karaoke", "subtitle"], description: "Caption animation style." },
+            font_size: { type: "number" },
+            color: { type: "string" },
+            highlight_color: { type: "string" },
+            background_color: { type: "string" },
+            max_words_per_line: { type: "number" },
+            align: { type: "string", enum: ["left", "center", "right"] },
+            x: { type: "number" }, y: { type: "number" },
+            width: { type: "number" }, height: { type: "number" },
+          },
+          required: ["track_id"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "add_audiogram",
+        description: "Build an audiogram.bars overlay that reacts to an audio clip's waveform. Pre-samples the amplitude once server-side so the rendered component is instant. Use for podcasts, music reveals, or any audio-forward segment.",
+        parameters: {
+          type: "object",
+          properties: {
+            clip_id: { type: "string", description: "Audio or audible-video clip id to visualize." },
+            overlay_start_time: { type: "number", description: "Timeline start. Defaults to the clip's offset." },
+            duration: { type: "number", description: "How long the audiogram shows. Defaults to the clip's trimmed length." },
+            sample_count: { type: "number", description: "Amplitude samples in the array (more = smoother). Default ~30/sec." },
+            style: { type: "string", enum: ["bars", "wave", "circular"] },
+            bar_count: { type: "number" },
+            bar_color: { type: "string" },
+            background_color: { type: "string" },
+            mirrored: { type: "boolean" },
+            reactiveness: { type: "number", description: ">1 exaggerates, <1 dampens" },
+            rounded_caps: { type: "boolean" },
+            x: { type: "number" }, y: { type: "number" },
+            width: { type: "number" }, height: { type: "number" },
+          },
+          required: ["clip_id"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "annotate_item",
+        description: "One-shot 'circle the X at time T' helper. Calls suggest_annotation_position then add_infographic with a callout/highlight component positioned over the located item. Use for quick annotations; switch to the two-step flow when you want to inspect coordinates first.",
+        parameters: {
+          type: "object",
+          properties: {
+            clip_id: { type: "string" },
+            time: { type: "number", description: "Time within the clip's SOURCE timebase (seconds)." },
+            description: { type: "string", description: "Plain-language target to annotate." },
+            annotation_type: { type: "string", description: "Component id to use (default 'callout.circle'; falls back to 'shape.circle' if callouts aren't registered yet)." },
+            duration_seconds: { type: "number", description: "How long the annotation stays on screen. Default 3." },
+            props: { type: "object", description: "Override props passed to the annotation component." },
+          },
+          required: ["clip_id", "time", "description"],
+        },
+      },
+    },
+    // --- Overlay CRUD (type-agnostic; creation lives in add_infographic) ---
     {
       type: "function" as const,
       function: {
@@ -1005,6 +1178,53 @@ export function getToolDefinitions() {
         },
       },
     },
+    // --- Web research & image sourcing ---
+    {
+      type: "function" as const,
+      function: {
+        name: "web_search",
+        description: "Search the web for information. Returns titles, URLs, and snippets. Use this to find stock images, reference photos, B-roll sources, article content, or facts to display as overlays.",
+        parameters: {
+          type: "object",
+          properties: {
+            query: { type: "string", description: "Search query" },
+            num_results: { type: "number", description: "Number of results (default 8, max 20)" },
+          },
+          required: ["query"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "fetch_webpage",
+        description: "Fetch and extract the main readable content of a web page. Use after web_search to read a promising result, or to pull details from a user-provided URL.",
+        parameters: {
+          type: "object",
+          properties: {
+            url: { type: "string", description: "URL to fetch" },
+            max_length: { type: "number", description: "Max character length of returned content (default 15000)" },
+          },
+          required: ["url"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "download_image",
+        description: "Download an image from a URL (or local path) and register it as a project asset. Use when you find an image online that should go on the timeline or as an overlay. Returns assetId + local URL; the image then appears in the asset library and can be dropped onto tracks or used as an image overlay.",
+        parameters: {
+          type: "object",
+          properties: {
+            url: { type: "string", description: "Image URL or local path" },
+            description: { type: "string", description: "Short description of the image — stored as the asset's prompt and used for semantic search. Should capture what the image shows." },
+            source_page_url: { type: "string", description: "Optional: the page the image was found on (for provenance)" },
+          },
+          required: ["url"],
+        },
+      },
+    },
     // Planning
     {
       type: "function" as const,
@@ -1034,6 +1254,18 @@ export async function streamChat(
   tools?: ReturnType<typeof getToolDefinitions>
 ): Promise<Response> {
   const config = await getLLMConfig();
+
+  if (detectProvider(config.apiBaseUrl, config.provider) === "anthropic") {
+    return anthropicStream({
+      apiBaseUrl: config.apiBaseUrl,
+      apiKey: config.apiKey,
+      model: config.model,
+      temperature: config.temperature,
+      maxOutputTokens: config.maxOutputTokens,
+      messages: messages as unknown as OAIMessage[],
+      tools: tools as unknown as OAITool[] | undefined,
+    });
+  }
 
   const body: Record<string, unknown> = {
     model: config.model,
@@ -1116,39 +1348,275 @@ export async function streamChat(
 
 export async function chatCompletion(
   messages: ChatMessage[],
-  tools?: ReturnType<typeof getToolDefinitions>,
-  overrides?: { model?: string; apiBaseUrl?: string; apiKey?: string },
+  tools?: ReturnType<typeof getToolDefinitions> | Array<Record<string, unknown>>,
+  overrides?: {
+    model?: string;
+    apiBaseUrl?: string;
+    apiKey?: string;
+    provider?: string;
+    /**
+     * Skip the model's internal chain-of-thought when the caller has a
+     * tight retry loop of its own. Used by custom-infographic authoring
+     * because Kimi-k2.6 with thinking enabled burns its entire output
+     * budget on reasoning tokens before emitting any code. Translates to
+     * provider-specific fields; other providers ignore the extras.
+     */
+    disableThinking?: boolean;
+    /**
+     * Per-call override of `max_tokens`. Defaults to the user's config
+     * value (typically 16384). Authoring sets a tighter cap so a runaway
+     * thinking-model can't chew up the entire budget before surfacing.
+     */
+    maxOutputTokens?: number;
+    /**
+     * OpenAI-compatible `tool_choice`. Use an object like
+     * `{ type: "function", function: { name: "submit_x" } }` to force
+     * the model into a specific function call — shuts down preamble and
+     * (on most providers) the reasoning_content block too.
+     */
+    toolChoice?: "auto" | "required" | "none" | { type: "function"; function: { name: string } };
+  },
 ) {
   const config = await getLLMConfig();
   const model = overrides?.model || config.model;
   const apiBaseUrl = overrides?.apiBaseUrl || config.apiBaseUrl;
   const apiKey = overrides?.apiKey || config.apiKey;
+  const provider = detectProvider(apiBaseUrl, overrides?.provider || config.provider);
+
+  if (provider === "anthropic") {
+    return anthropicChat({
+      apiBaseUrl,
+      apiKey,
+      model,
+      temperature: config.temperature,
+      maxOutputTokens: config.maxOutputTokens,
+      messages: messages as unknown as OAIMessage[],
+      tools: tools as unknown as OAITool[] | undefined,
+      // Anthropic has thinking off by default and we never opt in here,
+      // so there's nothing to disable — left as a no-op.
+    });
+  }
 
   const body: Record<string, unknown> = {
     model,
     messages,
     temperature: config.temperature,
-    max_tokens: config.maxOutputTokens,
-    stream: false,
+    max_tokens: overrides?.maxOutputTokens ?? config.maxOutputTokens,
+    // Streaming is an internal implementation detail here — we assemble the
+    // full response and return the same OAIChatResponse-shaped object that
+    // the old non-streaming path did. The reason to stream: a non-streaming
+    // request blocks on the full generation before any bytes come back, and
+    // Kimi-style providers with thinking enabled commonly take 5+ minutes
+    // to emit a multi-thousand-token component. We don't know in advance
+    // whether the provider has stalled or is just working, so a single
+    // wall-clock ceiling is a bad bet. Instead we stream, accumulate, and
+    // enforce a per-token idle timeout below.
+    stream: true,
   };
 
   if (tools && tools.length > 0) {
     body.tools = tools;
   }
 
-  const res = await fetch(`${apiBaseUrl}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify(body),
-  });
+  if (overrides?.toolChoice !== undefined) {
+    body.tool_choice = overrides.toolChoice;
+  }
+
+  if (overrides?.disableThinking) {
+    // Per-provider flags to minimize server-side chain-of-thought. Each
+    // provider rejects the shapes it doesn't use, so we only send the
+    // keys that are accepted by at least one of the providers we actually
+    // hit.
+    //   Moonshot/Kimi: `enable_thinking=false` — their real off switch.
+    //   OpenAI/Moonshot: `reasoning_effort="minimal"` — Moonshot's enum is
+    //   `minimal|low|medium|high` (no "none"), OpenAI's is the same. This
+    //   is the lowest-effort acceptable everywhere; a full "off" has to
+    //   come from `enable_thinking` on Moonshot.
+    // We intentionally skip `thinking: false` — Moonshot/Anthropic both
+    // require `thinking` to be an object when present (Moonshot 400s with
+    // "bool is not acceptable").
+    body.enable_thinking = false;
+    body.reasoning_effort = "minimal";
+  }
+
+  // Idle timeout: abort if no bytes arrive for 90s. An active generation
+  // resets this on every chunk, so arbitrarily long outputs are fine as
+  // long as the provider is still producing. A truly stalled connection
+  // gets killed quickly.
+  const IDLE_MS = 90_000;
+  const HEARTBEAT_MS = 10_000;
+  const abort = new AbortController();
+  let idleTimedOut = false;
+  const scheduleIdle = () => setTimeout(() => {
+    idleTimedOut = true;
+    abort.abort();
+  }, IDLE_MS);
+  let idleTimer = scheduleIdle();
+  const resetIdle = () => {
+    clearTimeout(idleTimer);
+    idleTimer = scheduleIdle();
+  };
+
+  const tag = `[llm/stream ${model}]`;
+  const t0 = Date.now();
+  const payloadBytes = JSON.stringify(body).length;
+  const messageCount = Array.isArray(messages) ? messages.length : 0;
+  console.log(
+    `${tag} → ${apiBaseUrl} messages=${messageCount} payload=${payloadBytes}b tools=${tools?.length ?? 0}`,
+  );
+
+  let res: Response;
+  try {
+    res = await fetch(`${apiBaseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(body),
+      signal: abort.signal,
+    });
+  } catch (err) {
+    clearTimeout(idleTimer);
+    const msg = idleTimedOut
+      ? `chatCompletion idle ${IDLE_MS}ms without headers`
+      : (err as Error).message;
+    console.error(`${tag} ✗ connect failed after ${Date.now() - t0}ms: ${msg}`);
+    throw new Error(msg);
+  }
+
+  const headersMs = Date.now() - t0;
+  console.log(`${tag} headers status=${res.status} at ${headersMs}ms`);
 
   if (!res.ok) {
+    clearTimeout(idleTimer);
     const errorText = await res.text();
     throw new Error(`LLM API error ${res.status}: ${errorText}`);
   }
+  if (!res.body) {
+    clearTimeout(idleTimer);
+    throw new Error("LLM API: no response body");
+  }
 
-  return res.json();
+  // Heartbeat: log progress every HEARTBEAT_MS so a human watching the log
+  // can tell the difference between "still generating" and "dead". Shows
+  // chunk count, elapsed, and an estimate of content so far.
+  const progress = { chunks: 0, bytes: 0, firstByteMs: -1 };
+  const heartbeat = setInterval(() => {
+    const elapsed = Date.now() - t0;
+    console.log(
+      `${tag} ⏱ ${elapsed}ms chunks=${progress.chunks} bytes=${progress.bytes}` +
+      (progress.firstByteMs >= 0 ? ` ttfb=${progress.firstByteMs}ms` : " (no bytes yet)"),
+    );
+  }, HEARTBEAT_MS);
+
+  try {
+    const result = await assembleStreamedCompletion(res.body, (ev) => {
+      resetIdle();
+      progress.chunks++;
+      progress.bytes += ev.bytes;
+      if (progress.firstByteMs < 0) progress.firstByteMs = Date.now() - t0;
+    });
+    const totalMs = Date.now() - t0;
+    const content = result.choices[0]?.message?.content ?? "";
+    const reasoning = result.choices[0]?.message?.reasoning_content ?? "";
+    const toolCalls = result.choices[0]?.message?.tool_calls?.length ?? 0;
+    console.log(
+      `${tag} ✓ ${totalMs}ms chunks=${progress.chunks} content=${content.length}ch reasoning=${reasoning.length}ch toolCalls=${toolCalls} finish=${result.choices[0]?.finish_reason}`,
+    );
+    return result;
+  } catch (err) {
+    const totalMs = Date.now() - t0;
+    const msg = idleTimedOut
+      ? `chatCompletion idle ${IDLE_MS}ms mid-stream (chunks=${progress.chunks}, bytes=${progress.bytes}, ttfb=${progress.firstByteMs}ms)`
+      : (err as Error).message;
+    console.error(`${tag} ✗ ${totalMs}ms ${msg}`);
+    throw new Error(msg);
+  } finally {
+    clearTimeout(idleTimer);
+    clearInterval(heartbeat);
+  }
+}
+
+/**
+ * Read an OpenAI-compatible `stream: true` chat.completions SSE and fold
+ * the deltas into a single response object with the same shape callers
+ * expect from a non-streamed completion: `choices[0].message.{content,
+ * reasoning_content, tool_calls}` plus `choices[0].finish_reason`.
+ *
+ * `onTick` is called every time a chunk is consumed — used by the caller
+ * to reset its idle-timeout watchdog.
+ */
+async function assembleStreamedCompletion(
+  body: ReadableStream<Uint8Array>,
+  onTick: (ev: { bytes: number }) => void,
+): Promise<{
+  choices: Array<{
+    message: {
+      role: "assistant";
+      content: string;
+      reasoning_content?: string;
+      tool_calls?: Array<{ id: string; type: string; function: { name: string; arguments: string } }>;
+    };
+    finish_reason: string;
+  }>;
+}> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let content = "";
+  let reasoning = "";
+  let finishReason = "";
+  const toolCalls: Array<{ id: string; type: string; function: { name: string; arguments: string } }> = [];
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    onTick({ bytes: value?.byteLength ?? 0 });
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+    for (const line of lines) {
+      if (!line.startsWith("data: ")) continue;
+      const data = line.slice(6).trim();
+      if (!data || data === "[DONE]") continue;
+      try {
+        const parsed = JSON.parse(data);
+        const choice = parsed.choices?.[0];
+        const delta = choice?.delta;
+        if (choice?.finish_reason) finishReason = choice.finish_reason;
+        if (delta?.content) content += delta.content;
+        if (delta?.reasoning_content) reasoning += delta.reasoning_content;
+        if (delta?.thinking) reasoning += delta.thinking;
+        if (Array.isArray(delta?.tool_calls)) {
+          for (const tc of delta.tool_calls) {
+            const idx = tc.index ?? 0;
+            while (toolCalls.length <= idx) {
+              toolCalls.push({ id: "", type: "function", function: { name: "", arguments: "" } });
+            }
+            if (tc.id) toolCalls[idx].id = tc.id;
+            if (tc.function?.name) toolCalls[idx].function.name += tc.function.name;
+            if (tc.function?.arguments) toolCalls[idx].function.arguments += tc.function.arguments;
+          }
+        }
+      } catch {
+        // Malformed chunk — ignore and keep reading. Providers occasionally
+        // emit partial JSON mid-chunk that the next chunk completes.
+      }
+    }
+  }
+
+  return {
+    choices: [
+      {
+        message: {
+          role: "assistant",
+          content,
+          ...(reasoning ? { reasoning_content: reasoning } : {}),
+          ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+        },
+        finish_reason: finishReason || "stop",
+      },
+    ],
+  };
 }

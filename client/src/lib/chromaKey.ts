@@ -20,13 +20,47 @@ export interface ChromaKeyOptions {
   blend: number; // 0.0-1.0, edge softness
 }
 
-function hexToRgb(hex: string): [number, number, number] {
+export function hexToRgb(hex: string): [number, number, number] {
   const h = hex.replace("#", "");
   return [
     parseInt(h.substring(0, 2), 16),
     parseInt(h.substring(2, 4), 16),
     parseInt(h.substring(4, 6), 16),
   ];
+}
+
+// BT.601 chroma difference coefficients (matches FFmpeg's RGB_TO_U/V_CCIR).
+const UR = -0.168736, UG = -0.331264, UB = 0.5;
+const VR = 0.5, VG = -0.418688, VB = -0.081312;
+
+/** Chroma distance in YUV space, computed directly from RGB deltas. */
+export function chromaDistance(
+  r: number, g: number, b: number,
+  keyR: number, keyG: number, keyB: number,
+): number {
+  const dr = r - keyR, dg = g - keyG, db = b - keyB;
+  const du = UR * dr + UG * dg + UB * db;
+  const dv = VR * dr + VG * dg + VB * db;
+  return Math.sqrt(du * du + dv * dv);
+}
+
+/**
+ * Decide a pixel's new alpha given its chroma distance from the key.
+ * Returns 0 to fully erase, 1..254 to soften an edge, or null when the
+ * pixel falls outside the key/blend bands (alpha unchanged).
+ */
+export function chromaAlpha(
+  dist: number,
+  similarity: number,
+  blend: number,
+): number | null {
+  const maxDist = similarity * 255;
+  const blendRange = blend * 255;
+  if (dist < maxDist) return 0;
+  if (blendRange > 0 && dist < maxDist + blendRange) {
+    return Math.round(Math.min(255, ((dist - maxDist) / blendRange) * 255));
+  }
+  return null;
 }
 
 /**
@@ -74,31 +108,11 @@ export function createChromaKeyProcessor(
       const imageData = ctx.getImageData(0, 0, w, h);
       const data = imageData.data;
 
-      // FFmpeg chromakey threshold: similarity * 255 in YUV chroma distance
-      const maxDist = currentOptions.similarity * 255;
-      const blendRange = currentOptions.blend * 255;
-
-      // BT.601 chroma difference coefficients (matching FFmpeg's RGB_TO_U/V_CCIR)
-      const uR = -0.168736, uG = -0.331264, uB = 0.5;
-      const vR = 0.5, vG = -0.418688, vB = -0.081312;
-
+      const { similarity, blend } = currentOptions;
       for (let i = 0; i < data.length; i += 4) {
-        // Compute chroma distance directly from RGB deltas
-        // This avoids the lossy YUV→RGB→YUV round-trip
-        const dr = data[i] - keyR;
-        const dg = data[i + 1] - keyG;
-        const db = data[i + 2] - keyB;
-
-        const du = uR * dr + uG * dg + uB * db;
-        const dv = vR * dr + vG * dg + vB * db;
-        const dist = Math.sqrt(du * du + dv * dv);
-
-        if (dist < maxDist) {
-          data[i + 3] = 0;
-        } else if (blendRange > 0 && dist < maxDist + blendRange) {
-          const alpha = ((dist - maxDist) / blendRange) * 255;
-          data[i + 3] = Math.round(Math.min(255, alpha));
-        }
+        const dist = chromaDistance(data[i], data[i + 1], data[i + 2], keyR, keyG, keyB);
+        const alpha = chromaAlpha(dist, similarity, blend);
+        if (alpha !== null) data[i + 3] = alpha;
       }
 
       ctx.putImageData(imageData, 0, 0);

@@ -64,6 +64,12 @@ export async function sendChatMessage(content: string, attachments?: ChatAttachm
     const segments: MessageSegment[] = [];
     let currentSegmentType: "thinking" | "text" | null = null;
     let assistantMsgId = nanoid();
+    // Set when a tool call writes a new custom.<hash> component to
+    // infographics/customRegistry.generated.ts. The client's registry is
+    // baked into the bundle, so @remotion/player can't mount the new
+    // component without re-evaluating the module graph. We reload on done
+    // once every other piece of state (chat messages, overlays) is saved.
+    let needsRegistryReload = false;
 
     await parseSSEStream(reader, {
       onEvent: async (parsed) => {
@@ -136,6 +142,9 @@ export async function sendChatMessage(content: string, attachments?: ChatAttachm
             if (genTools.includes(tc.name as string)) {
               getState().loadAssets();
             }
+            if (tc.name === "create_custom_infographic") {
+              needsRegistryReload = true;
+            }
           }
         }
 
@@ -199,6 +208,16 @@ export async function sendChatMessage(content: string, attachments?: ChatAttachm
 
           if (toolCalls.length > 0) {
             await getState().loadTracks();
+          }
+
+          if (needsRegistryReload) {
+            // One or more custom.<hash> components were written to disk this
+            // turn. The client's REGISTRY was baked into the bundle, so the
+            // Player can't mount the new component — reload so Vite (dev) or
+            // the next boot (packaged) picks up the regenerated import map.
+            // Chat messages and overlays are already persisted above; a
+            // reload just rehydrates them from the DB.
+            window.location.reload();
           }
         }
 

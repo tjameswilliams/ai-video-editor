@@ -11,6 +11,7 @@
 
 interface OverlaySpec {
   type: "text" | "shape" | "image";
+  component?: string;
   startTime: number;
   endTime: number;
   x: number; // percentage 0-100
@@ -27,6 +28,15 @@ interface OverlaySpec {
   enterDuration: number;
   exitDuration: number;
   filePath?: string;
+  /**
+   * If true, `filePath` points to a video (WebM with alpha) that already
+   * contains real timed frames. The filter chain will skip `-loop 1` on the
+   * input and will NOT inject enter/exit fade filters (animations are baked
+   * into the Remotion render — though Phase 1's text.basic is still static,
+   * so FFmpeg fades are still applied; flip this to true once components
+   * handle their own enter/exit).
+   */
+  preRenderedAsVideo?: boolean;
 }
 
 interface AdditionalInput {
@@ -117,11 +127,14 @@ export function buildOverlayFilters(
     const enterDur = overlay.enterDuration || 0;
     const exitDur = overlay.exitDuration || 0;
 
-    // Add as a looped image input so we get a video stream with time progression.
-    // This is required for fade filters to work (they need multiple frames).
+    // Add as an input. For PNG overlays (canvas path), loop the still image
+    // so fade filters can animate over time. For WebM (Remotion path), the
+    // input already has real frames covering the overlay duration.
     additionalInputs.push({
       path: overlay.filePath,
-      options: ["-loop", "1", "-framerate", String(frameRate), "-t", String(duration + 1)],
+      options: overlay.preRenderedAsVideo
+        ? []
+        : ["-loop", "1", "-framerate", String(frameRate), "-t", String(duration + 1)],
     });
     const inputRef = additionalInputs.length;
     const imgLabel = `img${idx}`;

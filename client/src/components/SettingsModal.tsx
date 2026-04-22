@@ -4,9 +4,11 @@ import { WorkflowCheckboxDropdown } from "./comfy/WorkflowCheckboxDropdown";
 
 const TABS = [
   { id: "llm", label: "LLM" },
+  { id: "authoring", label: "Authoring" },
   { id: "vision", label: "Vision" },
   { id: "stt", label: "Speech-to-Text" },
   { id: "embeddings", label: "Embeddings" },
+  { id: "web", label: "Web" },
   { id: "comfyui", label: "ComfyUI" },
 ] as const;
 
@@ -29,9 +31,15 @@ export function SettingsModal() {
   const [visionApiBaseUrl, setVisionApiBaseUrl] = useState(settings.visionApiBaseUrl || "");
   const [visionApiKey, setVisionApiKey] = useState(settings.visionApiKey || "");
   const [visionModel, setVisionModel] = useState(settings.visionModel || "");
+  const [authoringApiBaseUrl, setAuthoringApiBaseUrl] = useState(settings.authoringApiBaseUrl || "");
+  const [authoringApiKey, setAuthoringApiKey] = useState(settings.authoringApiKey || "");
+  const [authoringModel, setAuthoringModel] = useState(settings.authoringModel || "");
   const [embeddingApiBaseUrl, setEmbeddingApiBaseUrl] = useState(settings.embeddingApiBaseUrl || "");
   const [embeddingApiKey, setEmbeddingApiKey] = useState(settings.embeddingApiKey || "");
   const [embeddingModel, setEmbeddingModel] = useState(settings.embeddingModel || "text-embedding-3-small");
+  const [braveSearchApiKey, setBraveSearchApiKey] = useState(settings.braveSearchApiKey || "");
+  const [googleSearchApiKey, setGoogleSearchApiKey] = useState(settings.googleSearchApiKey || "");
+  const [googleSearchCx, setGoogleSearchCx] = useState(settings.googleSearchCx || "");
 
   useEffect(() => {
     setApiBaseUrl(settings.apiBaseUrl || "http://localhost:11434/v1");
@@ -45,13 +53,19 @@ export function SettingsModal() {
     setVisionApiBaseUrl(settings.visionApiBaseUrl || "");
     setVisionApiKey(settings.visionApiKey || "");
     setVisionModel(settings.visionModel || "");
+    setAuthoringApiBaseUrl(settings.authoringApiBaseUrl || "");
+    setAuthoringApiKey(settings.authoringApiKey || "");
+    setAuthoringModel(settings.authoringModel || "");
     setEmbeddingApiBaseUrl(settings.embeddingApiBaseUrl || "");
     setEmbeddingApiKey(settings.embeddingApiKey || "");
     setEmbeddingModel(settings.embeddingModel || "text-embedding-3-small");
+    setBraveSearchApiKey(settings.braveSearchApiKey || "");
+    setGoogleSearchApiKey(settings.googleSearchApiKey || "");
+    setGoogleSearchCx(settings.googleSearchCx || "");
   }, [settings]);
 
   const handleSave = async () => {
-    await updateSettings({ apiBaseUrl, apiKey, model, temperature, contextWindow, visionApiBaseUrl, visionApiKey, visionModel, sttApiBaseUrl, sttApiKey, sttModel, embeddingApiBaseUrl, embeddingApiKey, embeddingModel });
+    await updateSettings({ apiBaseUrl, apiKey, model, temperature, contextWindow, visionApiBaseUrl, visionApiKey, visionModel, authoringApiBaseUrl, authoringApiKey, authoringModel, sttApiBaseUrl, sttApiKey, sttModel, embeddingApiBaseUrl, embeddingApiKey, embeddingModel, braveSearchApiKey, googleSearchApiKey, googleSearchCx });
     setShowSettings(false);
   };
 
@@ -101,6 +115,15 @@ export function SettingsModal() {
             </div>
           )}
 
+          {tab === "authoring" && (
+            <div className="space-y-3">
+              <p className="text-[10px] text-zinc-500 mb-1">Used by the custom-infographic generator to author Remotion components. Thinking-tuned models (e.g. Kimi-k2.6) are great for the planning agent but burn minutes of CoT on code generation — point this at a non-thinking model. Leave Model blank to inherit the main LLM model; leave URL/Key blank to use the main provider.</p>
+              <Field label="Authoring API URL" value={authoringApiBaseUrl} onChange={setAuthoringApiBaseUrl} />
+              <Field label="Authoring API Key" value={authoringApiKey} onChange={setAuthoringApiKey} type="password" />
+              <Field label="Authoring Model" value={authoringModel} onChange={setAuthoringModel} />
+            </div>
+          )}
+
           {tab === "stt" && (
             <div className="space-y-3">
               <Field label="STT API URL" value={sttApiBaseUrl} onChange={setSttApiBaseUrl} />
@@ -115,6 +138,20 @@ export function SettingsModal() {
               <Field label="Embedding API URL" value={embeddingApiBaseUrl} onChange={setEmbeddingApiBaseUrl} />
               <Field label="Embedding API Key" value={embeddingApiKey} onChange={setEmbeddingApiKey} type="password" />
               <Field label="Embedding Model" value={embeddingModel} onChange={setEmbeddingModel} />
+            </div>
+          )}
+
+          {tab === "web" && (
+            <div className="space-y-3">
+              <p className="text-[10px] text-zinc-500 mb-1">Configure the web_search tool used by the AI for research and finding stock imagery. Brave is recommended (free tier: 2000 queries/month at <a href="https://brave.com/search/api/" target="_blank" rel="noreferrer" className="underline">brave.com/search/api/</a>). Falls back to DuckDuckGo if none are set — may hit CAPTCHA under heavy use.</p>
+              <Field label="Brave Search API Key" value={braveSearchApiKey} onChange={setBraveSearchApiKey} type="password" />
+              <div className="pt-2 border-t border-zinc-800">
+                <p className="text-[10px] text-zinc-500 mb-2">Or use Google Custom Search (requires an API key and a Custom Search Engine ID).</p>
+                <div className="space-y-2">
+                  <Field label="Google Search API Key" value={googleSearchApiKey} onChange={setGoogleSearchApiKey} type="password" />
+                  <Field label="Google Search CX (engine ID)" value={googleSearchCx} onChange={setGoogleSearchCx} />
+                </div>
+              </div>
             </div>
           )}
 

@@ -2,8 +2,11 @@ import { useRef, useEffect, useMemo, useCallback, useState } from "react";
 import { useStore } from "../../store";
 import { api } from "../../api/client";
 import type { Clip, Track, Overlay } from "../../types";
-import { getActiveOverlays, computeOverlayStyle } from "../../lib/overlayRenderer";
+import { getActiveOverlays, computeOverlayBoxStyle } from "../../lib/overlayRenderer";
 import { createChromaKeyProcessor } from "../../lib/chromaKey";
+import { InfographicLayer } from "./InfographicLayer";
+import { inferComponentId } from "../../lib/inferComponent";
+import { resolveBackdrop, backdropToCssFilter, backdropTintOverlay } from "infographics/backdrop";
 
 /**
  * Compute the effective (output) duration of a clip with optional speed ramps.
@@ -128,10 +131,12 @@ export function VideoPreview() {
   const seekVersion = useStore((s) => s.seekVersion);
 
   // Parse output resolution for overlay scaling
-  const outputHeight = useMemo(() => {
+  const [outputWidth, outputHeight] = useMemo(() => {
     const res = project?.resolution || "1920x1080";
-    return Number(res.split("x")[1]) || 1080;
+    const [w, h] = res.split("x").map(Number);
+    return [w || 1920, h || 1080];
   }, [project?.resolution]);
+  const fps = useMemo(() => project?.frameRate || 30, [project?.frameRate]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
@@ -163,10 +168,19 @@ export function VideoPreview() {
       .filter((c) => c.type === "video");
   }, [visibleTracks]);
 
-  // Collect all audio clips across non-muted audio tracks
+  // Collect all audio clips across audible audio tracks. Solo on any
+  // video/audio track silences every other non-soloed track.
   const allAudioClips = useMemo(() => {
+    const anySolo = tracks.some(
+      (t) => (t.type === "audio" || t.type === "video") && t.solo === 1,
+    );
     return tracks
-      .filter((t) => t.type === "audio" && t.muted !== 1 && t.clips.length > 0)
+      .filter((t) =>
+        t.type === "audio" &&
+        t.muted !== 1 &&
+        (!anySolo || t.solo === 1) &&
+        t.clips.length > 0,
+      )
       .flatMap((t) => t.clips.map((c) => ({ ...c, trackVolume: t.volume ?? 1 })));
   }, [tracks]);
 
@@ -224,7 +238,9 @@ export function VideoPreview() {
                   overlay={overlay}
                   currentTime={currentTime}
                   containerSize={containerSize}
+                  outputWidth={outputWidth}
                   outputHeight={outputHeight}
+                  fps={fps}
                   overlayZIndex={overlayIdx + 1}
                 />
               ))}
@@ -499,15 +515,36 @@ function VideoTrackLayer({
     }
   }, [isPlaying]);
 
-  // Sync muted/volume
+  // Sync muted/volume. Honors track-level mute, track-level solo (silences
+  // every non-soloed audible track once any track is soloed), track volume,
+  // clip-level audioMuted, and clip volume. Mirrors the filter applied to
+  // allAudioClips in the VideoPreview parent so audio + video tracks behave
+  // consistently.
+  const anySolo = useStore((s) =>
+    s.tracks.some((t) => (t.type === "video" || t.type === "audio") && t.solo === 1),
+  );
+  const isSolo = track.solo === 1;
+  const trackMuted = track.muted === 1;
+  const trackVolume = track.volume ?? 1;
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    if (activeClip) {
-      video.muted = !!activeClip.audioMuted;
-      video.volume = Math.max(0, Math.min(1, activeClip.volume ?? 1));
-    }
-  }, [activeClip?.id, activeClip?.audioMuted, activeClip?.volume]);
+    if (!activeClip) return;
+    const effectivelyMuted =
+      trackMuted || !!activeClip.audioMuted || (anySolo && !isSolo);
+    video.muted = effectivelyMuted;
+    const clipVol = Math.max(0, Math.min(1, activeClip.volume ?? 1));
+    const combined = Math.max(0, Math.min(1, trackVolume * clipVol));
+    video.volume = combined;
+  }, [
+    activeClip?.id,
+    activeClip?.audioMuted,
+    activeClip?.volume,
+    trackMuted,
+    trackVolume,
+    anySolo,
+    isSolo,
+  ]);
 
   if (!activeClip) return null;
 
@@ -525,21 +562,32 @@ function VideoTrackLayer({
 
   const handleStyle = "w-2 h-2 bg-blue-500 border border-white rounded-sm absolute z-10";
 
+  // Resolve per-track / per-clip backdrop look for the preview.
+  const backdrop = resolveBackdrop(track, activeClip ?? undefined);
+  const cssFilter = backdropToCssFilter(backdrop);
+  const tintStyle = backdropTintOverlay(backdrop);
+  const videoBaseStyle: React.CSSProperties = hasChromaKey
+    ? { position: "absolute", opacity: 0, pointerEvents: "none" }
+    : {};
+  if (cssFilter) videoBaseStyle.filter = cssFilter;
+
   return (
     <div className="absolute inset-0 overflow-hidden" style={{ zIndex }}>
       <div style={posStyle} onMouseDown={handleDragStart}>
         <video
           ref={videoRef}
           className="w-full h-full object-contain"
-          style={hasChromaKey ? { position: "absolute", opacity: 0, pointerEvents: "none" } : undefined}
+          style={videoBaseStyle}
           playsInline
         />
         {hasChromaKey && (
           <canvas
             ref={canvasRef}
             className="w-full h-full object-contain"
+            style={cssFilter ? { filter: cssFilter } : undefined}
           />
         )}
+        {tintStyle && <div style={tintStyle} />}
 
         {/* Resize handles — shown when selected */}
         {isSelected && (
@@ -625,13 +673,17 @@ function DraggableOverlay({
   overlay,
   currentTime,
   containerSize,
+  outputWidth,
   outputHeight,
+  fps,
   overlayZIndex,
 }: {
   overlay: Overlay;
   currentTime: number;
   containerSize: { width: number; height: number };
+  outputWidth: number;
   outputHeight: number;
+  fps: number;
   overlayZIndex?: number;
 }) {
   const updateOverlay = useStore((s) => s.updateOverlay);
@@ -639,12 +691,14 @@ function DraggableOverlay({
   const selectedOverlayId = useStore((s) => s.selectedOverlayId);
   const isSelected = selectedOverlayId === overlay.id;
 
-  const style = computeOverlayStyle(overlay, currentTime, containerSize.width, containerSize.height, outputHeight);
+  const style = computeOverlayBoxStyle(overlay, currentTime, containerSize.width, containerSize.height);
   if (overlayZIndex !== undefined) {
     style.zIndex = overlayZIndex;
   }
-  const props = typeof overlay.properties === "string"
-    ? JSON.parse(overlay.properties) : overlay.properties;
+  const componentId = overlay.component ?? inferComponentId(overlay);
+  const overlayForPlayer: Overlay = overlay.component
+    ? overlay
+    : { ...overlay, component: componentId };
 
   const handleDragStart = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
@@ -737,18 +791,13 @@ function DraggableOverlay({
       }}
       onMouseDown={handleDragStart}
     >
-      {overlay.type === "text" && (
-        <span>{(props.text as string) || ""}</span>
-      )}
-      {overlay.type === "image" && props.filePath && (
-        <img
-          src={api.mediaUrl(props.filePath as string)}
-          alt={overlay.name}
-          className="w-full h-full"
-          draggable={false}
-          style={{ objectFit: (props.objectFit as string) as any || "contain" }}
-        />
-      )}
+      <InfographicLayer
+        overlay={overlayForPlayer}
+        currentTime={currentTime}
+        outputWidth={outputWidth}
+        outputHeight={outputHeight}
+        fps={fps}
+      />
 
       {/* Resize handles — shown when selected */}
       {isSelected && (

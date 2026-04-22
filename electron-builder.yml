@@ -8,6 +8,7 @@ files:
   - server/**/*.js
   - server/**/*.ts
   - drizzle/**/*
+  - infographics/**/*
   - node_modules/**/*
   - "!node_modules/ffmpeg-static"
   - "!node_modules/ffprobe-static"

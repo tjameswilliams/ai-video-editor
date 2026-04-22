@@ -10,6 +10,15 @@ data.db-shm
 # Uploads & generated files
 uploads/
 
+# LLM-authored custom Remotion components (code-gen output).
+# The stub customRegistry.generated.ts is tracked; actual generated bodies
+# and the custom/ working dir are not — they're user/LLM-authored at runtime.
+infographics/custom/*
+!infographics/custom/.gitkeep
+
+# Per-scope @remotion/bundler entries written by server/lib/remotionBundle.ts
+infographics/.scope-cache/
+
 # Build output
 client/dist/
 dist/

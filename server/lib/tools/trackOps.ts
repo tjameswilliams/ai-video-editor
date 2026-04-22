@@ -156,4 +156,42 @@ export const trackOpsTools: Record<string, ToolHandler> = {
       snapshotAfter: async () => [await snapshotTrack(trackId)],
     });
   },
+
+  /**
+   * Set the track-level backdrop look (mute/mono/dim/blur/tint) applied to
+   * every video clip on the track. Use this when a user wants a cleaner base
+   * for infographics on top. Clip-level overrides win over this if set on
+   * individual clips.
+   */
+  set_track_backdrop: async (args, projectId, undoContext) => {
+    const trackId = args.track_id as string;
+    const effect = args.effect as string | undefined;
+    const intensity = args.intensity as number | undefined;
+    const color = args.color as string | undefined;
+
+    const validEffects = new Set(["none", "mute", "mono", "dim", "blur", "tint"]);
+    if (effect !== undefined && !validEffects.has(effect)) {
+      return {
+        success: false,
+        result: `Invalid effect '${effect}'. Allowed: ${[...validEffects].join(", ")}`,
+      };
+    }
+
+    return withUndo({
+      undoContext,
+      projectId,
+      toolName: "set_track_backdrop",
+      label: `Set backdrop to ${effect ?? "(unchanged)"}`,
+      snapshotBefore: async () => ({ snapshots: [await snapshotTrack(trackId)] }),
+      execute: async () => {
+        const updates: Record<string, unknown> = { updatedAt: new Date().toISOString() };
+        if (effect !== undefined) updates.backdropEffect = effect;
+        if (typeof intensity === "number") updates.backdropIntensity = Math.max(0, Math.min(1, intensity));
+        if (typeof color === "string") updates.backdropColor = color;
+        await db.update(schema.tracks).set(updates).where(eq(schema.tracks.id, trackId));
+        return { result: `Track backdrop updated` };
+      },
+      snapshotAfter: async () => [await snapshotTrack(trackId)],
+    });
+  },
 };

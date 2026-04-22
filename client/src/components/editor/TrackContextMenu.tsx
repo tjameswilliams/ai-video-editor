@@ -1,0 +1,215 @@
+import { useEffect, useRef, useState } from "react";
+import { useStore } from "../../store";
+import { BACKDROP_PRESETS } from "infographics/backdrop";
+import type { Track } from "../../types";
+
+/**
+ * Right-click menu for a track header. Exposes track-level modifiers that
+ * previously had no UI surface: mute/solo, hide/show, lock, rename, delete,
+ * and the new per-track backdrop effect (with intensity + tint color for the
+ * "tint" preset).
+ *
+ * The menu positions itself at (x, y) and closes on outside click / Escape.
+ */
+export function TrackContextMenu({
+  track,
+  x,
+  y,
+  onClose,
+  onRequestRename,
+  onRequestDelete,
+}: {
+  track: Track;
+  x: number;
+  y: number;
+  onClose: () => void;
+  onRequestRename: () => void;
+  onRequestDelete: () => void;
+}) {
+  const updateTrack = useStore((s) => s.updateTrack);
+  const ref = useRef<HTMLDivElement>(null);
+  const [showBackdrop, setShowBackdrop] = useState(false);
+
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [onClose]);
+
+  const effect = (track.backdropEffect ?? "none") as string;
+  const intensity = track.backdropIntensity ?? 0.5;
+  const color = track.backdropColor ?? "#000000";
+
+  const toggle = (field: keyof Track, cur: number | null | undefined) => {
+    updateTrack(track.id, { [field]: cur ? 0 : 1 } as Partial<Track>);
+  };
+
+  const canHaveBackdrop = track.type === "video";
+
+  return (
+    <div
+      ref={ref}
+      className="fixed z-50 min-w-[200px] bg-zinc-900 border border-zinc-700 rounded shadow-xl py-1 text-xs text-zinc-200"
+      style={{ left: x, top: y }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <MenuItem
+        label={track.muted ? "Unmute track" : "Mute track"}
+        shortcut="M"
+        onClick={() => { toggle("muted", track.muted); onClose(); }}
+      />
+      <MenuItem
+        label={track.solo ? "Unsolo" : "Solo track"}
+        shortcut="S"
+        onClick={() => { toggle("solo", track.solo); onClose(); }}
+      />
+      <MenuItem
+        label={track.visible ? "Hide track" : "Show track"}
+        shortcut="H"
+        onClick={() => { toggle("visible", track.visible ? 1 : 0); onClose(); }}
+      />
+      <MenuItem
+        label={track.locked ? "Unlock track" : "Lock track"}
+        shortcut="L"
+        onClick={() => { toggle("locked", track.locked); onClose(); }}
+      />
+
+      <Divider />
+
+      <VolumeRow track={track} />
+
+      {canHaveBackdrop && (
+        <>
+          <Divider />
+          <MenuItem
+            label="Backdrop effect…"
+            trailing={<span className="text-zinc-500">{effect}</span>}
+            onClick={() => setShowBackdrop((v) => !v)}
+          />
+          {showBackdrop && (
+            <div className="px-2 py-1.5 bg-zinc-950 border-t border-b border-zinc-800">
+              <div className="grid grid-cols-3 gap-1 mb-1.5">
+                {BACKDROP_PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    className={`text-[10px] px-1.5 py-1 rounded ${
+                      effect === p.id
+                        ? "bg-blue-600 text-white"
+                        : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                    }`}
+                    title={p.description}
+                    onClick={() => updateTrack(track.id, { backdropEffect: p.id })}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <label className="flex items-center gap-1 mb-1">
+                <span className="text-[10px] text-zinc-400 w-16">Intensity</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={intensity}
+                  onChange={(e) =>
+                    updateTrack(track.id, { backdropIntensity: Number(e.target.value) })
+                  }
+                  className="flex-1 accent-blue-500"
+                />
+                <span className="text-[10px] text-zinc-500 w-7 text-right">
+                  {(intensity * 100).toFixed(0)}%
+                </span>
+              </label>
+              {effect === "tint" && (
+                <label className="flex items-center gap-1">
+                  <span className="text-[10px] text-zinc-400 w-16">Tint</span>
+                  <input
+                    type="color"
+                    value={color.slice(0, 7)}
+                    onChange={(e) => updateTrack(track.id, { backdropColor: e.target.value })}
+                    className="w-6 h-6 bg-zinc-900 border border-zinc-800 rounded"
+                  />
+                  <input
+                    type="text"
+                    value={color}
+                    onChange={(e) => updateTrack(track.id, { backdropColor: e.target.value })}
+                    className="flex-1 bg-zinc-900 border border-zinc-800 rounded px-1 py-0.5 text-[10px] font-mono"
+                  />
+                </label>
+              )}
+            </div>
+          )}
+        </>
+      )}
+
+      <Divider />
+
+      <MenuItem label="Rename…" onClick={() => { onRequestRename(); onClose(); }} />
+      <MenuItem
+        label="Delete track"
+        className="text-red-400 hover:bg-red-500/10"
+        onClick={() => { onRequestDelete(); onClose(); }}
+      />
+    </div>
+  );
+}
+
+function MenuItem({
+  label, shortcut, trailing, onClick, className,
+}: {
+  label: string;
+  shortcut?: string;
+  trailing?: React.ReactNode;
+  onClick: () => void;
+  className?: string;
+}) {
+  return (
+    <button
+      className={`w-full text-left flex items-center gap-3 px-3 py-1.5 hover:bg-zinc-800 ${className ?? ""}`}
+      onClick={onClick}
+    >
+      <span className="flex-1">{label}</span>
+      {trailing}
+      {shortcut && <span className="text-[10px] text-zinc-500">{shortcut}</span>}
+    </button>
+  );
+}
+
+function Divider() {
+  return <div className="my-1 border-t border-zinc-800" />;
+}
+
+function VolumeRow({ track }: { track: Track }) {
+  const updateTrack = useStore((s) => s.updateTrack);
+  const volume = track.volume ?? 1;
+  // Graphics tracks don't have a meaningful volume; still show but disabled.
+  const disabled = track.type === "graphics";
+  return (
+    <div className="px-3 py-1.5 flex items-center gap-2">
+      <span className="text-[10px] text-zinc-500 w-14">Volume</span>
+      <input
+        type="range"
+        min={0}
+        max={2}
+        step={0.05}
+        value={volume}
+        disabled={disabled}
+        onChange={(e) => updateTrack(track.id, { volume: Number(e.target.value) })}
+        className="flex-1 accent-blue-500 disabled:opacity-30"
+      />
+      <span className="text-[10px] text-zinc-500 w-8 text-right">
+        {(volume * 100).toFixed(0)}%
+      </span>
+    </div>
+  );
+}

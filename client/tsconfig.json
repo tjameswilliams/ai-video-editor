@@ -15,8 +15,10 @@
     "noUnusedParameters": false,
     "noFallthroughCasesInSwitch": true,
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "infographics": ["../infographics/index.ts"],
+      "infographics/*": ["../infographics/*"]
     }
   },
-  "include": ["src"]
+  "include": ["src", "../infographics/**/*.ts", "../infographics/**/*.tsx"]
 }

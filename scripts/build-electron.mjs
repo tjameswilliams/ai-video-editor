@@ -30,10 +30,36 @@ await esbuild.build({
     "ffmpeg-static",
     "ffprobe-static",
     "@napi-rs/canvas",
+    // esbuild ships its parser as a native binary that the JS API locates
+    // via a relative path from the API source. Bundling it breaks that
+    // path resolution and any transformSync/transform call hangs or
+    // throws at runtime — used by codegen/validate.ts.
+    "esbuild",
     // bun:sqlite is only imported conditionally under Bun — never reached in Node
     "bun:sqlite",
     "drizzle-orm/bun-sqlite",
     "drizzle-orm/bun-sqlite/migrator",
+    // Remotion and its transitive rspack/Chromium deps contain native .node
+    // bindings + binary blobs that esbuild can't inline. They must be loaded
+    // from node_modules at runtime.
+    "remotion",
+    "@remotion/bundler",
+    "@remotion/renderer",
+    "@remotion/google-fonts",
+    "@rspack/core",
+    "@rspack/binding",
+    "@rspack/binding-darwin-arm64",
+    "@rspack/binding-darwin-x64",
+    "@rspack/binding-linux-x64-gnu",
+    "@rspack/binding-linux-arm64-gnu",
+    "@rspack/binding-win32-x64-msvc",
+    "@rspack/binding-win32-arm64-msvc",
+    "puppeteer-core",
+    // jsdom reads its default-stylesheet.css via a path relative to its own
+    // source file; bundling breaks that resolution. @mozilla/readability pulls
+    // in jsdom types only but keep them together to be safe.
+    "jsdom",
+    "@mozilla/readability",
   ],
   banner: {
     // Provide __dirname and __filename for ESM compatibility, and require() for native modules

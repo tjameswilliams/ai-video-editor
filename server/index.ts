@@ -17,9 +17,19 @@ import comfyuiRoutes from "./routes/comfyui";
 import planRoutes from "./routes/plans";
 import folderRoutes from "./routes/folders";
 import assetRoutes from "./routes/assets";
+import customComponentRoutes from "./routes/customComponents";
 import { mcpClientManager } from "./lib/mcp/clientManager";
+import { backfillOverlayComponents } from "./lib/overlayMigration";
 
 const app = new Hono();
+
+backfillOverlayComponents()
+  .then(({ scanned, updated }) => {
+    if (scanned > 0) {
+      console.log(`[overlay-migration] scanned=${scanned} updated=${updated}`);
+    }
+  })
+  .catch((err) => console.error("[overlay-migration] Backfill failed:", err));
 
 app.use("/api/*", cors({ origin: "*" }));
 
@@ -42,6 +52,7 @@ app.route("/api", comfyuiRoutes);
 app.route("/api", planRoutes);
 app.route("/api", folderRoutes);
 app.route("/api", assetRoutes);
+app.route("/api", customComponentRoutes);
 
 // Init external MCP connections on startup
 mcpClientManager.initAll().catch((err) =>

@@ -32,6 +32,12 @@ export const tracks = sqliteTable("tracks", {
   locked: integer("locked").default(0),
   visible: integer("visible").default(1),
   color: text("color").default("#3b82f6"),
+  // Per-track color/look treatment applied to every visible video clip on
+  // the track. Intended to tone down busy footage so infographics placed on
+  // a higher track pop. Clips can override via the same-named columns.
+  backdropEffect: text("backdrop_effect").default("none"), // "none" | "mute" | "mono" | "dim" | "blur" | "tint"
+  backdropIntensity: real("backdrop_intensity").default(0.5), // 0..1
+  backdropColor: text("backdrop_color").default("#000000"),  // tint color
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -82,6 +88,10 @@ export const clips = sqliteTable("clips", {
   chromaKeyColor: text("chroma_key_color").default("#00ff00"),
   chromaKeySimilarity: real("chroma_key_similarity").default(0.3),
   chromaKeyBlend: real("chroma_key_blend").default(0.05),
+  // Per-clip override of the track's backdrop look. Null = inherit from track.
+  backdropEffect: text("backdrop_effect"),
+  backdropIntensity: real("backdrop_intensity"),
+  backdropColor: text("backdrop_color"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -90,6 +100,12 @@ export const overlays = sqliteTable("overlays", {
   id: text("id").primaryKey(),
   trackId: text("track_id").notNull().references(() => tracks.id, { onDelete: "cascade" }),
   type: text("type").notNull(), // "text" | "shape" | "image"
+  // Infographic component id (e.g. "text.basic", "callout.circle"). Backfilled
+  // from `type` on first boot for legacy rows; see server/lib/overlayMigration.ts.
+  component: text("component"),
+  // Bumped when a component's prop shape changes in a way that invalidates
+  // the content-addressed render cache (infographics/manifest.ts).
+  schemaVersion: integer("schema_version").default(1),
   name: text("name").default(""),
   // Timing
   startTime: real("start_time").notNull().default(0),
@@ -177,6 +193,27 @@ export const markers = sqliteTable("markers", {
   time: real("time").notNull(),
   name: text("name").default("Marker"),
   color: text("color").default("#fbbf24"),
+  createdAt: text("created_at").notNull(),
+});
+
+/**
+ * Cache of vision-LLM bounding-box lookups for a specific clip+time+target.
+ * Populated by suggest_annotation_position (server/lib/tools/infographicOps.ts)
+ * so repeated "circle the red car at 0:04" requests don't re-invoke vision.
+ * No TTL — invalidates only if the source clip changes.
+ */
+export const annotationSuggestions = sqliteTable("annotation_suggestions", {
+  id: text("id").primaryKey(),
+  clipId: text("clip_id").notNull(),
+  time: real("time").notNull(),
+  targetHash: text("target_hash").notNull(), // sha256(targetDescription)
+  targetDescription: text("target_description").notNull(),
+  x: real("x").notNull(),
+  y: real("y").notNull(),
+  width: real("width").notNull(),
+  height: real("height").notNull(),
+  confidence: text("confidence").notNull(), // "high" | "medium" | "low"
+  reasoning: text("reasoning").default(""),
   createdAt: text("created_at").notNull(),
 });
 

@@ -9,12 +9,17 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@remotion/google-fonts": "^4.0.0",
+    "@remotion/player": "^4.0.0",
     "eventsource-parser": "^3.0.0",
     "nanoid": "^5.1.0",
+    "prism-react-renderer": "^2.4.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
+    "remotion": "^4.0.0",
+    "zod": "^3.23.0",
     "zustand": "^5.0.0"
   },
   "devDependencies": {

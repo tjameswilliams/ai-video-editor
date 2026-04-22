@@ -127,7 +127,7 @@ app.put("/overlays/:id", async (c) => {
 
   // Copy simple fields
   for (const key of [
-    "type", "name", "startTime", "endTime", "x", "y", "width", "height",
+    "type", "name", "component", "startTime", "endTime", "x", "y", "width", "height",
     "rotation", "opacity", "anchorX", "anchorY",
     "enterAnimation", "exitAnimation", "enterDuration", "exitDuration", "order",
   ]) {

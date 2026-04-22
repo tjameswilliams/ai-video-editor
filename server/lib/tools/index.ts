@@ -7,11 +7,15 @@ import { generationTools } from "./generation";
 import { exportTools } from "./exportTool";
 import { markerTools } from "./markers";
 import { overlayTools } from "./overlayOps";
+import { infographicTools } from "./infographicOps";
+import { customComponentTools } from "./customComponentOps";
+import { mediaInfographicTools } from "./mediaInfographicOps";
 import { transcriptionTools } from "./transcription";
 import { transitionTools } from "./transitionOps";
 import { sceneAnalysisTools } from "./sceneAnalysis";
 import { planningTools } from "./planning";
 import { assetTools } from "./assets";
+import { webTools } from "./web";
 
 const toolRegistry: Record<string, ToolHandler> = {
   ...queryTools,
@@ -22,11 +26,15 @@ const toolRegistry: Record<string, ToolHandler> = {
   ...exportTools,
   ...markerTools,
   ...overlayTools,
+  ...infographicTools,
+  ...customComponentTools,
+  ...mediaInfographicTools,
   ...transcriptionTools,
   ...transitionTools,
   ...sceneAnalysisTools,
   ...planningTools,
   ...assetTools,
+  ...webTools,
 };
 
 export function getRegisteredToolNames(): string[] {

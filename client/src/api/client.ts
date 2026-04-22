@@ -98,6 +98,22 @@ export const api = {
       method: "POST", body: JSON.stringify({ startTime }),
     }),
 
+  // Custom components (LLM-authored infographics)
+  getCustomComponentMeta: (hash: string) =>
+    request<{ brief: string; createdAt: string; hash: string }>(
+      `/custom-components/${hash}/meta`,
+    ),
+  regenerateCustomComponent: (data: {
+    overlayId: string;
+    brief: string;
+    styleHints?: string;
+    useVisionReview?: boolean;
+  }) =>
+    request<{ overlay: Overlay; componentId: string }>(
+      `/custom-components/regenerate`,
+      { method: "POST", body: JSON.stringify(data) },
+    ),
+
   // Transitions
   listTransitions: (projectId: string) =>
     request<Transition[]>(`/projects/${projectId}/transitions`),
