@@ -13,7 +13,7 @@
     "test": "bun test",
     "mcp": "bun run server/lib/mcp/server.ts",
     "sync-table": "bun run scripts/sync-table.ts",
-    "build:client": "cd client && npx vite build",
+    "build:client": "bun run scripts/regenerate-registry.ts && cd client && npx vite build",
     "build:electron": "node scripts/build-electron.mjs",
     "dev:electron": "npm run build:client && npm run build:electron && electron electron/dist/main.mjs",
     "dev:electron:b": "AVE_DATA_DIR=\"$HOME/.ave-b\" npm run dev:electron",
