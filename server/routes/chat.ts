@@ -1,22 +1,26 @@
 import { Hono } from "hono";
-import { streamChat, getToolDefinitions, getContextWindowSize, summarizeConversation } from "../lib/llm";
+import { getToolDefinitions, getContextWindowSize, summarizeConversation, getSubAgentsEnabled } from "../lib/llm";
 import { db, schema } from "../db/client";
 import { eq, and, notInArray } from "drizzle-orm";
 import { newId } from "../lib/nanoid";
 import { getSystemPrompt } from "../lib/systemPrompt";
-import { executeToolCall } from "../lib/toolExecutor";
-import { generateGroupId } from "../lib/undoManager";
+import { loadAttachedStyleguides } from "../lib/styleguideContext";
 import { mcpClientManager } from "../lib/mcp/clientManager";
-import { getUploadsDir } from "../lib/config";
+import {
+  getCustomToolConfig,
+  buildCustomToolDefinition,
+} from "../lib/customTool";
 import {
   processAttachments,
   estimateFullContextUsage,
-  compactToolResults,
-  isPlanStillRunning,
-  stripImageContentWithVisionFallback,
-  detectToolNarration,
 } from "../lib/chatHelpers";
 import { getComfyDisabledWorkflowIds } from "../lib/comfyuiClient";
+import { getAssetForClip, getAssetForOverlay, type ProvenanceSummary } from "../lib/assetProvenance";
+import { getDisabledToolBuckets, filterToolsByBuckets } from "../lib/toolBuckets";
+import { registry, RunConflictError } from "../lib/agentRuns";
+import { runProjectAgentLoop, type ProjectLoopContext } from "../lib/projectAgentLoop";
+import { persistUserMessage } from "../lib/chatPersistence";
+import { getDelegateToolDefinitions } from "../lib/subAgent";
 
 const app = new Hono();
 
@@ -72,7 +76,8 @@ app.post("/chat", async (c) => {
 
   // Look up selected element details
   let selectedClipDetails: Record<string, unknown> | undefined;
-  if (selectedClipId) {
+  let selectedClipProvenance: ProvenanceSummary | null = null;
+  if (selectedClipId && projectId) {
     const [clip] = await db.select().from(schema.clips).where(eq(schema.clips.id, selectedClipId));
     if (clip) {
       selectedClipDetails = {
@@ -82,11 +87,13 @@ app.post("/chat", async (c) => {
         trimStart: clip.trimStart, trimEnd: clip.trimEnd,
         width: clip.width, height: clip.height, frameRate: clip.frameRate, codec: clip.codec,
       };
+      selectedClipProvenance = await getAssetForClip(projectId, clip);
     }
   }
 
   let selectedOverlayDetails: Record<string, unknown> | undefined;
-  if (selectedOverlayId) {
+  let selectedOverlayProvenance: ProvenanceSummary | null = null;
+  if (selectedOverlayId && projectId) {
     const [overlay] = await db.select().from(schema.overlays).where(eq(schema.overlays.id, selectedOverlayId));
     if (overlay) {
       selectedOverlayDetails = {
@@ -97,6 +104,7 @@ app.post("/chat", async (c) => {
         properties: JSON.parse(overlay.properties || "{}"),
         enterAnimation: overlay.enterAnimation, exitAnimation: overlay.exitAnimation,
       };
+      selectedOverlayProvenance = await getAssetForOverlay(projectId, overlay);
     }
   }
 
@@ -129,7 +137,7 @@ app.post("/chat", async (c) => {
   }
 
   // Load recent assets for context
-  let recentAssets: Array<{ id: string; type: string; prompt: string | null; createdAt: string; onTimeline: boolean }> | undefined;
+  let recentAssets: Array<{ id: string; type: string; prompt: string | null; description: string | null; createdAt: string; onTimeline: boolean }> | undefined;
   if (projectId) {
     const assetRows = await db.select().from(schema.assets)
       .where(eq(schema.assets.projectId, projectId))
@@ -137,7 +145,7 @@ app.post("/chat", async (c) => {
       .limit(10);
     if (assetRows.length > 0) {
       recentAssets = assetRows.reverse().map((a) => ({
-        id: a.id, type: a.type, prompt: a.prompt, createdAt: a.createdAt, onTimeline: a.onTimeline === 1,
+        id: a.id, type: a.type, prompt: a.prompt, description: a.description || null, createdAt: a.createdAt, onTimeline: a.onTimeline === 1,
       }));
     }
   }
@@ -149,6 +157,7 @@ app.post("/chat", async (c) => {
     if (asset) {
       selectedAssetDetails = {
         id: asset.id, type: asset.type, filePath: asset.filePath,
+        description: asset.description || "",
         prompt: asset.prompt, negativePrompt: asset.negativePrompt,
         seed: asset.seed, workflowName: asset.workflowName, workflowId: asset.workflowId,
         generationTool: asset.generationTool,
@@ -157,6 +166,10 @@ app.post("/chat", async (c) => {
       };
     }
   }
+
+  const attachedStyleguides = project?.id ? await loadAttachedStyleguides(project.id) : [];
+
+  const subAgentsEnabled = await getSubAgentsEnabled();
 
   const systemPrompt = getSystemPrompt({
     projectName: project?.name,
@@ -167,24 +180,33 @@ app.post("/chat", async (c) => {
     selectedTrackId,
     selectedClipId,
     selectedClipDetails,
+    selectedClipProvenance,
     selectedOverlayId,
     selectedOverlayDetails,
+    selectedOverlayProvenance,
     hasTranscriptions,
     hasSceneDescriptions,
     availableWorkflows: availableWorkflows.length > 0 ? availableWorkflows : undefined,
     recentAssets,
     selectedAssetId,
     selectedAssetDetails,
+    attachedStyleguides: attachedStyleguides.length > 0 ? attachedStyleguides : undefined,
+    subAgentsEnabled,
   });
 
-  const tools = getToolDefinitions();
+  const baseTools = getToolDefinitions();
+  const disabledBuckets = projectId ? await getDisabledToolBuckets(projectId) : new Set<string>();
+  const tools = filterToolsByBuckets(baseTools, disabledBuckets);
   const externalTools = mcpClientManager.getAllToolDefinitions();
-  const allTools = [...tools, ...externalTools];
+  const customToolConfig = await getCustomToolConfig();
+  const customToolDef = customToolConfig ? buildCustomToolDefinition(customToolConfig) : null;
+  const allTools = [
+    ...tools,
+    ...externalTools,
+    ...(customToolDef ? [customToolDef] : []),
+    ...(subAgentsEnabled ? getDelegateToolDefinitions() : []),
+  ];
   const toolsJson = JSON.stringify(allTools);
-  // Increase turn budget when executing a plan (each step needs ~2-3 tool calls)
-  const maxTurns = activePlanContext?.status === "executing" ? 60 : 25;
-  let turnCount = 0;
-  let consecutiveErrors = 0;
 
   // Process attachments on messages (images → base64, documents → text extraction)
   const processedMessages = (
@@ -212,330 +234,58 @@ app.post("/chat", async (c) => {
   ];
 
   const contextWindow = await getContextWindowSize();
-  const totalTokens = estimateFullContextUsage(conversation, toolsJson);
+  const totalTokens = estimateFullContextUsage(conversation as any, toolsJson);
   const threshold = Math.floor(contextWindow * 0.8);
 
-  const encoder = new TextEncoder();
-  const abortSignal = c.req.raw.signal;
-  const stream = new ReadableStream({
-    async start(controller) {
-      let closed = false;
-      let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  // Detached run: persist the user turn, create a background run, and fire the
+  // loop decoupled from this request so it keeps working when the client
+  // navigates to another project. The client subscribes to the run's SSE stream
+  // (GET /api/runs/:runId/stream) rather than owning this response.
+  if (!projectId) {
+    return c.json({ error: "projectId is required for chat" }, 400);
+  }
 
-      function send(event: string, data: unknown) {
-        if (closed) return;
-        try {
-          controller.enqueue(
-            encoder.encode(`data: ${JSON.stringify({ type: event, ...data as object })}\n\n`)
-          );
-        } catch {
-          // Controller closed from under us (client disconnect). Mark closed
-          // so subsequent sends short-circuit and the loop breaks on next check.
-          closed = true;
-        }
-      }
+  const ref = { scope: "project" as const, id: projectId };
+  const latestUser = clientMessages[clientMessages.length - 1];
+  const latestUserContent = typeof latestUser?.content === "string"
+    ? latestUser.content
+    : Array.isArray(latestUser?.content)
+      ? latestUser.content.filter((p: any) => p?.type === "text").map((p: any) => p.text).join("\n")
+      : "";
+  await persistUserMessage(ref, { id: newId(), content: latestUserContent });
 
-      const onAbort = () => {
-        closed = true;
-        // Cancel the upstream LLM read so we stop spending tokens after the
-        // client walks away, rather than draining the full response.
-        activeReader?.cancel().catch(() => {});
-      };
-      if (abortSignal.aborted) closed = true;
-      else abortSignal.addEventListener("abort", onAbort, { once: true });
+  let run;
+  try {
+    run = await registry.create(ref, { projectId });
+  } catch (err) {
+    if (err instanceof RunConflictError) {
+      return c.json({ error: "a run is already active for this project", runId: err.existingRunId }, 409);
+    }
+    throw err;
+  }
 
-      try {
-        send("context_status", { used: totalTokens, total: contextWindow });
+  const loopCtx: ProjectLoopContext = {
+    conversation: conversation as ProjectLoopContext["conversation"],
+    allTools,
+    toolsJson,
+    contextWindow,
+    threshold,
+    totalTokens,
+    systemPrompt,
+    latestUserContent,
+    clientMessageCount: clientMessages.length,
+    activePlanContext,
+    projectId,
+    customToolConfig,
+    subAgentsEnabled,
+  };
 
-        if (totalTokens > threshold && clientMessages.length > 4) {
-          send("summarizing", {});
-          const summary = await summarizeConversation(
-            conversation.map((m) => ({ role: m.role, content: m.content }))
-          );
-          const latestUser = clientMessages[clientMessages.length - 1];
-          conversation.length = 0;
-          conversation.push(
-            { role: "system", content: systemPrompt },
-            { role: "system", content: `Previous conversation summary:\n${summary}` },
-            { role: "user", content: latestUser.content }
-          );
-          send("context_summarized", { summary });
-        }
+  // Fire and forget — the run owns its lifecycle, event buffer, and persistence.
+  void runProjectAgentLoop(run, loopCtx).catch((e) =>
+    console.error("[chat] detached run crashed:", (e as Error).message)
+  );
 
-        const assistantMsgId = newId();
-        send("assistant_msg_id", { id: assistantMsgId });
-
-        const undoGroupId = generateGroupId();
-        let undoSeq = 0;
-        const MAX_PLAN_CONTINUATIONS = 5; // safety cap on auto-continue cycles
-        let planContinuations = 0;
-
-        // Outer loop: allows auto-continuation when a plan is still executing
-        while (planContinuations <= MAX_PLAN_CONTINUATIONS) {
-        if (closed) break;
-
-        while (turnCount < maxTurns) {
-          if (closed) break;
-          turnCount++;
-
-          const midLoopTokens = estimateFullContextUsage(conversation, toolsJson);
-          if (midLoopTokens > threshold) {
-            compactToolResults(conversation);
-            const afterCompact = estimateFullContextUsage(conversation, toolsJson);
-            if (afterCompact > threshold) {
-              conversation.push({
-                role: "system",
-                content: "CONTEXT NOTICE: You are running low on context space. Finish your current step and provide a summary.",
-              });
-            }
-            send("context_status", { used: afterCompact, total: contextWindow });
-          }
-
-          // Log conversation shape for debugging multimodal issues
-          if (turnCount === 1) {
-            const msgSummary = (conversation as any[]).map((m: any) => {
-              const contentType = Array.isArray(m.content) ? `array[${m.content.length}](${m.content.map((p: any) => p.type).join(",")})` : `string(${String(m.content)?.length || 0})`;
-              return `${m.role}:${contentType}`;
-            });
-            console.log(`[chat] Sending to LLM — turn ${turnCount}, messages: [${msgSummary.join(", ")}]`);
-          }
-
-          let llmResponse: Response;
-          try {
-            llmResponse = await streamChat(conversation as any, allTools as any);
-          } catch (err) {
-            const errMsg = (err as Error).message;
-            console.error("[chat] LLM request failed:", errMsg);
-
-            // If conversation has image_url parts and this is the first turn,
-            // the LLM may not support vision — fall back to describing images
-            // via a separate vision model and retry with text-only content.
-            // Only do this for 400-level errors (bad request / invalid params),
-            // not for connectivity issues (404, socket errors, timeouts).
-            const hasImageContent = (conversation as any[]).some((m: any) =>
-              Array.isArray(m.content) && m.content.some((p: any) => p.type === "image_url")
-            );
-            const isVisionRejection = hasImageContent && turnCount === 1
-              && /\b400\b/.test(errMsg) && !/\b404\b/.test(errMsg);
-            if (isVisionRejection) {
-              console.log("[chat] LLM rejected image content — falling back to vision-describe...");
-              await stripImageContentWithVisionFallback(conversation, getUploadsDir());
-
-              try {
-                llmResponse = await streamChat(conversation as any, allTools as any);
-              } catch (retryErr) {
-                console.error("[chat] LLM retry also failed:", (retryErr as Error).message);
-                send("error", { message: `LLM request failed: ${(retryErr as Error).message}` });
-                break;
-              }
-            } else {
-              send("error", { message: `LLM request failed: ${errMsg}` });
-              break;
-            }
-          }
-          if (!llmResponse.body) {
-            send("error", { message: "No response from LLM" });
-            break;
-          }
-
-          const reader = llmResponse.body.getReader();
-          activeReader = reader;
-          const decoder = new TextDecoder();
-          let buffer = "";
-          let content = "";
-          let thinking = "";
-          let toolCalls: Array<{ id: string; type: string; function: { name: string; arguments: string } }> = [];
-          let finishReason = "";
-
-          while (true) {
-            if (closed) break;
-            let done: boolean | undefined;
-            let value: Uint8Array | undefined;
-            try {
-              ({ done, value } = await reader.read());
-            } catch {
-              // reader.cancel() was called (client aborted) — just stop reading.
-              break;
-            }
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split("\n");
-            buffer = lines.pop() || "";
-
-            for (const line of lines) {
-              if (!line.startsWith("data: ")) continue;
-              const data = line.slice(6).trim();
-              if (data === "[DONE]") continue;
-              try {
-                const parsed = JSON.parse(data);
-                const delta = parsed.choices?.[0]?.delta;
-                const reason = parsed.choices?.[0]?.finish_reason;
-                if (reason) finishReason = reason;
-                if (delta?.content) {
-                  content += delta.content;
-                  send("content", { text: delta.content });
-                }
-                if (delta?.reasoning_content || delta?.thinking) {
-                  const t = delta.reasoning_content || delta.thinking;
-                  thinking += t;
-                  send("thinking", { text: t });
-                }
-                if (delta?.tool_calls) {
-                  for (const tc of delta.tool_calls) {
-                    const idx = tc.index ?? 0;
-                    while (toolCalls.length <= idx) {
-                      toolCalls.push({ id: "", type: "function", function: { name: "", arguments: "" } });
-                    }
-                    if (tc.id) toolCalls[idx].id = tc.id;
-                    if (tc.function?.name) toolCalls[idx].function.name += tc.function.name;
-                    if (tc.function?.arguments) toolCalls[idx].function.arguments += tc.function.arguments;
-                  }
-                }
-              } catch {}
-            }
-          }
-          activeReader = null;
-
-          if (closed) break;
-
-          if (finishReason !== "tool_calls" || toolCalls.length === 0) {
-            // If a plan is executing and the LLM stopped without asking a question,
-            // auto-continue so it doesn't stall mid-plan
-            if (activePlanContext && content && turnCount < maxTurns) {
-              const planStillRunning = await isPlanStillRunning(activePlanContext.id);
-              const isAskingUser = content.trimEnd().endsWith("?");
-              if (planStillRunning && !isAskingUser) {
-                console.log(`[chat] Plan still executing — auto-continuing (turn ${turnCount})`);
-                conversation.push({ role: "assistant", content });
-                conversation.push({ role: "user", content: "Continue executing the plan." });
-                send("content", { text: "\n\n*Continuing plan execution...*\n\n" });
-                content = "";
-                thinking = "";
-                toolCalls = [];
-                continue;
-              }
-            }
-
-            // Detect if the LLM described an action without calling the tool — nudge it
-            const toolNames = allTools.map((t: any) => t.function?.name || t.name).filter(Boolean);
-            const nudge = detectToolNarration(content, toolNames);
-            if (nudge && turnCount < maxTurns) {
-              console.log(`[chat] Tool narration detected — nudging LLM to call the tool (turn ${turnCount})`);
-              conversation.push({ role: "assistant", content });
-              conversation.push({ role: "user", content: nudge });
-              content = "";
-              thinking = "";
-              toolCalls = [];
-              continue;
-            }
-
-            break;
-          }
-
-          conversation.push({
-            role: "assistant",
-            content: content || "",
-            tool_calls: toolCalls.map((tc) => ({
-              id: tc.id,
-              type: "function" as const,
-              function: { name: tc.function.name, arguments: tc.function.arguments },
-            })),
-            // Moonshot/Kimi requires reasoning_content on every assistant
-            // tool-call message when thinking is enabled; other providers
-            // ignore the extra field. Only attach when we actually captured
-            // thinking this turn so we don't send an empty string.
-            ...(thinking ? { reasoning_content: thinking } : {}),
-          });
-
-          for (const tc of toolCalls) {
-            if (closed) break;
-            let args: Record<string, unknown> = {};
-            try { args = JSON.parse(tc.function.arguments || "{}"); } catch {}
-
-            let result;
-            if (mcpClientManager.isExternalTool(tc.function.name)) {
-              result = await mcpClientManager.callTool(tc.function.name, args);
-            } else {
-              result = await executeToolCall(tc.function.name, args, projectId, { groupId: undoGroupId, seq: undoSeq++ });
-            }
-
-            send("tool_call_result", {
-              toolCallId: tc.id,
-              name: tc.function.name,
-              args,
-              result: result.result,
-              success: result.success,
-            });
-
-            // Emit plan update event for real-time checklist UI
-            if (tc.function.name === "update_plan" && result.success) {
-              send("plan_update", { plan: result.result });
-            }
-
-            let resultJson = JSON.stringify(result);
-            if (resultJson.length > 20000) {
-              resultJson = JSON.stringify({ success: result.success, result: "(result truncated)" });
-            }
-
-            conversation.push({ role: "tool", content: resultJson, tool_call_id: tc.id });
-
-            if (!result.success) {
-              consecutiveErrors++;
-              if (consecutiveErrors >= 5) break;
-            } else {
-              consecutiveErrors = 0;
-            }
-          }
-
-          if (consecutiveErrors >= 5) break;
-          content = "";
-          thinking = "";
-          toolCalls = [];
-        }
-
-        // If the plan is still running, auto-continue by compacting context and resetting turns
-        if (turnCount >= maxTurns && activePlanContext) {
-          const planStillRunning = await isPlanStillRunning(activePlanContext.id);
-          if (planStillRunning) {
-            planContinuations++;
-            console.log(`[chat] Plan still running after turn limit — auto-continuing (cycle ${planContinuations}/${MAX_PLAN_CONTINUATIONS})`);
-            compactToolResults(conversation, 2);
-            conversation.push({ role: "user", content: "Continue executing the plan from where you left off." });
-            send("content", { text: "\n\n*Continuing plan execution...*\n\n" });
-            turnCount = 0;
-            consecutiveErrors = 0;
-            continue; // restart the outer plan continuation loop
-          }
-        }
-
-        if (turnCount >= maxTurns) {
-          console.log(`[chat] Turn limit reached (${maxTurns})`);
-          send("content", { text: "\n\n*[Reached tool call limit — send another message to continue]*" });
-        }
-        break; // exit the outer plan continuation loop
-        } // end outer plan continuation loop
-        send("done", {});
-      } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : String(error);
-        console.error("[chat] Stream error:", message, error instanceof Error ? error.stack : "");
-        send("error", { message });
-      } finally {
-        abortSignal.removeEventListener("abort", onAbort);
-        if (!closed) {
-          closed = true;
-          try { controller.close(); } catch {}
-        }
-      }
-    },
-  });
-
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-    },
-  });
+  return c.json({ runId: run.id, assistantMsgId: run.assistantMsgId });
 });
 
 app.post("/chat/summarize", async (c) => {

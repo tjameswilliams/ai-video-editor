@@ -13,7 +13,7 @@
 
 import type { ToolHandler } from "../types";
 import { db, schema } from "../../db/client";
-import { eq } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 import { createHash } from "crypto";
 import { resolve } from "path";
 import { existsSync } from "fs";
@@ -87,29 +87,68 @@ export const infographicTools: Record<string, ToolHandler> = {
    * Flat aliases are also accepted (start_time, end_time, x, y, width, height at top level).
    */
   add_infographic: async (args, projectId) => {
-    const component = args.component as string;
+    let component = args.component as string;
     if (!component) {
       return { success: false, result: "Missing 'component' (e.g. 'text.basic', 'callout.circle'). Call list_infographic_components to see available ids." };
     }
-    const manifest = MANIFEST[component];
-    const schema_ = SCHEMAS[component as keyof typeof SCHEMAS];
-    if (!manifest || !schema_) {
+
+    // Resolve styleguide-qualified references (styleguide:<sgId>:<slug>) to
+    // the underlying custom.<hash>. The alias is never stored in the DB —
+    // overlays.component always holds the canonical id.
+    let styleguideAlias: { styleguideId: string; slug: string; animationName: string } | null = null;
+    if (component.startsWith("styleguide:")) {
+      const parts = component.split(":");
+      if (parts.length !== 3 || !parts[1] || !parts[2]) {
+        return { success: false, result: `Malformed styleguide reference '${component}'. Expected format: styleguide:<styleguideId>:<slug>` };
+      }
+      const [, sgId, slug] = parts;
+      // Must be attached to this project (security)
+      const [attached] = await db.select().from(schema.projectStyleguides).where(and(
+        eq(schema.projectStyleguides.projectId, projectId),
+        eq(schema.projectStyleguides.styleguideId, sgId),
+      ));
+      if (!attached) {
+        return { success: false, result: `Styleguide '${sgId}' is not attached to this project. Attach it from the project header, or call list_infographic_components to see attached animations.` };
+      }
+      const [anim] = await db.select().from(schema.styleguideAnimations).where(and(
+        eq(schema.styleguideAnimations.styleguideId, sgId),
+        eq(schema.styleguideAnimations.slug, slug),
+      ));
+      if (!anim) {
+        return { success: false, result: `No animation with slug '${slug}' in styleguide '${sgId}'.` };
+      }
+      component = `custom.${anim.componentHash}`;
+      styleguideAlias = { styleguideId: sgId, slug, animationName: anim.name };
+    }
+
+    // Custom components don't live in MANIFEST — they have no props schema
+    // and are identified by their hash. Use a minimal passthrough for them.
+    const isCustom = component.startsWith("custom.");
+    const manifest = isCustom ? null : MANIFEST[component];
+    const schema_ = isCustom ? null : SCHEMAS[component as keyof typeof SCHEMAS];
+    if (!isCustom && (!manifest || !schema_)) {
       const ids = Object.keys(MANIFEST).join(", ");
       return { success: false, result: `Unknown component '${component}'. Available: ${ids}.` };
     }
 
     // Validate props against the component's Zod schema. On failure, return a
     // structured message listing missing/invalid fields so the LLM can retry.
+    // Custom components carry no props in the overlay row (the component is
+    // hard-coded in its generated TSX), so we skip validation for them.
     const rawProps = (args.props as Record<string, unknown>) ?? {};
-    const parsed = schema_.safeParse(rawProps);
-    if (!parsed.success) {
-      const issues = parsed.error.issues.map((i) =>
-        `${i.path.join(".") || "(root)"}: ${i.message}`,
-      );
-      return {
-        success: false,
-        result: `Invalid props for component '${component}': ${issues.join("; ")}. Expected shape: ${JSON.stringify(describeSchema(manifest))}`,
-      };
+    let validatedProps: Record<string, unknown> = rawProps;
+    if (schema_ && manifest) {
+      const parsed = schema_.safeParse(rawProps);
+      if (!parsed.success) {
+        const issues = parsed.error.issues.map((i) =>
+          `${i.path.join(".") || "(root)"}: ${i.message}`,
+        );
+        return {
+          success: false,
+          result: `Invalid props for component '${component}': ${issues.join("; ")}. Expected shape: ${JSON.stringify(describeSchema(manifest))}`,
+        };
+      }
+      validatedProps = parsed.data;
     }
 
     const timing = (args.timing as Record<string, number> | undefined) ?? {};
@@ -119,10 +158,11 @@ export const infographicTools: Record<string, ToolHandler> = {
       return typeof a === "number" ? a : nested;
     };
 
+    const defaultDuration = manifest?.defaultDuration ?? 3;
     const startTime = pick("start_time", timing.start_time) ?? 0;
-    const endTime = pick("end_time", timing.end_time) ?? startTime + manifest.defaultDuration;
-    const recW = manifest.recommendedSize?.width ?? 40;
-    const recH = manifest.recommendedSize?.height ?? 10;
+    const endTime = pick("end_time", timing.end_time) ?? startTime + defaultDuration;
+    const recW = manifest?.recommendedSize?.width ?? 60;
+    const recH = manifest?.recommendedSize?.height ?? 40;
     const x = pick("x", transform.x) ?? 50;
     const y = pick("y", transform.y) ?? 50;
     const width = pick("width", transform.width) ?? recW;
@@ -132,8 +172,9 @@ export const infographicTools: Record<string, ToolHandler> = {
 
     // Map component id → legacy `type` so read paths that still look at `type`
     // keep working. Phase 5 can collapse this since the whole registry is
-    // indexed on `component`.
-    const legacyType = componentToLegacyType(component);
+    // indexed on `component`. Custom components use "graphic" as their legacy
+    // type (they're neither text/shape/image).
+    const legacyType = isCustom ? "graphic" : componentToLegacyType(component);
 
     const { trackId, acceptedRequested, reroutedReason } =
       await resolveGraphicsTrack(
@@ -157,17 +198,21 @@ export const infographicTools: Record<string, ToolHandler> = {
         ? explicitOrder
         : (existing.reduce((m, o) => Math.max(m, o.order ?? 0), 0) + 1);
 
+    const resolvedName = (args.name as string)
+      || (styleguideAlias ? styleguideAlias.animationName : manifest?.name)
+      || "Custom animation";
+
     await db.insert(schema.overlays).values({
       id,
       trackId,
       type: legacyType,
       component,
       schemaVersion: 1,
-      name: (args.name as string) || manifest.name,
+      name: resolvedName,
       startTime,
       endTime,
       x, y, width, height, rotation, opacity,
-      properties: JSON.stringify(parsed.data),
+      properties: JSON.stringify(validatedProps),
       enterAnimation: (args.enter_animation as string) || "none",
       exitAnimation: (args.exit_animation as string) || "none",
       enterDuration: (args.enter_duration as number) ?? 0.5,
@@ -184,14 +229,15 @@ export const infographicTools: Record<string, ToolHandler> = {
         trackId,
         component,
         order: nextOrder,
+        ...(styleguideAlias ? { resolvedFromStyleguide: styleguideAlias } : {}),
         ...(reroutedReason ? { rerouted: reroutedReason } : {}),
       },
     };
   },
 
-  list_infographic_components: async (args) => {
+  list_infographic_components: async (args, projectId) => {
     const category = args.category as string | undefined;
-    const out = Object.values(MANIFEST)
+    const out: Array<Record<string, unknown>> = Object.values(MANIFEST)
       .filter((m) => !category || m.category === category)
       .map((m) => ({
         id: m.id,
@@ -204,6 +250,35 @@ export const infographicTools: Record<string, ToolHandler> = {
         exampleProps: m.exampleProps,
         props: describeSchema(m),
       }));
+
+    // Merge in named animations from styleguides attached to this project.
+    // They appear under category "styleguide" and are addressed via qualified
+    // ids (styleguide:<sgId>:<slug>) which add_infographic resolves to the
+    // underlying custom.<hash> at insert time.
+    if ((!category || category === "styleguide") && projectId) {
+      const attached = await db.select({ sgId: schema.projectStyleguides.styleguideId, sgName: schema.styleguides.name })
+        .from(schema.projectStyleguides)
+        .innerJoin(schema.styleguides, eq(schema.styleguides.id, schema.projectStyleguides.styleguideId))
+        .where(eq(schema.projectStyleguides.projectId, projectId));
+      for (const { sgId, sgName } of attached) {
+        const anims = await db.select().from(schema.styleguideAnimations).where(eq(schema.styleguideAnimations.styleguideId, sgId));
+        for (const a of anims as Array<typeof schema.styleguideAnimations.$inferSelect>) {
+          out.push({
+            id: `styleguide:${sgId}:${a.slug}`,
+            name: a.name,
+            category: "styleguide",
+            description: `${a.description ?? ""}${a.description ? " " : ""}(from styleguide "${sgName}")`.trim(),
+            defaultDuration: a.defaultDurationSeconds ?? 3,
+            recommendedSize: { width: 60, height: 40 },
+            supportsVideoInteraction: false,
+            exampleProps: {},
+            props: { note: "Pre-authored reusable animation — no props required." },
+            styleguide: { id: sgId, name: sgName, slug: a.slug, componentHash: a.componentHash },
+          });
+        }
+      }
+    }
+
     return { success: true, result: out };
   },
 

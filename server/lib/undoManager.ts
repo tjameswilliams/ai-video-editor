@@ -70,6 +70,8 @@ const tableMap = {
   transcription_embeddings: schema.transcriptionEmbeddings,
   transitions: schema.transitions,
   scene_descriptions: schema.sceneDescriptions,
+  clip_zooms: schema.clipZooms,
+  hotspots: schema.hotspots,
 } as const;
 
 async function getRow(table: EntitySnapshot["table"], id: string): Promise<Record<string, unknown> | null> {

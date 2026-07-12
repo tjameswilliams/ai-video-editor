@@ -19,6 +19,57 @@ import { existsSync } from "fs";
 import { getFilePath, generateWaveformData } from "../video";
 import { infographicTools } from "./infographicOps";
 
+type ClipRow = typeof schema.clips.$inferSelect;
+
+interface WordTiming {
+  text: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * A gap (project seconds) between two consecutive spoken words large enough to
+ * assume dead air / a removed silence sits between them — forces a new caption
+ * span so the line disappears during the pause instead of hanging on screen.
+ */
+const SPAN_GAP = 0.6;
+
+/**
+ * Build a source-file-seconds → project-timeline-seconds mapper from a track's
+ * current clip layout. A source time maps through whichever clip window
+ * [trimStart, trimEnd] contains it: project = offset + (t - trimStart) / speed.
+ * Times that fall in no clip (e.g. removed silence between pieces) return null,
+ * so callers drop those words. This is what keeps captions aligned regardless
+ * of whether dead air was cut before OR after transcription.
+ */
+function buildSourceToProject(clips: ClipRow[]): (t: number) => number | null {
+  const sorted = [...clips].sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0));
+  return (t: number): number | null => {
+    for (const c of sorted) {
+      const ts = c.trimStart ?? 0;
+      const te = c.trimEnd ?? c.duration ?? 0;
+      if (t >= ts - 0.001 && t <= te + 0.001) {
+        const speed = c.speed || 1;
+        return (c.offset ?? 0) + (t - ts) / speed;
+      }
+    }
+    return null;
+  };
+}
+
+function parseWords(raw: string | null): WordTiming[] {
+  if (!raw) return [];
+  try {
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    return arr
+      .filter((w) => w && typeof w.start === "number" && typeof w.end === "number")
+      .map((w) => ({ text: String(w.text ?? ""), start: w.start, end: w.end }));
+  } catch {
+    return [];
+  }
+}
+
 export const mediaInfographicTools: Record<string, ToolHandler> = {
   /**
    * Build a captions.kinetic overlay from transcription rows on a track.
@@ -45,7 +96,7 @@ export const mediaInfographicTools: Record<string, ToolHandler> = {
     }
 
     const startTime = (args.start_time as number) ?? 0;
-    // Pull candidate rows then filter by time to avoid over-restrictive SQL.
+
     const allRows = await db.select().from(schema.transcriptions)
       .where(eq(schema.transcriptions.trackId, trackId));
 
@@ -57,27 +108,88 @@ export const mediaInfographicTools: Record<string, ToolHandler> = {
       };
     }
 
-    const projectEnd =
-      (args.end_time as number) ??
-      Math.max(...allRows.map((r) => r.endTime));
+    // Transcription times are SOURCE-FILE seconds. Map them through the track's
+    // current clips so captions follow edits (cut dead air, trims, ripples).
+    const trackClips = await db.select().from(schema.clips)
+      .where(eq(schema.clips.trackId, trackId));
+    if (trackClips.length === 0) {
+      return { success: false, result: "Track has no clips to align captions to." };
+    }
+    // Restrict to clips from the transcribed source (the earliest clip's file),
+    // so a second B-roll clip on the same track can't capture the wrong words.
+    const clipRows = trackClips as ClipRow[];
+    const earliest = [...clipRows].sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0))[0];
+    const sourceClips = clipRows.filter((c) => c.filePath === earliest.filePath);
+    const toProject = buildSourceToProject(sourceClips);
 
-    const rowsInRange = allRows
-      .filter((r) => r.endTime > startTime && r.startTime < projectEnd)
-      .sort((a, b) => a.startTime - b.startTime);
-    if (rowsInRange.length === 0) {
+    const rangeStart = startTime;
+    const rangeEnd = (args.end_time as number) ?? Infinity;
+    const rows = [...allRows].sort((a, b) => a.startTime - b.startTime);
+
+    type BuiltSpan = { start: number; end: number; text: string; speaker?: string; words: WordTiming[] };
+    const built: BuiltSpan[] = [];
+    let wordAlignedRows = 0;
+
+    for (const row of rows) {
+      const rowWords = parseWords(row.words);
+      if (rowWords.length > 0) {
+        wordAlignedRows++;
+        let cur: WordTiming[] = [];
+        let lastEnd: number | null = null;
+        const flush = () => {
+          if (cur.length === 0) return;
+          built.push({
+            start: cur[0].start,
+            end: cur[cur.length - 1].end,
+            text: cur.map((w) => w.text).join(" ").trim(),
+            speaker: row.speaker ?? undefined,
+            words: cur,
+          });
+          cur = [];
+        };
+        for (const w of rowWords) {
+          const ps = toProject(w.start);
+          const pe = toProject(w.end);
+          // A word inside removed silence maps to null → break the span there.
+          if (ps == null || pe == null) { flush(); lastEnd = null; continue; }
+          if (lastEnd != null && ps - lastEnd > SPAN_GAP) flush();
+          cur.push({ text: w.text, start: ps, end: Math.max(pe, ps + 0.02) });
+          lastEnd = pe;
+        }
+        flush();
+      } else {
+        // Legacy / no word granularity: map the whole segment; the renderer
+        // will distribute words evenly across it (best-effort fallback).
+        const ps = toProject(row.startTime);
+        if (ps == null) continue;
+        const pe = toProject(row.endTime) ?? ps + (row.endTime - row.startTime);
+        if (pe > ps) built.push({ start: ps, end: pe, text: row.text, speaker: row.speaker ?? undefined, words: [] });
+      }
+    }
+
+    const inRange = built
+      .filter((s) => s.end > rangeStart && s.start < rangeEnd)
+      .sort((a, b) => a.start - b.start);
+    if (inRange.length === 0) {
       return {
         success: false,
-        result: `No transcription segments between ${startTime}s and ${projectEnd}s.`,
+        result:
+          "No caption spans fell within range after aligning to the timeline. " +
+          "If you cut this clip, the words may have mapped into removed regions — re-transcribe the track and try again.",
       };
     }
 
-    const overlayStart = (args.overlay_start_time as number) ?? startTime;
+    const overlayStart = (args.overlay_start_time as number) ?? Math.max(0, inRange[0].start);
 
-    const spans = rowsInRange.map((r) => ({
-      start: Math.max(0, r.startTime - overlayStart),
-      end: Math.max(0, r.endTime - overlayStart),
-      text: r.text,
-      speaker: r.speaker ?? undefined,
+    const rel = (t: number) => Math.max(0, t - overlayStart);
+    const spans = inRange.map((s) => ({
+      start: rel(s.start),
+      end: rel(s.end),
+      text: s.text,
+      speaker: s.speaker,
+      words: s.words.length > 0
+        ? s.words.map((w) => ({ text: w.text, start: rel(w.start), end: rel(w.end) }))
+        : undefined,
     }));
 
     const overlayEnd = overlayStart + Math.max(...spans.map((s) => s.end)) + 0.3;
@@ -93,7 +205,7 @@ export const mediaInfographicTools: Record<string, ToolHandler> = {
       align: (args.align as string) ?? "center",
     };
 
-    return infographicTools.add_infographic(
+    const outcome = await infographicTools.add_infographic(
       {
         component: "captions.kinetic",
         props,
@@ -108,6 +220,27 @@ export const mediaInfographicTools: Record<string, ToolHandler> = {
       projectId,
       undoContext,
     );
+
+    // Surface when captions fell back to even word spacing because the
+    // transcription lacked per-word timings — otherwise this degradation is
+    // silent and captions drift within each line.
+    const contentRows = rows.filter((r) => (r.text ?? "").trim().length > 0).length;
+    if (outcome.success && contentRows > 0 && wordAlignedRows < contentRows) {
+      const full = wordAlignedRows === 0;
+      const warning = full
+        ? "No per-word timings on this track — words are spaced EVENLY across each line, so they will drift from the audio. " +
+          "Re-run transcribe_track with a word-capable STT model (e.g. set sttModel to 'whisper-1' in settings) to lock captions to each spoken word."
+        : `Only ${wordAlignedRows}/${contentRows} lines had per-word timings; the rest use even spacing and may drift. Re-transcribe with a word-capable STT model for full alignment.`;
+      const res = outcome.result as Record<string, unknown> | undefined;
+      return {
+        ...outcome,
+        result: typeof res === "object" && res !== null
+          ? { ...res, wordAlignment: full ? "none" : "partial", wordAlignedLines: wordAlignedRows, totalLines: contentRows, warning }
+          : outcome.result,
+      };
+    }
+
+    return outcome;
   },
 
   /**

@@ -1,6 +1,7 @@
 import type { ToolHandler } from "../types";
 import { queryTools } from "./query";
 import { clipOpsTools } from "./clipOps";
+import { silenceOpsTools } from "./silenceOps";
 import { trackOpsTools } from "./trackOps";
 import { audioSeparationTools } from "./audioSeparation";
 import { generationTools } from "./generation";
@@ -9,17 +10,23 @@ import { markerTools } from "./markers";
 import { overlayTools } from "./overlayOps";
 import { infographicTools } from "./infographicOps";
 import { customComponentTools } from "./customComponentOps";
+import { componentSourceProjectTools } from "./componentSourceProjectOps";
 import { mediaInfographicTools } from "./mediaInfographicOps";
 import { transcriptionTools } from "./transcription";
 import { transitionTools } from "./transitionOps";
+import { zoomTools } from "./zoomOps";
+import { hotspotTools } from "./hotspotOps";
 import { sceneAnalysisTools } from "./sceneAnalysis";
 import { planningTools } from "./planning";
 import { assetTools } from "./assets";
 import { webTools } from "./web";
+import { viewImageTools } from "./viewImage";
+import { folderTools } from "./folderOps";
 
 const toolRegistry: Record<string, ToolHandler> = {
   ...queryTools,
   ...clipOpsTools,
+  ...silenceOpsTools,
   ...trackOpsTools,
   ...audioSeparationTools,
   ...generationTools,
@@ -28,13 +35,18 @@ const toolRegistry: Record<string, ToolHandler> = {
   ...overlayTools,
   ...infographicTools,
   ...customComponentTools,
+  ...componentSourceProjectTools,
   ...mediaInfographicTools,
   ...transcriptionTools,
   ...transitionTools,
+  ...zoomTools,
+  ...hotspotTools,
   ...sceneAnalysisTools,
   ...planningTools,
   ...assetTools,
   ...webTools,
+  ...viewImageTools,
+  ...folderTools,
 };
 
 export function getRegisteredToolNames(): string[] {

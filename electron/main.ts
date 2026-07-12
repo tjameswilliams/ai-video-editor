@@ -1,9 +1,19 @@
-import { app, BrowserWindow, Menu, dialog } from "electron";
+import { app, BrowserWindow, Menu, dialog, session, systemPreferences, ipcMain } from "electron";
 import path from "path";
 import net from "net";
 
 // Set app name before anything else so userData goes to the right directory
 app.setName("AI Video Editor");
+
+// AVE_DATA_DIR overrides BOTH the server's data dir (DB + uploads) AND
+// Electron's userData (Chromium profile lockfiles, cookies). Without
+// redirecting userData, a second instance would fail to launch with a
+// "profile in use" error from Chromium's Singleton lock. Must run before
+// the `ready` event fires.
+if (process.env.AVE_DATA_DIR) {
+  const isolated = path.resolve(process.env.AVE_DATA_DIR);
+  app.setPath("userData", isolated);
+}
 
 let mainWindow: BrowserWindow | null = null;
 let server: any = null;
@@ -28,6 +38,8 @@ async function startServer(port: number) {
   const { configure } = await import("../server/lib/config");
   const { getFfmpegPaths } = await import("./ffmpeg-paths");
 
+  // userData has already been redirected at startup if AVE_DATA_DIR was set,
+  // so this single read is correct for both the default and isolated cases.
   const dataDir = app.getPath("userData");
   const { ffmpeg, ffprobe } = getFfmpegPaths();
 
@@ -59,6 +71,8 @@ async function startServer(port: number) {
 
   const { serve } = await import("@hono/node-server");
   server = serve({ fetch: honoApp.fetch, port });
+  const { setApiPort } = await import("../server/lib/config");
+  setApiPort(port);
   console.log(`[electron] Server listening on http://localhost:${port}`);
   return port;
 }
@@ -82,6 +96,35 @@ function createWindow(port: number) {
 
   mainWindow.on("closed", () => {
     mainWindow = null;
+  });
+}
+
+/**
+ * Allow the renderer to capture camera/microphone for the in-app recorder.
+ * Two layers are involved on macOS:
+ *  1. Chromium's per-site permission (granted here for "media").
+ *  2. The OS-level TCC prompt. Chromium doesn't always trigger this on its own
+ *     from a renderer getUserMedia call, so the renderer asks the main process
+ *     (via the "request-media-access" IPC) to invoke systemPreferences right
+ *     before it opens a device — i.e. only when the user presses Record, never
+ *     at launch. Other permission types fall through to a deny.
+ */
+function configureMediaPermissions() {
+  const ses = session.defaultSession;
+  ses.setPermissionRequestHandler((_wc, permission, callback) => {
+    callback(permission === "media");
+  });
+  ses.setPermissionCheckHandler((_wc, permission) => permission === "media");
+
+  ipcMain.handle("request-media-access", async (_e, type: "camera" | "microphone") => {
+    if (process.platform !== "darwin") return true;
+    // Returns true if already authorized or the user grants the prompt.
+    if (systemPreferences.getMediaAccessStatus(type) === "granted") return true;
+    try {
+      return await systemPreferences.askForMediaAccess(type);
+    } catch {
+      return false;
+    }
   });
 }
 
@@ -152,6 +195,7 @@ app.whenReady().then(async () => {
 
     const port = await getAvailablePort();
     await startServer(port);
+    configureMediaPermissions();
     createMenu();
     createWindow(port);
   } catch (err) {

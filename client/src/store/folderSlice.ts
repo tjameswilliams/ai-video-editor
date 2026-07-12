@@ -5,7 +5,10 @@ import type { AppState } from "./index";
 
 export interface FolderSlice {
   folders: Folder[];
-  collapsedFolders: Set<string>;
+  // Explicit per-folder open/closed overrides. A folder with no entry uses the
+  // default: closed, unless it contains the currently-loaded project. Toggling
+  // records an explicit choice here that wins over the default.
+  folderOpenOverrides: Record<string, boolean>;
   loadFolders: () => Promise<void>;
   createFolder: (name: string, parentId?: string) => Promise<Folder>;
   updateFolder: (id: string, data: Record<string, unknown>) => Promise<void>;
@@ -16,7 +19,7 @@ export interface FolderSlice {
 
 export const createFolderSlice: StateCreator<AppState, [], [], FolderSlice> = (set, get) => ({
   folders: [],
-  collapsedFolders: new Set(),
+  folderOpenOverrides: {},
   loadFolders: async () => {
     const folders = await api.listFolders();
     set({ folders });
@@ -36,10 +39,14 @@ export const createFolderSlice: StateCreator<AppState, [], [], FolderSlice> = (s
     await get().loadProjects();
   },
   toggleFolderCollapsed: (id: string) => {
-    const collapsed = new Set(get().collapsedFolders);
-    if (collapsed.has(id)) collapsed.delete(id);
-    else collapsed.add(id);
-    set({ collapsedFolders: collapsed });
+    const state = get();
+    const override = state.folderOpenOverrides[id];
+    // Default open state: only the folder holding the current project.
+    const defaultOpen = state.project?.folderId === id;
+    const currentlyOpen = override !== undefined ? override : defaultOpen;
+    set({
+      folderOpenOverrides: { ...state.folderOpenOverrides, [id]: !currentlyOpen },
+    });
   },
   moveProjectToFolder: async (projectId: string, folderId: string | null) => {
     await api.updateProject(projectId, { folderId });

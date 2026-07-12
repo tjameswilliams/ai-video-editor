@@ -2,7 +2,7 @@ import type { ToolHandler } from "../types";
 import { db, schema } from "../../db/client";
 import { eq } from "drizzle-orm";
 import { newId } from "../nanoid";
-import { composeTimeline, getFilePath, type TimelineComposition, type OverlaySpec } from "../video";
+import { composeTimeline, getFilePath, resolveOverlayImagePath, type TimelineComposition, type OverlaySpec } from "../video";
 
 export const exportTools: Record<string, ToolHandler> = {
   compose_and_export: async (args, projectId) => {
@@ -22,7 +22,8 @@ export const exportTools: Record<string, ToolHandler> = {
     const allTransitions: Array<{ clipAId: string; clipBId: string; type: string; duration: number }> = [];
 
     for (const track of tracks) {
-      if (track.muted) continue;
+      // `muted` only suppresses audio; video still renders when `visible`.
+      // (`set_track_enabled` flips both flags together for "fully off".)
 
       if (track.type === "graphics" && track.visible) {
         const trackOverlays = await db.select().from(schema.overlays).where(eq(schema.overlays.trackId, track.id));
@@ -46,7 +47,7 @@ export const exportTools: Record<string, ToolHandler> = {
             exitAnimation: o.exitAnimation || "none",
             enterDuration: o.enterDuration || 0.5,
             exitDuration: o.exitDuration || 0.5,
-            filePath: o.type === "image" ? getFilePath(props.filePath || "") : undefined,
+            filePath: o.type === "image" ? resolveOverlayImagePath(props) : undefined,
           });
         }
         continue;
@@ -79,10 +80,16 @@ export const exportTools: Record<string, ToolHandler> = {
             backdropEffect: (clip.backdropEffect ?? track.backdropEffect ?? "none") as string,
             backdropIntensity: clip.backdropIntensity ?? track.backdropIntensity ?? 0.5,
             backdropColor: clip.backdropColor ?? track.backdropColor ?? "#000000",
+            // Canvas position/size drives auto-crop ("crop to fill") and manual
+            // repositioning; without these the crop would be lost on export.
+            canvasX: clip.canvasX ?? 50,
+            canvasY: clip.canvasY ?? 50,
+            canvasWidth: clip.canvasWidth ?? 100,
+            canvasHeight: clip.canvasHeight ?? 100,
           });
         }
         const hasAudio = clip.type === "audio" || (clip.type === "video" && clip.sampleRate);
-        if (hasAudio && !clip.audioMuted) {
+        if (hasAudio && !clip.audioMuted && !track.muted) {
           audioClips.push({
             filePath: getFilePath(clip.filePath),
             offset: clip.offset || 0,

@@ -43,6 +43,29 @@ interface LLMConfig {
   provider: string;
 }
 
+// Models that have rejected image_url content during this process. Once a model
+// proves it can't accept vision parts, we describe images to text up-front on
+// later turns instead of shipping ~1MB of base64 only to 400 every time. Reset
+// on restart (cheap to re-learn) and keyed by model name, not provider.
+const visionUnsupportedModels = new Set<string>();
+
+export function markModelVisionUnsupported(model: string): void {
+  if (model) visionUnsupportedModels.add(model);
+}
+
+export function isModelVisionUnsupported(model: string): boolean {
+  return !!model && visionUnsupportedModels.has(model);
+}
+
+/**
+ * True when an LLM error indicates the model can't accept image/vision content
+ * (as opposed to a transient/connectivity 400). DeepSeek and other text-only
+ * OpenAI-compatible endpoints reject the `image_url` content variant by name.
+ */
+export function isImageRejectionError(message: string): boolean {
+  return /image_url/i.test(message) || /unknown variant\s+`?image/i.test(message);
+}
+
 export async function getLLMConfig(): Promise<LLMConfig> {
   const rows = await db.select().from(schema.settings);
   const map: Record<string, string> = {};
@@ -85,8 +108,71 @@ export async function getAuthoringLLMConfig(): Promise<{
   };
 }
 
+/**
+ * Sub-agent delegation master switch. A single global boolean (mirrors the
+ * sister project's design): when off, the delegate_* tools are hidden and the
+ * orchestrator behaves exactly as before. Each sub-agent type still layers its
+ * own optional LLM config on top of the main config (see getSubAgentConfigOverride).
+ */
+export async function getSubAgentsEnabled(): Promise<boolean> {
+  const rows = await db.select().from(schema.settings);
+  const map: Record<string, string> = {};
+  for (const row of rows) map[row.key] = row.value;
+  return map.subAgentsEnabled === "true";
+}
+
+/**
+ * Build a Partial<LLMConfig> override for a sub-agent from settings keyed by
+ * `<prefix>Model` / `<prefix>ApiBaseUrl` / `<prefix>ApiKey` / `<prefix>Provider`.
+ * Only non-empty fields are returned, so streamChat merges them over the main
+ * config — i.e. blank fields inherit the main model/endpoint/key. This is the
+ * same fall-through shape as getAuthoringLLMConfig.
+ */
+export async function getSubAgentConfigOverride(prefix: string): Promise<Partial<LLMConfig>> {
+  const rows = await db.select().from(schema.settings);
+  const map: Record<string, string> = {};
+  for (const row of rows) map[row.key] = row.value;
+  const override: Partial<LLMConfig> = {};
+  if (map[`${prefix}Model`]) override.model = map[`${prefix}Model`];
+  if (map[`${prefix}ApiBaseUrl`]) override.apiBaseUrl = map[`${prefix}ApiBaseUrl`];
+  if (map[`${prefix}ApiKey`]) override.apiKey = map[`${prefix}ApiKey`];
+  if (map[`${prefix}Provider`]) override.provider = map[`${prefix}Provider`];
+  return override;
+}
+
 export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
+}
+
+/**
+ * OpenAI's newer models (o1, o3, GPT-5, …) rejected `max_tokens` in favor of
+ * `max_completion_tokens`. Other OpenAI-compat providers (Ollama, OpenRouter,
+ * LiteLLM, vLLM, LMStudio) still accept `max_tokens`, so the switch only fires
+ * for api.openai.com.
+ */
+function isOpenAIEndpoint(apiBaseUrl: string): boolean {
+  return /(^|\/\/)([^/]*\.)?openai\.com(\/|$)/i.test(apiBaseUrl);
+}
+
+/**
+ * Build the full /chat/completions URL from a user-supplied base. If the base
+ * is a bare host (no path beyond `/`), inject `/v1` — LMStudio rejects
+ * `POST /chat/completions` with "Unexpected endpoint or method" and only
+ * answers on `/v1/chat/completions`. Other OpenAI-compatible servers (Ollama,
+ * OpenAI, DeepSeek, vLLM) all accept the `/v1`-prefixed path too, so this is
+ * safe to apply uniformly.
+ */
+function buildChatCompletionsUrl(apiBaseUrl: string): string {
+  const trimmed = apiBaseUrl.replace(/\/+$/, "");
+  try {
+    const u = new URL(trimmed);
+    if (u.pathname === "" || u.pathname === "/") {
+      return `${trimmed}/v1/chat/completions`;
+    }
+  } catch {
+    // Fall through to the naive concat if URL parsing fails.
+  }
+  return `${trimmed}/chat/completions`;
 }
 
 export async function getContextWindowSize(): Promise<number> {
@@ -426,7 +512,7 @@ export function getToolDefinitions() {
       type: "function" as const,
       function: {
         name: "generate_video",
-        description: "Generate a video using ComfyUI. For T2V (text-to-video) just provide a prompt. For I2V (image-to-video), provide start_frame (image path) or source_clip_id (extracts last frame). For IA2V (image+audio-to-video, e.g. talking head/lip-sync), you MUST provide BOTH an image (start_frame or source_clip_id) AND audio (source_audio or source_audio_clip_id), AND you MUST pass `audio_duration` (in seconds) — ComfyUI does NOT auto-derive the video length from the audio file; the workflow's audio loader uses audio_duration to clip the audio and downstream nodes derive the frame count from it. Omitting audio_duration in IA2V returns an error. Use the duration of the audio asset (or shorter to trim). If you generated an image with generate_image, pass its filePath as start_frame. If you generated audio with generate_tts/generate_audio, pass its filePath as source_audio.",
+        description: "Generate a video using ComfyUI. For T2V (text-to-video) just provide a prompt. For I2V (image-to-video), provide start_frame (image path) or source_clip_id (extracts last frame, respecting clip trim bounds — a split clip's last frame is at its trimEnd, not the source file's end). For IA2V (image+audio-to-video, e.g. talking head/lip-sync, music-video segments), you MUST provide BOTH an image (start_frame or source_clip_id) AND audio (source_audio or source_audio_clip_id). When you pass source_audio_clip_id for a TRIMMED clip (a segment created by split_clip), the tool extracts that segment's audio window — so each music-video segment animates to its OWN audio, not the start of the original file. audio_duration defaults to the segment's length when source_audio_clip_id resolves to a trimmed segment; otherwise it is REQUIRED in seconds (ComfyUI does NOT auto-derive video length from audio file size; the workflow's audio loader uses audio_duration to clip the audio and downstream nodes derive the frame count from it). MUSIC VIDEO RECIPE: split_clip the song into N segments → for each segment generate a distinct image with generate_image (different prompt per scene) → for each segment call generate_video with that segment's image as start_frame AND that segment's clip ID as source_audio_clip_id. Do NOT reuse the same source_audio_clip_id (or the original full-song clip ID) across multiple calls — every call would receive the same opening audio. If you generated an image with generate_image, pass its filePath as start_frame. If you generated audio with generate_tts/generate_audio, pass its filePath as source_audio.",
         parameters: {
           type: "object",
           properties: {
@@ -509,18 +595,18 @@ export function getToolDefinitions() {
       type: "function" as const,
       function: {
         name: "run_fflf_workflow",
-        description: "Continue a video from an existing clip by extracting its last frame and generating new video (I2V). Alternatively provide a start_frame path directly.",
+        description: "Generate a video by interpolating motion between a first frame and a last frame (FFLF). Both end frames are REQUIRED — provide start_frame + end_frame as paths (the bare filenames returned by generate_image work directly), OR provide source_clip_id (uses the clip's last frame as start_frame) together with end_frame. Routes to a workflow whose Type is set to fflf in Settings.",
         parameters: {
           type: "object",
           properties: {
-            prompt: { type: "string" },
-            source_clip_id: { type: "string", description: "Clip to continue from (extracts last frame)" },
-            start_frame: { type: "string", description: "Direct path to starting frame image" },
-            end_frame: { type: "string", description: "Path to ending frame image (optional)" },
+            prompt: { type: "string", description: "Describes the motion / transition between the two frames." },
+            source_clip_id: { type: "string", description: "Existing clip whose last frame becomes the start_frame. Mutually exclusive with start_frame." },
+            start_frame: { type: "string", description: "Path to the starting frame. Accepts a bare filename from generate_image (e.g. \"abc123.png\"), an /api/uploads/<name> URL, or an absolute path." },
+            end_frame: { type: "string", description: "Path to the ending frame. Same path formats as start_frame. Required for FFLF workflows." },
             frames: { type: "number" },
             fps: { type: "number" },
           },
-          required: ["prompt"],
+          required: ["prompt", "end_frame"],
         },
       },
     },
@@ -636,6 +722,25 @@ export function getToolDefinitions() {
     {
       type: "function" as const,
       function: {
+        name: "regenerate_asset",
+        description: "Re-run the original generator (generate_video / generate_image / generate_tts / generate_audio / run_fflf_workflow) for an existing asset and overwrite its file in place. Timeline clips and image overlays that reference the asset's file path automatically pick up the new bytes — position, trim, effects, and overlay properties are preserved. Use this when the user asks to redo, tweak, iterate on, or rebuild the focused/selected item, or any asset returned by list_assets / get_asset_info. Omitted overrides fall back to the asset's stored prompt/seed/params, so calling with just asset_id rerolls with the same recipe.",
+        parameters: {
+          type: "object",
+          properties: {
+            asset_id: { type: "string", description: "Asset ID to regenerate. For a focused timeline clip or image overlay, look up the asset via the CURRENTLY SELECTED block's generation provenance." },
+            prompt: { type: "string", description: "Override prompt (defaults to the asset's stored prompt)." },
+            negative_prompt: { type: "string", description: "Override negative prompt." },
+            seed: { type: "number", description: "Override seed. Omit for a fresh roll." },
+            workflow_id: { type: "string", description: "Override workflow id (must match the asset's tool family)." },
+            params: { type: "object", description: "Tool-specific parameter overrides merged on top of the asset's stored generationParams (e.g. {width: 1024, height: 768} for images, {frames: 81, fps: 24, audio_duration: 6} for video)." },
+          },
+          required: ["asset_id"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
         name: "set_clip_speed",
         description: "Change a clip's playback speed. Supports 0.25x (quarter speed) to 4x. Audio pitch is preserved by default. Optional speed ramps create smooth acceleration/deceleration curves (like iPhone slow-mo).",
         parameters: {
@@ -648,6 +753,43 @@ export function getToolDefinitions() {
             speed_ramp_out: { type: "number", description: "Duration in seconds to ramp from the target speed back to normal speed (1x). Creates a smooth ease-out curve. 0 = instant change (default)." },
           },
           required: ["clip_id", "speed"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "detect_silence",
+        description: "Analyze a clip's ACTUAL audio waveform (via ffmpeg silencedetect) to find dead/silent sections. Use this instead of the transcript for cutting — transcript timestamps drift and cause cuts that clip into words. Returns clip-relative silent regions whose boundaries are already padded inward so they sit inside the silence, not on speech. To actually trim/speed these, prefer remove_silence.",
+        parameters: {
+          type: "object",
+          properties: {
+            clip_id: { type: "string" },
+            noise_db: { type: "number", description: "Threshold below which audio counts as silence, in dBFS (negative). Default -30. Lower (e.g. -40) = stricter/only quieter parts count as silence; higher (e.g. -25) = more aggressive." },
+            min_silence: { type: "number", description: "Minimum length of a silent region to report, in seconds. Default 0.5." },
+            padding: { type: "number", description: "Seconds of silence to preserve on each side of speech so words aren't clipped. Default 0.1." },
+          },
+          required: ["clip_id"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "remove_silence",
+        description: "Detect dead/silent sections in a clip from its real audio waveform and either CUT them out (rippling the timeline closed) or SPEED them up — splitting at silence boundaries that are padded so speech is never clipped. This is the correct tool for 'trim/remove dead air', 'cut the silences', 'speed up the quiet parts', 'tighten this'. Cascades to locked linked audio. Requires the clip to be at 1x speed with no ramps. Cuts are computed from audio, not the transcript.",
+        parameters: {
+          type: "object",
+          properties: {
+            clip_id: { type: "string" },
+            action: { type: "string", enum: ["remove", "speed_up"], description: "'remove' = cut silent sections and close the gap (tightest; common for talking-head). 'speed_up' = keep them but play silent sections faster (preserves pacing/timing). Default 'remove'." },
+            speed: { type: "number", description: "Playback speed for silent sections when action='speed_up' (1.25 to 8). Default 4." },
+            preserve_pitch: { type: "boolean", description: "Keep audio pitch when speeding up silence (default true). Mostly irrelevant since these sections are silent." },
+            noise_db: { type: "number", description: "Silence threshold in dBFS (negative). Default -30." },
+            min_silence: { type: "number", description: "Minimum silent-region length to act on, in seconds. Default 0.5." },
+            padding: { type: "number", description: "Seconds of silence kept on each side of speech so words aren't clipped. Default 0.1." },
+          },
+          required: ["clip_id"],
         },
       },
     },
@@ -841,8 +983,74 @@ export function getToolDefinitions() {
     {
       type: "function" as const,
       function: {
+        name: "read_component_source",
+        description:
+          "Read the current TSX source of an existing custom infographic. Use this BEFORE patch_component_source so you know exactly what substring to target. Returns { source, brief, length, affectedOverlays }. The component_id is the value shown as 'component' on overlays from list_overlays (e.g. 'custom.a1b2c3'). Only works for components authored via create_custom_infographic — built-in templates and styleguide animations are not editable.",
+        parameters: {
+          type: "object",
+          properties: {
+            component_id: {
+              type: "string",
+              description: "The custom component id, e.g. 'custom.a1b2c3' (from list_overlays).",
+            },
+          },
+          required: ["component_id"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "patch_component_source",
+        description:
+          "Edit the source of an existing custom infographic by finding a unique substring and replacing it. Use this for theming, color tweaks, layout fixes, animation timing changes — anything where you want to preserve the existing visual rather than recreate it. Fails if the search string is missing or appears more than once; in that case make it more specific. After a successful write the server validates, refreshes the registry, and runs a smoke render — the result includes `smoke: { ok, error?, frame? }`. IMPORTANT: edits are content-addressed, so changing source affects every overlay backed by this component_id (`affectedOverlays` in the result tells you the count in this project). To diverge a single occurrence, use create_custom_infographic instead.",
+        parameters: {
+          type: "object",
+          properties: {
+            component_id: {
+              type: "string",
+              description: "The custom component id, e.g. 'custom.a1b2c3' (from list_overlays).",
+            },
+            search: {
+              type: "string",
+              description: "Exact substring to find in the current source. Must match exactly once. Call read_component_source first to know what's there.",
+            },
+            replace: {
+              type: "string",
+              description: "Replacement text.",
+            },
+          },
+          required: ["component_id", "search", "replace"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "rewrite_component_source",
+        description:
+          "Replace the entire TSX source of an existing custom infographic. Use for sweeping rewrites or restructures; for small targeted changes prefer patch_component_source. Server validates (TS parse, default export, allowed imports only — react, remotion, @remotion/*) — on failure the result includes `errors: string[]`. On success a smoke render runs and the result includes `smoke: { ok, error?, frame? }`. Edits are content-addressed and affect every overlay backed by this component_id.",
+        parameters: {
+          type: "object",
+          properties: {
+            component_id: {
+              type: "string",
+              description: "The custom component id, e.g. 'custom.a1b2c3' (from list_overlays).",
+            },
+            source: {
+              type: "string",
+              description: "Full TSX file contents. Must start with imports, end with `export default`. No code fences, no commentary.",
+            },
+          },
+          required: ["component_id", "source"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
         name: "suggest_annotation_position",
-        description: "Use a vision model to locate a described target in a specific video frame. Returns {x, y, width, height} as percentages of frame size, plus confidence. Cached per (clip, time, description). Use before add_infographic when the user asks you to annotate, circle, or point at something in a clip.",
+        description: "VISION TOOL: Locate a described target inside a specific video frame using the vision LLM. Returns {x, y, width, height} as percentages of frame size, plus confidence. Cached per (clip, time, description). Use before add_infographic when the user asks you to annotate, circle, or point at something in a clip. For just describing the contents of a frame (no bounding box), use describe_frame_at.",
         parameters: {
           type: "object",
           properties: {
@@ -1116,12 +1324,215 @@ export function getToolDefinitions() {
         },
       },
     },
+    // --- Zoom Cuts (per-clip zoom-in/hold/zoom-out windows for screen recordings) ---
+    {
+      type: "function" as const,
+      function: {
+        name: "add_zoom",
+        description: [
+          "Add a zoom-cut region to a video clip. Animates a zoom into (target_x, target_y) at the given scale, holds, then zooms back out. Times are in clip output seconds (post-speed-ramp), relative to the clip's start.",
+          "",
+          "BEST PRACTICES — follow these unless the user asks otherwise:",
+          "• Hold the zoom through the WHOLE action, not just the trigger. A click usually has a UI response (modal, animation, state change) lasting 0.5-2s. Keep the zoom in until that response settles, plus ~1s of linger so viewers can register what changed. Total region length 2.5-5s is typical.",
+          "• Pre-roll: start the region ~0.4-0.6s BEFORE the action so the camera is already there when it happens. This is what makes zooms feel intentional vs. reactive.",
+          "• Asymmetric easing: use transition_in around 0.3s (snappy) and transition_out around 0.5s (gentler). Quick in feels intentional; slow out feels organic.",
+          "• Don't bounce: if two events are within ~3s of each other, do NOT zoom out and back in. Either extend ONE region across both events, hold at a wider scale that covers both target regions, or skip the second.",
+          "• Minimum 2s total region length — anything shorter feels jarring.",
+          "• Cooldown: leave at least ~1s between regions for breathing room.",
+          "• Scale by event type:",
+          "    - Click / micro-interaction (single button, link, dropdown): 2.0-2.5",
+          "    - Typing / form fill: 1.6-2.0",
+          "    - Scrolling / panning content: 1.3-1.5",
+          "    - Section reveal / 'look here' callout: 1.5-1.8",
+          "",
+          "If unsure where the action is, call suggest_zooms first — it returns regions already shaped according to these rules.",
+        ].join("\n"),
+        parameters: {
+          type: "object",
+          properties: {
+            clip_id: { type: "string", description: "The video clip ID" },
+            start_time: { type: "number", description: "Start of zoom region (clip-output seconds, 0 = clip start). Should be ~0.4-0.6s BEFORE the action." },
+            end_time: { type: "number", description: "End of zoom region. Should be AFTER the action's UI response settles, plus ~1s of linger. Aim for total length ≥ 2s." },
+            transition_in: { type: "number", description: "Zoom-in animation duration in seconds. Default 0.3 (snappy)." },
+            transition_out: { type: "number", description: "Zoom-out animation duration in seconds. Default 0.5 (gentler than zoom-in)." },
+            target_x: { type: "number", description: "Center X of zoom as % of frame (0-100, default: 50)" },
+            target_y: { type: "number", description: "Center Y of zoom as % of frame (0-100, default: 50)" },
+            scale: { type: "number", description: "Zoom level (1.0 = no zoom). Click=2.0-2.5, typing=1.6-2.0, scroll=1.3-1.5, section reveal=1.5-1.8. Default 2.0." },
+            easing: { type: "string", description: "linear | easeIn | easeOut | easeInOut (default: easeInOut, recommended)" },
+          },
+          required: ["clip_id", "start_time", "end_time"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "update_zoom",
+        description: "Update an existing zoom-cut region.",
+        parameters: {
+          type: "object",
+          properties: {
+            zoom_id: { type: "string" },
+            start_time: { type: "number" },
+            end_time: { type: "number" },
+            transition_in: { type: "number" },
+            transition_out: { type: "number" },
+            target_x: { type: "number" },
+            target_y: { type: "number" },
+            scale: { type: "number" },
+            easing: { type: "string" },
+          },
+          required: ["zoom_id"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "delete_zoom",
+        description: "Remove a zoom-cut region from a clip.",
+        parameters: {
+          type: "object",
+          properties: {
+            zoom_id: { type: "string" },
+          },
+          required: ["zoom_id"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "list_zooms",
+        description: "List all zoom-cut regions on a clip.",
+        parameters: {
+          type: "object",
+          properties: {
+            clip_id: { type: "string" },
+          },
+          required: ["clip_id"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "suggest_zooms",
+        description: [
+          "Auto-detect zoom-cut moments in a screen recording using pairwise frame diffing. Detects three event types and returns regions already shaped to professional conventions:",
+          "• Click / micro-interaction: scale 2.3x",
+          "• Typing / sustained input: scale 1.8x",
+          "• Scrolling / panning content: scale 1.4x",
+          "",
+          "Each suggested region includes 0.5s pre-roll, 1.5s hold-after (so the zoom stays in for the UI response, not just the trigger), 0.3s zoom-in / 0.5s zoom-out, and is merged with neighbors that fall within ~2.5s to avoid back-to-back stutter. Sub-2s regions are dropped.",
+          "",
+          "Returns suggested ZoomRegion objects WITHOUT inserting them — call add_zoom for each you want to keep. Each suggestion has a `reason` field describing the detected event.",
+        ].join("\n"),
+        parameters: {
+          type: "object",
+          properties: {
+            clip_id: { type: "string" },
+          },
+          required: ["clip_id"],
+        },
+      },
+    },
+    // --- Hotspots (user-placed time+location annotations that drive zoom regions) ---
+    {
+      type: "function" as const,
+      function: {
+        name: "add_hotspot",
+        description: [
+          "Add a hotspot to a video clip — a single point at (time, target_x, target_y) tagged with a kind. Hotspots are the SOURCE OF TRUTH for derived zoom regions: adding a hotspot automatically generates a polished zoom region (pre-roll, hold-after, asymmetric easing, merge-with-neighbors all applied per best practice). The user can drop hotspots manually in the editor; you can also place them via this tool when the user describes where the action is.",
+          "",
+          "Pick `kind` based on what's happening:",
+          "  - `click`  → button press, link, dropdown — tight 2.3x zoom, ~2s region",
+          "  - `typing` → input fields, code editing, sustained input — 1.8x zoom, longer hold (~2.5s)",
+          "  - `scroll` → page/list scrolling — light 1.4x zoom, preserves orientation",
+          "  - `look`   → 'look here' callout for ambient emphasis — 1.5x soft zoom",
+          "",
+          "If you want non-default scale/holdAfter etc, supply them; otherwise the kind's defaults are used. After insert, derived zoom regions are regenerated automatically — you do NOT need to also call add_zoom.",
+        ].join("\n"),
+        parameters: {
+          type: "object",
+          properties: {
+            clip_id: { type: "string", description: "The video clip ID" },
+            time: { type: "number", description: "When the action happens (clip-output seconds, 0 = clip start)" },
+            target_x: { type: "number", description: "Where the action is, X as % of frame (0-100, 50 = center)" },
+            target_y: { type: "number", description: "Where the action is, Y as % of frame (0-100, 50 = center)" },
+            kind: { type: "string", description: "click | typing | scroll | look (default: click)" },
+            scale: { type: "number", description: "Override the kind's default zoom level. Click=2.0-2.5, typing=1.6-2.0, scroll=1.3-1.5, look=1.4-1.7." },
+            pre_roll: { type: "number", description: "Seconds before `time` to start the zoom-in. Default by kind (0.3-0.5s)." },
+            hold_after: { type: "number", description: "Seconds after `time` to keep zoomed. Default by kind (1.5-2.0s); raise for actions with long UI responses." },
+            transition_in: { type: "number", description: "Zoom-in animation duration. Default 0.3 (snappy)." },
+            transition_out: { type: "number", description: "Zoom-out animation duration. Default 0.55 (gentler)." },
+            easing: { type: "string", description: "linear | easeIn | easeOut | easeInOut (default easeInOut)" },
+            label: { type: "string", description: "Optional human-readable note" },
+          },
+          required: ["clip_id", "time", "target_x", "target_y"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "update_hotspot",
+        description: "Update a hotspot's params (kind, scale, holdAfter, etc.). The derived zoom region is automatically regenerated. Switching `kind` resets unspecified params to that kind's defaults — clean for 'change this click to a typing zoom'.",
+        parameters: {
+          type: "object",
+          properties: {
+            hotspot_id: { type: "string" },
+            time: { type: "number" },
+            target_x: { type: "number" },
+            target_y: { type: "number" },
+            kind: { type: "string", description: "click | typing | scroll | look" },
+            scale: { type: "number" },
+            pre_roll: { type: "number" },
+            hold_after: { type: "number" },
+            transition_in: { type: "number" },
+            transition_out: { type: "number" },
+            easing: { type: "string" },
+            enabled: { type: "number", description: "1 = active, 0 = soft-disabled (no zoom emitted)" },
+            label: { type: "string" },
+          },
+          required: ["hotspot_id"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "delete_hotspot",
+        description: "Remove a hotspot. The derived zoom region is automatically deleted (manual zoom regions on the clip survive).",
+        parameters: {
+          type: "object",
+          properties: {
+            hotspot_id: { type: "string" },
+          },
+          required: ["hotspot_id"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "list_hotspots",
+        description: "List all hotspots on a clip with their kind, time, target, and zoom params.",
+        parameters: {
+          type: "object",
+          properties: {
+            clip_id: { type: "string" },
+          },
+          required: ["clip_id"],
+        },
+      },
+    },
     // --- Scene Analysis ---
     {
       type: "function" as const,
       function: {
         name: "analyze_scenes",
-        description: "Detect scene changes in a video track, capture key frames, and describe each scene using AI vision. This gives you visual understanding of what's happening in the video.",
+        description: "VISION TOOL: Detect scene changes across every clip on a video track, capture a key frame at each boundary, and describe each frame using the vision LLM. Use this when you need to understand the visual contents of a track end-to-end — e.g. 'what's in this video?', 'summarize the footage', 'find all scenes with X'. Bulk operation: can be slow on long tracks. For a single moment, prefer describe_frame_at; for a not-yet-placed asset, prefer describe_asset_frame.",
         parameters: {
           type: "object",
           properties: {
@@ -1167,14 +1578,65 @@ export function getToolDefinitions() {
       type: "function" as const,
       function: {
         name: "describe_frame_at",
-        description: "Capture and describe a single video frame at a specific timestamp. Use when you need to see what's happening at a particular moment.",
+        description: "VISION TOOL: Capture a single video frame at a project-timeline timestamp on a track and describe it using the vision LLM. Use this when you need to see what's happening at one specific moment of footage already on the timeline (e.g. 'what's on screen at 0:05?', 'describe the frame the user is paused on'). The track must have a video clip whose timeline span covers `time`; clip offsets, trims, and speed are handled internally. For a whole-track summary, use analyze_scenes; for an asset not on the timeline, use describe_asset_frame.",
         parameters: {
           type: "object",
           properties: {
             track_id: { type: "string" },
-            time: { type: "number", description: "Timestamp in seconds to capture" },
+            time: {
+              type: "number",
+              description: "Project-timeline time in seconds (the same time space shown on the editor's playhead). Must fall within a video clip's range on this track.",
+            },
           },
           required: ["track_id", "time"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "describe_asset_frame",
+        description: "VISION TOOL: Describe a frame from a video or image asset in the project's asset library, without placing it on the timeline. Use this when the user asks about something in the asset browser, a generated image/video, or any asset they haven't dragged to the timeline yet (e.g. 'what's in that generated clip?', 'does this image have a person?'). For images, the file is described directly. For videos, defaults to the midpoint frame — pass `time` to pick a different moment.",
+        parameters: {
+          type: "object",
+          properties: {
+            asset_id: { type: "string", description: "Asset ID (from list_assets / search_assets / get_asset_info)." },
+            time: {
+              type: "number",
+              description: "For video assets: seconds from the start of the source file. Omit to default to the midpoint of the asset.",
+            },
+          },
+          required: ["asset_id"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "describe_last_frame",
+        description: "VISION TOOL: Describe the LAST visible frame of a video clip (timeline-aware: respects trimEnd and split clips) or a video asset. Use this instead of guessing a near-end timestamp with describe_frame_at / describe_asset_frame — those frequently fail near the end because reported duration can overshoot the decodable range. Especially useful before run_fflf_workflow when you need to know what the start frame should connect *from*.",
+        parameters: {
+          type: "object",
+          properties: {
+            clip_id: { type: "string", description: "Clip to inspect. Uses (duration - trimEnd) as the source time, so split clips report their visible end, not the file's end." },
+            asset_id: { type: "string", description: "Asset to inspect (mutually exclusive with clip_id). Uses the recorded duration." },
+          },
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "view_image",
+        description: "VISION TOOL: Load the ACTUAL pixels of an image or video frame into your own vision so you can inspect it directly (you see the real image, not a separate model's text description). Use this whenever the user asks you to look at, check, review, or critique a specific image/asset/frame, or before editing one so you can see what needs changing. Provide exactly one of asset_id, clip_id, or file_path. For videos, omit `time` to view the midpoint frame, or pass a timestamp. After viewing, if changes are needed, act with the appropriate tools (e.g. regenerate_asset, generate_image with input_image for img2img edits, or overlay/infographic tools). Prefer this over describe_asset_frame when you yourself are image-capable and want to make a judgement about the visual content.",
+        parameters: {
+          type: "object",
+          properties: {
+            asset_id: { type: "string", description: "Asset to view (image or video) from list_assets / search_assets / get_asset_info." },
+            clip_id: { type: "string", description: "Timeline video clip to view a frame from (mutually exclusive with asset_id)." },
+            file_path: { type: "string", description: "A bare uploads filename (e.g. a freshly generated image like \"abc123.png\") or absolute path. Use for files not yet registered as assets." },
+            time: { type: "number", description: "For videos: the frame to grab. With clip_id this is PROJECT-timeline seconds; with asset_id it is seconds into the source file. Omit to use the midpoint." },
+          },
         },
       },
     },
@@ -1246,14 +1708,95 @@ export function getToolDefinitions() {
         },
       },
     },
+    {
+      type: "function" as const,
+      function: {
+        name: "list_projects",
+        description: "List all projects in the workspace with their id, name, and current folderId (null = at the root). Use this to find a project's id before moving it into a folder.",
+        parameters: {
+          type: "object",
+          properties: {},
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "list_folders",
+        description: "List all folders in the workspace with their id, name, and parentId (null = top-level).",
+        parameters: {
+          type: "object",
+          properties: {},
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "create_folder",
+        description: "Create a new folder for organizing projects. Optionally nest it inside an existing folder via parent_id.",
+        parameters: {
+          type: "object",
+          properties: {
+            name: { type: "string", description: "Folder name" },
+            parent_id: { type: "string", description: "Optional parent folder id to nest this folder inside" },
+          },
+          required: ["name"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "rename_folder",
+        description: "Rename an existing folder.",
+        parameters: {
+          type: "object",
+          properties: {
+            folder_id: { type: "string" },
+            name: { type: "string", description: "New folder name" },
+          },
+          required: ["folder_id", "name"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "delete_folder",
+        description: "Delete a folder. Any projects and sub-folders it contains are moved to the root (they are NOT deleted).",
+        parameters: {
+          type: "object",
+          properties: {
+            folder_id: { type: "string" },
+          },
+          required: ["folder_id"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "move_project_to_folder",
+        description: "Move a project into a folder. Omit project_id to move the current project. Pass folder_id null (or omit it) to move the project back to the root.",
+        parameters: {
+          type: "object",
+          properties: {
+            project_id: { type: "string", description: "Project to move (defaults to the current project)" },
+            folder_id: { type: "string", description: "Destination folder id; omit or null to move to the root" },
+          },
+        },
+      },
+    },
   ];
 }
 
 export async function streamChat(
   messages: ChatMessage[],
-  tools?: ReturnType<typeof getToolDefinitions>
+  tools?: ReturnType<typeof getToolDefinitions>,
+  configOverride?: Partial<LLMConfig>
 ): Promise<Response> {
-  const config = await getLLMConfig();
+  const config = { ...(await getLLMConfig()), ...configOverride };
 
   if (detectProvider(config.apiBaseUrl, config.provider) === "anthropic") {
     return anthropicStream({
@@ -1267,11 +1810,14 @@ export async function streamChat(
     });
   }
 
+  const tokenLimitKey = isOpenAIEndpoint(config.apiBaseUrl)
+    ? "max_completion_tokens"
+    : "max_tokens";
   const body: Record<string, unknown> = {
     model: config.model,
     messages,
     temperature: config.temperature,
-    max_tokens: config.maxOutputTokens,
+    [tokenLimitKey]: config.maxOutputTokens,
     stream: true,
   };
 
@@ -1286,7 +1832,7 @@ export async function streamChat(
   }
 
   const payload = JSON.stringify(body);
-  const url = new URL(`${config.apiBaseUrl}/chat/completions`);
+  const url = new URL(buildChatCompletionsUrl(config.apiBaseUrl));
   const isHttps = url.protocol === "https:";
   const requestFn = isHttps ? httpsRequest : httpRequest;
 
@@ -1375,6 +1921,13 @@ export async function chatCompletion(
      * (on most providers) the reasoning_content block too.
      */
     toolChoice?: "auto" | "required" | "none" | { type: "function"; function: { name: string } };
+    /**
+     * Override the mid-stream idle timeout. Default 90s. Bump this for
+     * workloads where the model legitimately pauses between chunks for
+     * long stretches — e.g. local LMStudio serving a thinking-heavy
+     * model can go quiet for minutes between phases of generation.
+     */
+    idleTimeoutMs?: number;
   },
 ) {
   const config = await getLLMConfig();
@@ -1397,11 +1950,14 @@ export async function chatCompletion(
     });
   }
 
+  const tokenLimitKey = isOpenAIEndpoint(apiBaseUrl)
+    ? "max_completion_tokens"
+    : "max_tokens";
   const body: Record<string, unknown> = {
     model,
     messages,
     temperature: config.temperature,
-    max_tokens: overrides?.maxOutputTokens ?? config.maxOutputTokens,
+    [tokenLimitKey]: overrides?.maxOutputTokens ?? config.maxOutputTokens,
     // Streaming is an internal implementation detail here — we assemble the
     // full response and return the same OAIChatResponse-shaped object that
     // the old non-streaming path did. The reason to stream: a non-streaming
@@ -1423,27 +1979,40 @@ export async function chatCompletion(
   }
 
   if (overrides?.disableThinking) {
-    // Per-provider flags to minimize server-side chain-of-thought. Each
-    // provider rejects the shapes it doesn't use, so we only send the
-    // keys that are accepted by at least one of the providers we actually
-    // hit.
-    //   Moonshot/Kimi: `enable_thinking=false` — their real off switch.
-    //   OpenAI/Moonshot: `reasoning_effort="minimal"` — Moonshot's enum is
-    //   `minimal|low|medium|high` (no "none"), OpenAI's is the same. This
-    //   is the lowest-effort acceptable everywhere; a full "off" has to
-    //   come from `enable_thinking` on Moonshot.
+    // Per-provider flags to minimize server-side chain-of-thought. The
+    // providers use overlapping-but-not-identical enums for `reasoning_effort`,
+    // so we pick the lowest value that's safe across all of them:
+    //   OpenAI  (gpt-5.x): `none|low|medium|high|xhigh` — use "none", but
+    //   /v1/chat/completions rejects the key whenever function tools are
+    //   attached ("Function tools with reasoning_effort are not supported
+    //   … Please use /v1/responses instead"), so we skip it in that case
+    //   and accept the model's default reasoning behavior.
+    //   Moonshot/Kimi: `minimal|low|medium|high` — accepts "low".
+    //   vLLM (Qwen, etc.): `none|low|medium|high` — 400s on "minimal"
+    //   ("Input should be 'none', 'low', 'medium' or 'high'").
+    //   "low" is the lowest value the Moonshot/vLLM branch can both accept;
+    //   for Moonshot the reduction below "minimal" doesn't matter in
+    //   practice since `enable_thinking=false` is the hard off switch.
+    //   OpenAI 400s on `enable_thinking`, so it only goes to non-OpenAI.
     // We intentionally skip `thinking: false` — Moonshot/Anthropic both
     // require `thinking` to be an object when present (Moonshot 400s with
     // "bool is not acceptable").
-    body.enable_thinking = false;
-    body.reasoning_effort = "minimal";
+    const hasTools = Array.isArray(tools) && tools.length > 0;
+    if (isOpenAIEndpoint(apiBaseUrl)) {
+      if (!hasTools) body.reasoning_effort = "none";
+    } else {
+      body.enable_thinking = false;
+      body.reasoning_effort = "low";
+    }
   }
 
-  // Idle timeout: abort if no bytes arrive for 90s. An active generation
-  // resets this on every chunk, so arbitrarily long outputs are fine as
-  // long as the provider is still producing. A truly stalled connection
-  // gets killed quickly.
-  const IDLE_MS = 90_000;
+  // Idle timeout: abort if no bytes arrive within this window. An active
+  // generation resets this on every chunk, so arbitrarily long outputs are
+  // fine as long as the provider is still producing. A truly stalled
+  // connection gets killed quickly. Callers with legitimately bursty output
+  // (local thinking models that pause minutes between phases) can bump it
+  // via overrides.idleTimeoutMs.
+  const IDLE_MS = overrides?.idleTimeoutMs ?? 90_000;
   const HEARTBEAT_MS = 10_000;
   const abort = new AbortController();
   let idleTimedOut = false;
@@ -1467,7 +2036,7 @@ export async function chatCompletion(
 
   let res: Response;
   try {
-    res = await fetch(`${apiBaseUrl}/chat/completions`, {
+    res = await fetch(buildChatCompletionsUrl(apiBaseUrl), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

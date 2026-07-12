@@ -1,5 +1,5 @@
 export interface EntitySnapshot {
-  table: "tracks" | "clips" | "markers" | "overlays" | "transcriptions" | "transcription_embeddings" | "transitions" | "scene_descriptions";
+  table: "tracks" | "clips" | "markers" | "overlays" | "transcriptions" | "transcription_embeddings" | "transitions" | "scene_descriptions" | "clip_zooms" | "hotspots";
   id: string;
   row: Record<string, unknown> | null;
 }

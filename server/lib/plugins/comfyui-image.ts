@@ -56,11 +56,16 @@ export class ComfyUIImagePlugin implements ImageGeneratorPlugin {
       height: params.height,
       sourceImagePath: params.inputImage,
       seed: params.seed,
+      cfg: params.cfg,
     }, workflow);
 
+    const metadata = result.executedWorkflow
+      ? { executedWorkflow: result.executedWorkflow }
+      : undefined;
+
     if (result.success) {
-      return { success: true, filePath: result.filePath };
+      return { success: true, filePath: result.filePath, metadata };
     }
-    return { success: false, error: result.error };
+    return { success: false, error: result.error, metadata };
   }
 }

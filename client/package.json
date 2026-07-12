@@ -9,8 +9,11 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@codemirror/lang-javascript": "^6.2.2",
+    "@codemirror/lang-markdown": "^6.5.0",
     "@remotion/google-fonts": "^4.0.0",
     "@remotion/player": "^4.0.0",
+    "@uiw/react-codemirror": "^4.25.9",
     "eventsource-parser": "^3.0.0",
     "nanoid": "^5.1.0",
     "prism-react-renderer": "^2.4.0",

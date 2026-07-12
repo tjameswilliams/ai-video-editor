@@ -31,6 +31,7 @@ const transcribe_track: ToolHandler = async (args, projectId) => {
       text: seg.text,
       confidence: seg.confidence,
       speaker: seg.speaker || null,
+      words: seg.words && seg.words.length > 0 ? JSON.stringify(seg.words) : null,
       createdAt: now,
     });
   }

@@ -5,7 +5,9 @@ import { WorkflowCheckboxDropdown } from "./comfy/WorkflowCheckboxDropdown";
 const TABS = [
   { id: "llm", label: "LLM" },
   { id: "authoring", label: "Authoring" },
+  { id: "subAgents", label: "Sub-agents" },
   { id: "vision", label: "Vision" },
+  { id: "customTool", label: "Custom Tool" },
   { id: "stt", label: "Speech-to-Text" },
   { id: "embeddings", label: "Embeddings" },
   { id: "web", label: "Web" },
@@ -27,19 +29,31 @@ export function SettingsModal() {
   const [contextWindow, setContextWindow] = useState(settings.contextWindow || "128000");
   const [sttApiBaseUrl, setSttApiBaseUrl] = useState(settings.sttApiBaseUrl || "https://api.openai.com/v1");
   const [sttApiKey, setSttApiKey] = useState(settings.sttApiKey || "");
-  const [sttModel, setSttModel] = useState(settings.sttModel || "gpt-4o-transcribe-diarize");
+  const [sttModel, setSttModel] = useState(settings.sttModel || "whisper-1");
   const [visionApiBaseUrl, setVisionApiBaseUrl] = useState(settings.visionApiBaseUrl || "");
   const [visionApiKey, setVisionApiKey] = useState(settings.visionApiKey || "");
   const [visionModel, setVisionModel] = useState(settings.visionModel || "");
   const [authoringApiBaseUrl, setAuthoringApiBaseUrl] = useState(settings.authoringApiBaseUrl || "");
   const [authoringApiKey, setAuthoringApiKey] = useState(settings.authoringApiKey || "");
   const [authoringModel, setAuthoringModel] = useState(settings.authoringModel || "");
+  const [customToolApiBaseUrl, setCustomToolApiBaseUrl] = useState(settings.customToolApiBaseUrl || "");
+  const [customToolApiKey, setCustomToolApiKey] = useState(settings.customToolApiKey || "");
+  const [customToolModel, setCustomToolModel] = useState(settings.customToolModel || "");
+  const [customToolName, setCustomToolName] = useState(settings.customToolName || "");
+  const [customToolDescription, setCustomToolDescription] = useState(settings.customToolDescription || "");
   const [embeddingApiBaseUrl, setEmbeddingApiBaseUrl] = useState(settings.embeddingApiBaseUrl || "");
   const [embeddingApiKey, setEmbeddingApiKey] = useState(settings.embeddingApiKey || "");
   const [embeddingModel, setEmbeddingModel] = useState(settings.embeddingModel || "text-embedding-3-small");
   const [braveSearchApiKey, setBraveSearchApiKey] = useState(settings.braveSearchApiKey || "");
   const [googleSearchApiKey, setGoogleSearchApiKey] = useState(settings.googleSearchApiKey || "");
   const [googleSearchCx, setGoogleSearchCx] = useState(settings.googleSearchCx || "");
+  const [subAgentsEnabled, setSubAgentsEnabled] = useState(settings.subAgentsEnabled === "true");
+  const [genPromptApiBaseUrl, setGenPromptApiBaseUrl] = useState(settings.genPromptApiBaseUrl || "");
+  const [genPromptApiKey, setGenPromptApiKey] = useState(settings.genPromptApiKey || "");
+  const [genPromptModel, setGenPromptModel] = useState(settings.genPromptModel || "");
+  const [analysisApiBaseUrl, setAnalysisApiBaseUrl] = useState(settings.analysisApiBaseUrl || "");
+  const [analysisApiKey, setAnalysisApiKey] = useState(settings.analysisApiKey || "");
+  const [analysisModel, setAnalysisModel] = useState(settings.analysisModel || "");
 
   useEffect(() => {
     setApiBaseUrl(settings.apiBaseUrl || "http://localhost:11434/v1");
@@ -49,23 +63,35 @@ export function SettingsModal() {
     setContextWindow(settings.contextWindow || "128000");
     setSttApiBaseUrl(settings.sttApiBaseUrl || "https://api.openai.com/v1");
     setSttApiKey(settings.sttApiKey || "");
-    setSttModel(settings.sttModel || "gpt-4o-transcribe-diarize");
+    setSttModel(settings.sttModel || "whisper-1");
     setVisionApiBaseUrl(settings.visionApiBaseUrl || "");
     setVisionApiKey(settings.visionApiKey || "");
     setVisionModel(settings.visionModel || "");
     setAuthoringApiBaseUrl(settings.authoringApiBaseUrl || "");
     setAuthoringApiKey(settings.authoringApiKey || "");
     setAuthoringModel(settings.authoringModel || "");
+    setCustomToolApiBaseUrl(settings.customToolApiBaseUrl || "");
+    setCustomToolApiKey(settings.customToolApiKey || "");
+    setCustomToolModel(settings.customToolModel || "");
+    setCustomToolName(settings.customToolName || "");
+    setCustomToolDescription(settings.customToolDescription || "");
     setEmbeddingApiBaseUrl(settings.embeddingApiBaseUrl || "");
     setEmbeddingApiKey(settings.embeddingApiKey || "");
     setEmbeddingModel(settings.embeddingModel || "text-embedding-3-small");
     setBraveSearchApiKey(settings.braveSearchApiKey || "");
     setGoogleSearchApiKey(settings.googleSearchApiKey || "");
     setGoogleSearchCx(settings.googleSearchCx || "");
+    setSubAgentsEnabled(settings.subAgentsEnabled === "true");
+    setGenPromptApiBaseUrl(settings.genPromptApiBaseUrl || "");
+    setGenPromptApiKey(settings.genPromptApiKey || "");
+    setGenPromptModel(settings.genPromptModel || "");
+    setAnalysisApiBaseUrl(settings.analysisApiBaseUrl || "");
+    setAnalysisApiKey(settings.analysisApiKey || "");
+    setAnalysisModel(settings.analysisModel || "");
   }, [settings]);
 
   const handleSave = async () => {
-    await updateSettings({ apiBaseUrl, apiKey, model, temperature, contextWindow, visionApiBaseUrl, visionApiKey, visionModel, authoringApiBaseUrl, authoringApiKey, authoringModel, sttApiBaseUrl, sttApiKey, sttModel, embeddingApiBaseUrl, embeddingApiKey, embeddingModel, braveSearchApiKey, googleSearchApiKey, googleSearchCx });
+    await updateSettings({ apiBaseUrl, apiKey, model, temperature, contextWindow, visionApiBaseUrl, visionApiKey, visionModel, authoringApiBaseUrl, authoringApiKey, authoringModel, customToolApiBaseUrl, customToolApiKey, customToolModel, customToolName, customToolDescription, sttApiBaseUrl, sttApiKey, sttModel, embeddingApiBaseUrl, embeddingApiKey, embeddingModel, braveSearchApiKey, googleSearchApiKey, googleSearchCx, subAgentsEnabled: subAgentsEnabled ? "true" : "false", genPromptApiBaseUrl, genPromptApiKey, genPromptModel, analysisApiBaseUrl, analysisApiKey, analysisModel });
     setShowSettings(false);
   };
 
@@ -124,6 +150,26 @@ export function SettingsModal() {
             </div>
           )}
 
+          {tab === "customTool" && (
+            <div className="space-y-3">
+              <p className="text-[10px] text-zinc-500 mb-1">Define a user-authored tool the main agent can call. Point it at any OpenAI-compatible endpoint. The Description acts as both the tool description shown to the main agent (so it knows when to call it) and the system prompt sent to this sub-LLM when invoked. Leave fields blank to disable.</p>
+              <Field label="Tool Name" value={customToolName} onChange={setCustomToolName} placeholder="e.g. ask_research_specialist (snake_case)" />
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1">Description / System Prompt</label>
+                <textarea
+                  value={customToolDescription}
+                  onChange={(e) => setCustomToolDescription(e.target.value)}
+                  rows={6}
+                  placeholder="Describe what this tool does and when the main agent should call it. This is also the system prompt sent to the sub-LLM."
+                  className="w-full bg-zinc-800 text-zinc-200 text-xs px-2 py-1.5 rounded border border-zinc-700 focus:outline-none focus:border-blue-500 resize-y"
+                />
+              </div>
+              <Field label="API URL" value={customToolApiBaseUrl} onChange={setCustomToolApiBaseUrl} />
+              <Field label="API Key" value={customToolApiKey} onChange={setCustomToolApiKey} type="password" />
+              <Field label="Model" value={customToolModel} onChange={setCustomToolModel} />
+            </div>
+          )}
+
           {tab === "stt" && (
             <div className="space-y-3">
               <Field label="STT API URL" value={sttApiBaseUrl} onChange={setSttApiBaseUrl} />
@@ -155,6 +201,44 @@ export function SettingsModal() {
             </div>
           )}
 
+          {tab === "subAgents" && (
+            <div className="space-y-3">
+              <p className="text-[10px] text-zinc-500 mb-1">Let the main agent delegate attention-heavy sub-tasks to focused sub-agents running under their own model, so the main thread stays on planning &amp; coordination. A single switch turns delegation on for the whole app; each sub-agent inherits the main LLM config unless overridden below.</p>
+              <label className="flex items-center gap-2 text-xs text-zinc-300 select-none cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={subAgentsEnabled}
+                  onChange={(e) => setSubAgentsEnabled(e.target.checked)}
+                  className="accent-blue-500"
+                />
+                Enable sub-agent delegation (delegate_infographic / delegate_generation / delegate_analysis)
+              </label>
+
+              <div className="pt-2 border-t border-zinc-800">
+                <p className="text-[10px] text-zinc-400 font-medium mb-1">Infographic sub-agent</p>
+                <p className="text-[10px] text-zinc-500">Uses the <span className="text-zinc-400">Authoring</span> tab config (it drives the same codegen loop). Configure its model there.</p>
+              </div>
+
+              <div className="pt-2 border-t border-zinc-800">
+                <p className="text-[10px] text-zinc-400 font-medium mb-2">Generation-prompt sub-agent — expands briefs into detailed prompts and runs generation. Blank inherits main LLM.</p>
+                <div className="space-y-2">
+                  <Field label="Gen-prompt API URL" value={genPromptApiBaseUrl} onChange={setGenPromptApiBaseUrl} />
+                  <Field label="Gen-prompt API Key" value={genPromptApiKey} onChange={setGenPromptApiKey} type="password" />
+                  <Field label="Gen-prompt Model" value={genPromptModel} onChange={setGenPromptModel} />
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-zinc-800">
+                <p className="text-[10px] text-zinc-400 font-medium mb-2">Analysis sub-agent — read-only scene/transcript investigation. Blank inherits main LLM.</p>
+                <div className="space-y-2">
+                  <Field label="Analysis API URL" value={analysisApiBaseUrl} onChange={setAnalysisApiBaseUrl} />
+                  <Field label="Analysis API Key" value={analysisApiKey} onChange={setAnalysisApiKey} type="password" />
+                  <Field label="Analysis Model" value={analysisModel} onChange={setAnalysisModel} />
+                </div>
+              </div>
+            </div>
+          )}
+
           {tab === "comfyui" && <ComfyUISettings />}
         </div>
 
@@ -173,10 +257,11 @@ export function SettingsModal() {
 }
 
 function Field({
-  label, type = "text", value, onChange,
+  label, type = "text", value, onChange, placeholder,
 }: {
   label: string; type?: string; value: string;
   onChange: (v: string) => void;
+  placeholder?: string;
 }) {
   return (
     <div>
@@ -185,6 +270,7 @@ function Field({
         type={type}
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
         className="w-full bg-zinc-800 text-zinc-200 text-xs px-2 py-1.5 rounded border border-zinc-700 focus:outline-none focus:border-blue-500"
       />
     </div>
@@ -392,7 +478,7 @@ function ComfyUISettings() {
 
 function WorkflowEditor({ wfId, initial, onSaved }: {
   wfId: string;
-  initial: { name: string; description: string; workflowType: string; postfix?: string; overrideBaseUrl?: string };
+  initial: { name: string; description: string; workflowType: string; postfix?: string; overrideBaseUrl?: string; trimEndFrames?: number | null };
   onSaved: () => void;
 }) {
   const [name, setName] = useState(initial.name);
@@ -400,6 +486,8 @@ function WorkflowEditor({ wfId, initial, onSaved }: {
   const [workflowType, setWorkflowType] = useState(initial.workflowType);
   const [postfix, setPostfix] = useState(initial.postfix || "");
   const [overrideBaseUrl, setOverrideBaseUrl] = useState(initial.overrideBaseUrl || "");
+  const [trimEndFrames, setTrimEndFrames] = useState<number>(initial.trimEndFrames ?? 0);
+  const isVideoType = workflowType === "t2v" || workflowType === "i2v" || workflowType === "ia2v" || workflowType === "fflf";
   const [showJson, setShowJson] = useState(false);
   const [jsonValue, setJsonValue] = useState<string>("");
   const [jsonLoading, setJsonLoading] = useState(false);
@@ -534,6 +622,7 @@ function WorkflowEditor({ wfId, initial, onSaved }: {
         >
           <option value="t2v">Text to Video (t2v)</option>
           <option value="i2v">Image to Video (i2v)</option>
+          <option value="fflf">First Frame + Last Frame to Video (fflf)</option>
           <option value="t2i">Text to Image (t2i)</option>
           <option value="i2i">Image to Image (i2i)</option>
           <option value="t2m">Text to Music (t2m)</option>
@@ -563,6 +652,21 @@ function WorkflowEditor({ wfId, initial, onSaved }: {
           className={inputCls}
         />
       </div>
+      {isVideoType && (
+        <div>
+          <label className="text-[9px] text-zinc-500 block mb-0.5">Trim End Frames</label>
+          <input
+            type="number"
+            min={0}
+            value={trimEndFrames}
+            onChange={(e) => setTrimEndFrames(Math.max(0, parseInt(e.target.value) || 0))}
+            onBlur={() => saveField({ trimEndFrames })}
+            placeholder="0"
+            className={inputCls}
+          />
+          <div className="text-[9px] text-zinc-600 mt-0.5">Drops the last N frames after generation. Useful for models that produce garbage frames at the tail.</div>
+        </div>
+      )}
       <div className="flex items-center gap-2 pt-1">
         <button
           onClick={handleReplaceJson}
@@ -606,3 +710,4 @@ function WorkflowEditor({ wfId, initial, onSaved }: {
     </div>
   );
 }
+

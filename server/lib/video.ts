@@ -1,7 +1,10 @@
 import { resolve } from "path";
-import { existsSync, mkdirSync } from "fs";
+import { existsSync, mkdirSync, statSync } from "fs";
+import { rename, unlink } from "fs/promises";
 import { spawnProcess } from "./compat";
+import { debugExport } from "./debugLog";
 import { getUploadsDir, getFfmpegPath, getFfprobePath } from "./config";
+import { buildZoomCropFilter, type ZoomRegion } from "./zoomFilters";
 
 export { getUploadsDir };
 
@@ -16,6 +19,32 @@ export function getFilePath(fileName: string): string {
     _uploadsDirEnsured = true;
   }
   return resolve(uploadsDir, fileName);
+}
+
+/**
+ * Resolve an image overlay's on-disk path from its stored `properties`.
+ *
+ * Image overlays reference their file inconsistently: most store a bare
+ * filename in `properties.filePath`, but some (e.g. an image added via the
+ * asset/book-cover flow) store `properties.src` as an `/api/uploads/<file>`
+ * URL instead. Reading only `filePath` left `src`-based overlays with an empty
+ * name, so `getFilePath("")` collapsed to the uploads directory itself and the
+ * canvas renderer crashed with "Is a directory (os error 21)" on export.
+ *
+ * Normalize both shapes to an absolute uploads path. Returns undefined when no
+ * usable local reference exists (empty, or a remote/data URL) so callers skip
+ * the overlay rather than trying to read a directory.
+ */
+export function resolveOverlayImagePath(props: Record<string, unknown>): string | undefined {
+  const ref =
+    (typeof props.filePath === "string" && props.filePath) ||
+    (typeof props.src === "string" && props.src) ||
+    "";
+  // Strip the API prefix (and any leading slashes) to recover the bare filename.
+  const name = ref.replace(/^\/api\/uploads\//, "").replace(/^\/+/, "");
+  // Bail on empty names and remote/data URLs — those aren't files in uploads.
+  if (!name || /^[a-z]+:\/\//i.test(name) || name.startsWith("data:")) return undefined;
+  return getFilePath(name);
 }
 
 export interface MediaInfo {
@@ -66,6 +95,50 @@ export async function getMediaInfo(filePath: string): Promise<MediaInfo> {
   };
 }
 
+/**
+ * Losslessly remux a media file in place to repair a missing/zero container
+ * duration. Browser MediaRecorder output (WebM, and some fragmented MP4) ships
+ * without a duration written in the container header, so ffprobe reports 0 —
+ * which breaks trimming, thumbnails and timeline placement. Remuxing with
+ * `-c copy` rewrites the container with a correct duration and regenerated
+ * timestamps, without re-encoding (no quality loss). On any failure the
+ * original file is left untouched and `false` is returned.
+ */
+export async function remuxToFixDuration(filePath: string): Promise<boolean> {
+  const dot = filePath.lastIndexOf(".");
+  const fixedPath = dot >= 0
+    ? `${filePath.slice(0, dot)}.fixed${filePath.slice(dot)}`
+    : `${filePath}.fixed`;
+
+  const proc = spawnProcess(getFfmpegPath(), [
+    "-y", "-fflags", "+genpts", "-i", filePath, "-c", "copy", fixedPath,
+  ]);
+  await proc.collectStderr(); // drain pipes so the process can exit
+  const code = await proc.exited;
+
+  if (code === 0 && existsSync(fixedPath) && statSync(fixedPath).size > 0) {
+    await rename(fixedPath, filePath);
+    return true;
+  }
+  try { if (existsSync(fixedPath)) await unlink(fixedPath); } catch {}
+  return false;
+}
+
+/**
+ * Probe a freshly-uploaded file, repairing a missing duration first if needed.
+ * Use this for any user-supplied/recorded media so MediaRecorder captures get a
+ * usable duration. Falls back to the raw probe result if the remux can't help.
+ */
+export async function getMediaInfoForUpload(filePath: string): Promise<MediaInfo> {
+  let info = await getMediaInfo(filePath);
+  const badDuration = !info.duration || !isFinite(info.duration) || info.duration <= 0;
+  if (badDuration && (info.hasVideo || info.hasAudio)) {
+    const fixed = await remuxToFixDuration(filePath);
+    if (fixed) info = await getMediaInfo(filePath);
+  }
+  return info;
+}
+
 export async function generateWaveformData(filePath: string, numPeaks: number = 800): Promise<number[]> {
   const proc = spawnProcess(getFfmpegPath(), [
     "-i", filePath,
@@ -97,6 +170,71 @@ export async function generateWaveformData(filePath: string, numPeaks: number = 
   }
 
   return peaks;
+}
+
+export interface SilenceInterval {
+  /** start of the silent region, in source-file seconds */
+  start: number;
+  /** end of the silent region, in source-file seconds */
+  end: number;
+  /** end - start */
+  duration: number;
+}
+
+/**
+ * Detect silent regions in a media file's audio using ffmpeg's `silencedetect`
+ * filter. Returns intervals in SOURCE-FILE seconds (not clip-relative).
+ *
+ * This reads the actual waveform, so the boundaries are aligned to the audio —
+ * unlike transcript segment timestamps, which routinely drift 100-300ms and
+ * cause cuts that clip into speech.
+ *
+ * @param noiseDb       threshold below which audio counts as silence (dBFS, negative). Default -30.
+ * @param minDurationSec minimum length of a silent region to report (seconds). Default 0.5.
+ */
+export async function detectSilences(
+  filePath: string,
+  opts?: { noiseDb?: number; minDurationSec?: number },
+): Promise<SilenceInterval[]> {
+  const noiseDb = opts?.noiseDb ?? -30;
+  const minDur = opts?.minDurationSec ?? 0.5;
+
+  const proc = spawnProcess(getFfmpegPath(), [
+    "-i", filePath,
+    "-af", `silencedetect=noise=${noiseDb}dB:d=${minDur}`,
+    "-f", "null",
+    "-",
+  ]);
+  // silencedetect writes its results to stderr.
+  const stderr = (await proc.collectStderr()).toString("utf-8");
+  await proc.exited;
+  return parseSilenceDetectOutput(stderr);
+}
+
+/** Parse the `silence_start` / `silence_end` lines ffmpeg's silencedetect emits on stderr. */
+export function parseSilenceDetectOutput(stderr: string): SilenceInterval[] {
+  const intervals: SilenceInterval[] = [];
+  let pendingStart: number | null = null;
+  for (const line of stderr.split("\n")) {
+    const startM = line.match(/silence_start:\s*(-?[\d.]+)/);
+    if (startM) {
+      pendingStart = Math.max(0, parseFloat(startM[1]));
+      continue;
+    }
+    const endM = line.match(/silence_end:\s*(-?[\d.]+)/);
+    if (endM) {
+      const end = parseFloat(endM[1]);
+      const durM = line.match(/silence_duration:\s*([\d.]+)/);
+      const start = pendingStart ?? (durM ? end - parseFloat(durM[1]) : end);
+      intervals.push({
+        start: Math.max(0, start),
+        end,
+        duration: durM ? parseFloat(durM[1]) : Math.max(0, end - start),
+      });
+      pendingStart = null;
+    }
+  }
+  return intervals;
 }
 
 function spawnFFmpeg(args: string[], opts?: { addYFlag?: boolean; progressPipe?: boolean }) {
@@ -170,6 +308,46 @@ export async function trimVideo(
     "-c", "copy",
     outputPath,
   ]);
+}
+
+/**
+ * Drop the last N video frames and write the result to outputPath. Used to
+ * strip the trailing garbage frames that many video-language models emit at
+ * the tail of every generation. Re-encodes (with a near-lossless preset) so
+ * the cut is frame-accurate rather than keyframe-aligned.
+ */
+export async function trimLastFrames(
+  inputPath: string,
+  outputPath: string,
+  framesToCut: number,
+): Promise<{ success: boolean; error?: string }> {
+  if (framesToCut <= 0) {
+    return { success: false, error: "framesToCut must be > 0" };
+  }
+  const info = await getMediaInfo(inputPath);
+  if (!info.hasVideo || !info.frameRate) {
+    return { success: false, error: "Input has no video stream or frame rate" };
+  }
+  const totalFrames = Math.round(info.duration * info.frameRate);
+  const targetFrames = totalFrames - framesToCut;
+  if (targetFrames <= 0) {
+    return { success: false, error: `framesToCut (${framesToCut}) >= total frames (${totalFrames})` };
+  }
+  const ext = (inputPath.split(".").pop() || "mp4").toLowerCase();
+  const videoCodec = ext === "webm" ? "libvpx-vp9" : "libx264";
+  const args: string[] = [
+    "-i", inputPath,
+    "-frames:v", targetFrames.toString(),
+    "-c:v", videoCodec,
+  ];
+  if (videoCodec === "libx264") {
+    args.push("-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p");
+  } else {
+    args.push("-b:v", "0", "-crf", "30");
+  }
+  if (info.hasAudio) args.push("-c:a", "copy");
+  args.push(outputPath);
+  return runFFmpeg(args);
 }
 
 export async function splitVideo(
@@ -332,6 +510,72 @@ function buildSpeedRampExpr(rawDur: number, speed: number, rampIn: number, rampO
   return expr;
 }
 
+/**
+ * Map a position on the UI/authoring timeline to its position in the RENDERED
+ * output, accounting for xfade-induced timeline compression.
+ *
+ * Each xfade between two video clips overlaps them by `duration` seconds, so the
+ * concatenated video is that much shorter than the sum of clip durations. Any
+ * element authored against the original (unjoined) timeline — audio clips,
+ * graphic overlays, and the black base-canvas length — must be pulled forward by
+ * the cumulative overlap to stay in sync. Otherwise long timelines drift by the
+ * sum of every transition (e.g. 23 xfades averaging 1s each = elements ~23s late
+ * by the finale), and the base canvas overshoots the real video by that amount,
+ * leaving a black tail where audio plays but no clip frames remain.
+ *
+ * This is the single source of truth for the UI→rendered time mapping; every
+ * caller that places something on the output timeline must route through it so
+ * the representations cannot diverge.
+ *
+ * Caller is responsible for passing offsets/transitions/durations that are all
+ * indexed against the SAME reference track (in multi-track mode that means the
+ * background track, since `videoEffectiveDurs` is populated from it). Mixing a
+ * flat cross-track offsets list with a single-track durations array produces
+ * NaN; the function defends against that by falling back to `timelineOffset`.
+ */
+export function computeRenderedTimelineOffset(
+  timelineOffset: number,
+  opts: {
+    videoTransitions: Array<{ clipAIndex: number; clipBIndex: number; type: string; duration: number }>;
+    videoClipOffsets: number[];
+    videoEffectiveDurs: number[];
+  }
+): number {
+  if (!opts.videoTransitions.length || opts.videoClipOffsets.length <= 1) return timelineOffset;
+
+  const transMap = new Map<number, typeof opts.videoTransitions[0]>();
+  for (const t of opts.videoTransitions) transMap.set(t.clipAIndex, t);
+
+  // Shift = (natural back-to-back position of clip i) - (clip i's UI offset) + (cumulative xfade).
+  // When the user leaves clips back-to-back, the UI offset matches the natural position and shift
+  // grows by transition.duration each xfade — same behavior as the original (back-to-back-only) logic.
+  // When the user manually staggers clip B leftward by `s` seconds to create the visual overlap,
+  // the UI is already `s` seconds shorter; subtracting `s` from the shift avoids double-pulling
+  // audio forward.
+  let shift = 0;
+  let naturalPos = opts.videoEffectiveDurs[0]; // natural start of clip 1, etc.
+  let cumXfade = 0;
+  for (let i = 1; i < opts.videoClipOffsets.length; i++) {
+    const trans = transMap.get(i - 1);
+    if (trans) {
+      const dur = Math.min(trans.duration, naturalPos * 0.9, opts.videoEffectiveDurs[i] * 0.9);
+      cumXfade += dur;
+    }
+    if (opts.videoClipOffsets[i] <= timelineOffset + 0.01) {
+      shift = cumXfade - (naturalPos - opts.videoClipOffsets[i]);
+    }
+    naturalPos += opts.videoEffectiveDurs[i];
+  }
+  const adjusted = timelineOffset - Math.max(0, shift);
+  return Number.isFinite(adjusted) ? Math.max(0, adjusted) : timelineOffset;
+}
+
+/**
+ * Audio-specific alias kept for back-compat. The mapping is general (audio,
+ * overlays, base-canvas length) — prefer `computeRenderedTimelineOffset`.
+ */
+export const computeAdjustedAudioOffset = computeRenderedTimelineOffset;
+
 export interface VideoClipSpec {
   filePath: string;
   offset: number;
@@ -357,6 +601,8 @@ export interface VideoClipSpec {
   backdropEffect?: string;   // "none" | "mute" | "mono" | "dim" | "blur" | "tint"
   backdropIntensity?: number; // 0..1
   backdropColor?: string;     // hex; only used for "tint"
+  // Zoom-cut regions (post-speed-ramp clip-output time). See infographics/zoom.ts.
+  zooms?: ZoomRegion[];
 }
 
 export interface VideoTrackSpec {
@@ -560,6 +806,13 @@ function buildClipFilter(
     const targetW = Math.round(resolution.width * canvasW / 100) & ~1;
     const targetH = Math.round(resolution.height * canvasH / 100) & ~1;
     vFilter += `,scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:force_divisible_by=2`;
+    const zoomFragCustom = buildZoomCropFilter(clip.zooms, targetW, targetH);
+    if (zoomFragCustom) {
+      vFilter += zoomFragCustom;
+      debugExport(`[zoom-export] clip ${label} (custom-canvas): applying ${clip.zooms?.length ?? 0} zoom region(s)`);
+    } else {
+      debugExport(`[zoom-export] clip ${label} (custom-canvas): NO zoom (zooms=${JSON.stringify(clip.zooms?.map((z) => ({ s: z.startTime, e: z.endTime, sc: z.scale })))})`);
+    }
     vFilter += `,pad=max(${targetW}\\,iw):max(${targetH}\\,ih):(ow-iw)/2:(oh-ih)/2:color=black@0`;
     vFilter += `,fps=${frameRate}`;
 
@@ -598,6 +851,13 @@ function buildClipFilter(
 
   // Default path: scale to full output resolution
   vFilter += `,scale=${resolution.width}:${resolution.height}:force_original_aspect_ratio=decrease:force_divisible_by=2`;
+  const zoomFragDefault = buildZoomCropFilter(clip.zooms, resolution.width, resolution.height);
+  if (zoomFragDefault) {
+    vFilter += zoomFragDefault;
+    debugExport(`[zoom-export] clip ${label}: applying ${clip.zooms?.length ?? 0} zoom region(s), filter length=${zoomFragDefault.length} chars`);
+  } else {
+    debugExport(`[zoom-export] clip ${label}: NO zoom (zooms=${JSON.stringify(clip.zooms?.map((z) => ({ s: z.startTime, e: z.endTime, sc: z.scale })))})`);
+  }
 
   if (needsAlpha) {
     vFilter += `,pad=max(${resolution.width}\\,iw):max(${resolution.height}\\,ih):(ow-iw)/2:(oh-ih)/2:color=black@0`;
@@ -657,9 +917,15 @@ async function buildTrackFilters(
   resolution: { width: number; height: number },
   frameRate: number,
   hasAlpha: boolean,
-): Promise<{ inputCount: number; effectiveDurs: number[] }> {
+): Promise<{ inputCount: number; effectiveDurs: number[]; trackDuration: number }> {
   const videoOutputs: string[] = [];
   const effectiveDurs: number[] = [];
+  // The length of this track's composited stream on the OUTPUT timeline. With
+  // xfade transitions this is shorter than the sum of clip durations (each
+  // transition overlaps its two clips), so it must come from the same code that
+  // emits the filter — never recomputed from raw clip offsets, which is how the
+  // base canvas used to overshoot and leave a black tail.
+  let trackDuration = 0;
 
   for (let i = 0; i < clips.length; i++) {
     const clip = clips[i];
@@ -673,7 +939,7 @@ async function buildTrackFilters(
   // Use transition pipeline if transitions exist
   if (transitions.length > 0 && videoOutputs.length > 1) {
     const { buildTransitionPipeline } = await import("./transitionFilters");
-    const clipInfos = clips.map((c, i) => ({
+    const clipInfos = clips.map((_c, i) => ({
       label: `${trackPrefix}v${i}`,
       effectiveDuration: effectiveDurs[i],
     }));
@@ -682,6 +948,7 @@ async function buildTrackFilters(
     if (pipeline.finalLabel !== outputLabel) {
       filterParts.push(`[${pipeline.finalLabel}]copy[${outputLabel}]`);
     }
+    trackDuration = pipeline.totalDuration;
   } else if (videoOutputs.length > 1) {
     // Concat with gap padding
     const concatParts: string[] = [];
@@ -703,11 +970,13 @@ async function buildTrackFilters(
       concatPos += effectiveDurs[i];
     }
     filterParts.push(`${concatParts.join("")}concat=n=${concatParts.length}:v=1:a=0[${outputLabel}]`);
+    trackDuration = concatPos;
   } else if (videoOutputs.length === 1) {
     filterParts.push(`${videoOutputs[0]}copy[${outputLabel}]`);
+    trackDuration = effectiveDurs[0];
   }
 
-  return { inputCount: clips.length, effectiveDurs };
+  return { inputCount: clips.length, effectiveDurs, trackDuration };
 }
 
 export async function composeTimeline(
@@ -783,6 +1052,43 @@ export async function composeTimeline(
   let videoFinalLabel = "";
   const videoEffectiveDurs: number[] = [];
   let overlayTempFilesForCleanup: string[] = [];
+  // Composited (xfade-compressed) length of the single-track video stream; set
+  // by whichever branch emits the filter, consumed by the base-canvas sizing.
+  let videoCompositedDuration = 0;
+
+  // Pick the reference track for the UI→rendered time mapping. In multi-track
+  // mode, videoEffectiveDurs holds the background (highest trackOrder) track's
+  // durations — its xfade chain is what the viewer sees during scene changes, so
+  // audio, overlays, and the base-canvas length must all align against that
+  // track's compressed timeline. Using composition.videoClips/transitions (the
+  // legacy flat mirror across all tracks) would mismatch indexes against
+  // videoEffectiveDurs and fall through the NaN guard, leaving elements
+  // uncompressed (drifts by the cumulative xfade overlap on long timelines).
+  //
+  // Declared here (before the video filters are built) so the multi-track base
+  // canvas can route through `toRendered`. The closure captures videoEffectiveDurs
+  // by reference; it is only CALLED after Phase 1 has populated that array.
+  const sortedVideoTracks = isMultiTrack
+    ? [...(videoTracks!)].sort((a, b) => b.trackOrder - a.trackOrder)
+    : null;
+  const refTrack = sortedVideoTracks?.[0] ?? null;
+  const refTransitions = refTrack
+    ? (refTrack.transitions || [])
+    : (composition.transitions || []);
+  const refClipOffsets = refTrack
+    ? refTrack.clips.map((c) => c.offset)
+    : videoClips.map((c) => c.offset);
+
+  // Single source of truth for "where does UI time t land in the output".
+  function toRendered(timelineOffset: number): number {
+    return computeRenderedTimelineOffset(timelineOffset, {
+      videoTransitions: refTransitions,
+      videoClipOffsets: refClipOffsets,
+      videoEffectiveDurs,
+    });
+  }
+  // Back-compat alias for existing audio call sites.
+  const adjustedAudioOffset = toRendered;
 
   if (isMultiTrack) {
     // Multi-track compositing with z-order aware overlay interleaving.
@@ -815,6 +1121,9 @@ export async function composeTimeline(
 
     // Phase 1: Build video track streams
     const videoTrackLabels = new Map<number, string>(); // trackOrder → label
+    // Composited (xfade-compressed) length of each video track, as reported by
+    // the builder that actually emits the filter — the authority for base length.
+    const trackDurations: number[] = [];
     let vtIdx = 0;
     for (const layer of layers) {
       if (layer.type !== "video") continue;
@@ -829,27 +1138,37 @@ export async function composeTimeline(
       );
       inputIdx += result.inputCount;
       if (vtIdx === 0) videoEffectiveDurs.push(...result.effectiveDurs);
+      trackDurations.push(result.trackDuration);
       videoTrackLabels.set(layer.trackOrder, trackLabel);
       vtIdx++;
     }
 
     // Phase 2: Composite all layers in z-order (background → foreground)
-    // Compute total duration across all video tracks for the base canvas
+    // Size the base canvas to the longest element ON THE RENDERED TIMELINE. Video
+    // tracks contribute their composited (xfade-compressed) length from Phase 1;
+    // overlays and audio are authored in UI time, so they pass through `toRendered`
+    // (the same mapping audio placement uses). Recomputing video ends from raw
+    // `offset + effectiveDuration` here — the old behavior — overshot the real
+    // video by the cumulative xfade overlap and left a black, audio-only tail.
     let maxDuration = 10;
+    for (const d of trackDurations) {
+      if (d > maxDuration) maxDuration = d;
+    }
     for (const layer of layers) {
-      if (layer.type === "video") {
-        for (const c of layer.track.clips) {
-          const end = (c.offset || 0) + computeEffectiveDuration(
-            c.trimEnd - c.trimStart, c.speed || 1, c.speedRampIn || 0, c.speedRampOut || 0
-          );
+      if (layer.type === "graphics") {
+        for (const o of layer.overlays) {
+          const end = toRendered(o.endTime);
           if (end > maxDuration) maxDuration = end;
         }
       }
-      if (layer.type === "graphics") {
-        for (const o of layer.overlays) {
-          if (o.endTime > maxDuration) maxDuration = o.endTime;
-        }
-      }
+    }
+    for (const a of audioClips) {
+      const effDur = computeEffectiveDuration(
+        a.trimEnd - a.trimStart, a.speed || 1, a.speedRampIn || 0, a.speedRampOut || 0
+      );
+      if (effDur <= 0) continue;
+      const end = toRendered(a.offset || 0) + effDur;
+      if (end > maxDuration) maxDuration = end;
     }
 
     let currentLabel = "";
@@ -865,6 +1184,14 @@ export async function composeTimeline(
       );
       currentLabel = baseLabel;
     }
+
+    // When graphics layers exist, force a maxDuration base canvas first so
+    // every video track composites on top via overlay (eof_action=pass).
+    // Without this the first video layer becomes the base directly, and the
+    // overlay filter follows the main input's duration — so a motion graphic
+    // extending past the last video frame gets truncated to the video's EOF.
+    const hasGraphicsLayers = layers.some(l => l.type === "graphics" && l.overlays.length > 0);
+    if (hasGraphicsLayers) ensureBaseCanvas();
 
     for (let l = 0; l < layers.length; l++) {
       const layer = layers[l];
@@ -892,8 +1219,17 @@ export async function composeTimeline(
         const { specs: renderedSpecs, tempFiles } = await prepareOverlays(layer.overlays, resolution, frameRate, designResolution);
         overlayTempFilesMultiTrack.push(...tempFiles);
 
+        // Overlays are authored in UI time; map their placement onto the
+        // compressed rendered timeline so they stay aligned with the video
+        // (the render already used the original times — only placement shifts).
+        const placedSpecs = renderedSpecs.map((s) => ({
+          ...s,
+          startTime: toRendered(s.startTime),
+          endTime: toRendered(s.endTime),
+        }));
+
         const { buildOverlayFilters } = await import("./overlayFilters");
-        const overlayResult = buildOverlayFilters(renderedSpecs, resolution, currentLabel, frameRate);
+        const overlayResult = buildOverlayFilters(placedSpecs, resolution, currentLabel, frameRate);
 
         for (let i = 0; i < overlayResult.additionalInputs.length; i++) {
           const input = overlayResult.additionalInputs[i];
@@ -951,6 +1287,7 @@ export async function composeTimeline(
       if (pipeline.finalLabel !== "vout") {
         filterParts.push(`[${pipeline.finalLabel}]copy[vout]`);
       }
+      videoCompositedDuration = pipeline.totalDuration;
     } else if (videoOutputs.length > 1) {
       const concatParts: string[] = [];
       let concatPos = 0;
@@ -969,36 +1306,13 @@ export async function composeTimeline(
         concatPos += videoEffectiveDurs[i];
       }
       filterParts.push(`${concatParts.join("")}concat=n=${concatParts.length}:v=1:a=0[vout]`);
+      videoCompositedDuration = concatPos;
     } else if (videoOutputs.length === 1) {
       filterParts.push(`${videoOutputs[0]}copy[vout]`);
+      videoCompositedDuration = videoEffectiveDurs[0];
     }
 
     videoFinalLabel = videoOutputs.length > 0 ? "vout" : "";
-  }
-
-  // Compute transition-adjusted audio offsets: each xfade shortens the video
-  // output by its duration, so audio adelay must be reduced to stay in sync.
-  const videoTransitions = composition.transitions || [];
-  function adjustedAudioOffset(timelineOffset: number): number {
-    if (!videoTransitions.length || videoClips.length <= 1) return timelineOffset;
-    const transMap = new Map<number, typeof videoTransitions[0]>();
-    for (const t of videoTransitions) transMap.set(t.clipAIndex, t);
-
-    let cumulativeOverlap = 0;
-    let accDur = videoEffectiveDurs[0];
-    for (let i = 1; i < videoClips.length; i++) {
-      const trans = transMap.get(i - 1);
-      if (trans) {
-        const dur = Math.min(trans.duration, accDur * 0.9, videoEffectiveDurs[i] * 0.9);
-        if (videoClips[i].offset <= timelineOffset + 0.01) {
-          cumulativeOverlap += dur;
-        }
-        accDur = (accDur - dur) + videoEffectiveDurs[i];
-      } else {
-        accDur += videoEffectiveDurs[i];
-      }
-    }
-    return Math.max(0, timelineOffset - cumulativeOverlap);
   }
 
   // Add audio inputs now (after all video + overlay inputs have been added)
@@ -1017,6 +1331,18 @@ export async function composeTimeline(
     const effectiveAudioDur = computeEffectiveDuration(aRawDur, aSpeed, aRi, aRo);
     const hasRamp = aSpeed !== 1 && (aRi > 0 || aRo > 0);
     const audioOffset = adjustedAudioOffset(clip.offset);
+
+    // A clip trimmed down to zero (trimStart === trimEnd) produces no samples.
+    // Including it in amix does one of two things, both bad: with offset === 0
+    // the [a${i}] label is a literal 0-frame stream and amix aborts ("Stream
+    // has no frames"); with offset > 0 it contributes 0 mixable signal but
+    // still leaves an extra `-i` input the filter graph references. Skipping
+    // entirely is correct — the silence is irrelevant to the mix anyway.
+    if (effectiveAudioDur <= 0) {
+      debugExport(`[export-debug] skipping audioClip[${i}] — zero effective duration`);
+      inputIdx++;
+      continue;
+    }
 
     // Build the processed audio label (before positioning)
     const procLabel = `aproc${i}`;
@@ -1094,19 +1420,29 @@ export async function composeTimeline(
   const overlaySpecs = [...(composition.overlays || [])].sort((a, b) => (a.overlayOrder ?? 0) - (b.overlayOrder ?? 0));
   let overlayTempFiles: string[] = [];
 
-  // If there are overlays but NO video clips, fabricate a color base canvas
-  // so the overlays have something to composite onto. Without this the export
-  // produces audio-only output (filterComplex contains only [N:a] filters).
-  // Duration = longest of any overlay's endTime or any audio clip's end.
-  if (!isMultiTrack && overlaySpecs.length > 0 && !videoFinalLabel) {
-    let baseDuration = 0;
+  // If there are overlays, fabricate a color base canvas long enough to cover
+  // every overlay/audio/video endpoint, then composite the existing video
+  // (if any) onto it. Without this:
+  //  - With NO video clips: filterComplex would contain only [N:a] filters
+  //    and produce audio-only output.
+  //  - With video clips shorter than an overlay: ffmpeg's overlay filter
+  //    follows the main input's duration, so a motion graphic at the end of
+  //    the timeline gets truncated to the last video frame.
+  if (!isMultiTrack && overlaySpecs.length > 0) {
+    // Size to the longest element on the RENDERED timeline. Video contributes its
+    // composited (xfade-compressed) length; overlays and audio are authored in UI
+    // time and pass through `toRendered`. The video used to be measured from raw
+    // `offset + effectiveDuration`, which overshot the composited stream by the
+    // cumulative xfade overlap and left a black, audio-only tail at the end.
+    let baseDuration = videoCompositedDuration;
     for (const o of overlaySpecs) {
-      if (o.endTime > baseDuration) baseDuration = o.endTime;
+      const end = toRendered(o.endTime);
+      if (end > baseDuration) baseDuration = end;
     }
     for (const a of audioClips) {
       const rawDur = a.trimEnd - a.trimStart;
       const effDur = computeEffectiveDuration(rawDur, a.speed || 1, a.speedRampIn || 0, a.speedRampOut || 0);
-      const end = (a.offset || 0) + effDur;
+      const end = toRendered(a.offset || 0) + effDur;
       if (end > baseDuration) baseDuration = end;
     }
     if (baseDuration <= 0) baseDuration = 10;
@@ -1114,7 +1450,14 @@ export async function composeTimeline(
     filterParts.push(
       `color=c=black:s=${resolution.width}x${resolution.height}:r=${frameRate}:d=${baseDuration.toFixed(4)},format=yuv420p[${baseLabel}]`
     );
-    videoFinalLabel = baseLabel;
+    if (videoFinalLabel) {
+      filterParts.push(
+        `[${baseLabel}][${videoFinalLabel}]overlay=0:0:format=auto:eof_action=pass:shortest=0[vbasecomp]`
+      );
+      videoFinalLabel = "vbasecomp";
+    } else {
+      videoFinalLabel = baseLabel;
+    }
   }
 
   if (!isMultiTrack && overlaySpecs.length > 0 && videoFinalLabel) {
@@ -1122,8 +1465,16 @@ export async function composeTimeline(
     const { specs: renderedSpecs, tempFiles } = await prepareOverlays(overlaySpecs, resolution, frameRate, designResolution);
     overlayTempFiles = tempFiles;
 
+    // Map overlay placement onto the compressed rendered timeline so overlays
+    // stay aligned with the xfade-shortened video (render used original times).
+    const placedSpecs = renderedSpecs.map((s) => ({
+      ...s,
+      startTime: toRendered(s.startTime),
+      endTime: toRendered(s.endTime),
+    }));
+
     const { buildOverlayFilters } = await import("./overlayFilters");
-    const overlayResult = buildOverlayFilters(renderedSpecs, resolution, videoFinalLabel, frameRate);
+    const overlayResult = buildOverlayFilters(placedSpecs, resolution, videoFinalLabel, frameRate);
 
     for (let i = 0; i < overlayResult.additionalInputs.length; i++) {
       const input = overlayResult.additionalInputs[i];
@@ -1143,21 +1494,21 @@ export async function composeTimeline(
   }
 
   const filterComplex = filterParts.join(";");
-  console.log("[export-debug] === COMPOSITION TIMING ===");
+  debugExport("[export-debug] === COMPOSITION TIMING ===");
   if (isMultiTrack) {
     const sortedTracks = [...videoTracks].sort((a, b) => b.trackOrder - a.trackOrder);
     for (let t = 0; t < sortedTracks.length; t++) {
-      console.log(`[export-debug] Track order=${sortedTracks[t].trackOrder} (${t === 0 ? "background" : "foreground"}):`);
+      debugExport(`[export-debug] Track order=${sortedTracks[t].trackOrder} (${t === 0 ? "background" : "foreground"}):`);
       for (let i = 0; i < sortedTracks[t].clips.length; i++) {
         const vc = sortedTracks[t].clips[i];
-        console.log(`[export-debug]   clip[${i}]: offset=${vc.offset} trimStart=${vc.trimStart} trimEnd=${vc.trimEnd} chromaKey=${!!vc.chromaKeyEnabled}`);
+        debugExport(`[export-debug]   clip[${i}]: offset=${vc.offset} trimStart=${vc.trimStart} trimEnd=${vc.trimEnd} chromaKey=${!!vc.chromaKeyEnabled}`);
       }
     }
   } else {
     for (let i = 0; i < videoClips.length; i++) {
       const vc = videoClips[i];
       const dur = videoEffectiveDurs[i];
-      console.log(`[export-debug] videoClip[${i}]: offset=${vc.offset} trimStart=${vc.trimStart} trimEnd=${vc.trimEnd} effectiveDur=${dur} speed=${vc.speed || 1}`);
+      debugExport(`[export-debug] videoClip[${i}]: offset=${vc.offset} trimStart=${vc.trimStart} trimEnd=${vc.trimEnd} effectiveDur=${dur} speed=${vc.speed || 1}`);
     }
   }
   for (let i = 0; i < audioClips.length; i++) {
@@ -1166,9 +1517,9 @@ export async function composeTimeline(
     const aRawDur = ac.trimEnd - ac.trimStart;
     const aDur = computeEffectiveDuration(aRawDur, aSpeed, ac.speedRampIn || 0, ac.speedRampOut || 0);
     const adjOffset = adjustedAudioOffset(ac.offset);
-    console.log(`[export-debug] audioClip[${i}]: offset=${ac.offset} adjusted=${adjOffset.toFixed(3)} trimStart=${ac.trimStart} trimEnd=${ac.trimEnd} effectiveDur=${aDur} speed=${aSpeed} silenceGap=${adjOffset.toFixed(3)}s`);
+    debugExport(`[export-debug] audioClip[${i}]: offset=${ac.offset} adjusted=${adjOffset.toFixed(3)} trimStart=${ac.trimStart} trimEnd=${ac.trimEnd} effectiveDur=${aDur} speed=${aSpeed} silenceGap=${adjOffset.toFixed(3)}s`);
   }
-  console.log("[export-debug] filterComplex:", filterComplex);
+  debugExport("[export-debug] filterComplex:", filterComplex);
   args.push("-filter_complex", filterComplex);
 
   if (videoFinalLabel) args.push("-map", `[${videoFinalLabel}]`);
@@ -1187,11 +1538,23 @@ export async function composeTimeline(
   }
   args.push(outputPath);
 
+  // Log the full ffmpeg invocation so a failed export can be reproduced from a
+  // shell. Without this, all we have is the filterComplex; the surrounding
+  // -map / -c:v / -pix_fmt / output args matter just as much when ffmpeg
+  // rejects a graph.
+  debugExport("[export-debug] ffmpeg argv:", JSON.stringify(args));
+
   let result: { success: boolean; error?: string };
   if (onProgress) {
     result = await runFFmpegWithProgress(args, onProgress);
   } else {
     result = await runFFmpeg(args);
+  }
+  if (!result.success) {
+    console.error(
+      "[export-debug] ffmpeg FAILED. Last 4KB of stderr:\n" +
+        (result.error ?? "(empty)").slice(-4096),
+    );
   }
 
   // Clean up temporary overlay PNG files

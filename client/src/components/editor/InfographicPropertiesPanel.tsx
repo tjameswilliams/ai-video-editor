@@ -3,7 +3,8 @@ import { useStore } from "../../store";
 import { MANIFEST, SCHEMAS } from "infographics/manifest";
 import { inferComponentId } from "../../lib/inferComponent";
 import { api } from "../../api/client";
-import type { Overlay } from "../../types";
+import type { Overlay, AssetProvenance } from "../../types";
+import { RegenerateAssetPopover } from "./RegenerateAssetPopover";
 
 /**
  * Replaces the legacy OverlayPropertiesPanel. Renders common timing/position
@@ -116,7 +117,46 @@ export function InfographicPropertiesPanel() {
           </div>
         )}
       </div>
+
+      {overlay.type === "image" && <OverlayProvenancePanel overlayId={overlay.id} />}
     </div>
+  );
+}
+
+/**
+ * Lazy-fetches provenance for a focused image overlay and renders the
+ * Regenerate UI when its underlying file came from a generation tool. For
+ * user-uploaded images the lookup returns null and nothing renders.
+ */
+function OverlayProvenancePanel({ overlayId }: { overlayId: string }) {
+  const projectId = useStore((s) => s.project?.id);
+  const [provenance, setProvenance] = useState<AssetProvenance | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!projectId) return;
+    let cancelled = false;
+    setLoading(true);
+    api
+      .getAssetProvenance(projectId, { overlayId })
+      .then((res) => { if (!cancelled) setProvenance(res.provenance); })
+      .catch(() => { if (!cancelled) setProvenance(null); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [projectId, overlayId]);
+
+  if (loading || !provenance) return null;
+  return (
+    <RegenerateAssetPopover
+      provenance={provenance}
+      onRegenerated={() => {
+        // Pull fresh provenance so the form shows the new updatedAt/seed.
+        if (!projectId) return;
+        api.getAssetProvenance(projectId, { overlayId })
+          .then((r) => setProvenance(r.provenance))
+          .catch(() => {});
+      }}
+    />
   );
 }
 
@@ -206,8 +246,20 @@ function CustomBriefPanel({
         >
           {regenerating ? "Regenerating…" : "Regenerate"}
         </button>
+        <button
+          onClick={() =>
+            useStore.getState().openRemotionEditor(hash, {
+              scope: "overlay",
+              overlayId: overlay.id,
+            })
+          }
+          disabled={regenerating || loadingMeta}
+          className="px-2 py-0.5 rounded bg-blue-700 text-blue-100 hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          Edit code
+        </button>
         <span className="text-zinc-600">
-          Rebuilds the component from the brief. Takes ~10–60s.
+          Rebuilds from brief, or open the source directly.
         </span>
       </div>
       {error && <span className="text-red-400">{error}</span>}

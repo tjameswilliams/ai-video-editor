@@ -1,6 +1,7 @@
 import React from "react";
 import { AbsoluteFill, Composition, registerRoot } from "remotion";
 import { getComponent } from "./registry";
+import { ensureApiOriginBase } from "./apiOriginBase";
 
 /**
  * Props passed to each render. `component` selects which React component
@@ -23,6 +24,7 @@ export interface InfographicInputProps {
  * the real shape is narrowed at runtime via the registry.
  */
 export const InfographicFrame: React.FC<Record<string, unknown>> = (raw) => {
+  ensureApiOriginBase(raw.apiOrigin as string | undefined);
   const component = (raw.component as string) ?? "";
   const props = (raw.props as Record<string, unknown>) ?? {};
   const Comp = getComponent(component);

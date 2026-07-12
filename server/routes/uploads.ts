@@ -1,19 +1,12 @@
 import { Hono } from "hono";
 import { newId } from "../lib/nanoid";
 import { resolve } from "path";
-import { existsSync, mkdirSync, statSync, createReadStream } from "fs";
+import { existsSync, statSync, createReadStream } from "fs";
 import { writeFile, readFile } from "fs/promises";
 import { Readable } from "stream";
-import { getUploadsDir } from "../lib/config";
 import { db, schema } from "../db/client";
-
-function ensureUploadsDir(): string {
-  const uploadsDir = getUploadsDir();
-  if (!existsSync(uploadsDir)) {
-    mkdirSync(uploadsDir, { recursive: true });
-  }
-  return uploadsDir;
-}
+import { describeImageCached } from "../lib/vision";
+import { ensureUploadsDir, safeExtension, resolveUploadPath } from "../lib/uploadPaths";
 
 const mimeTypes: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
@@ -30,7 +23,7 @@ app.post("/uploads", async (c) => {
   if (!file) return c.json({ error: "No file provided" }, 400);
 
   const id = newId();
-  const ext = file.name.split(".").pop() || "bin";
+  const ext = safeExtension(file.name);
   const storedName = `${id}.${ext}`;
   const filePath = resolve(ensureUploadsDir(), storedName);
 
@@ -65,11 +58,36 @@ app.post("/uploads", async (c) => {
   return c.json({ url: `/api/uploads/${storedName}`, name: file.name });
 });
 
+/**
+ * Triggered by the chat input as soon as a user attaches an image. Runs the
+ * vision describe and caches the result so the chat request itself doesn't
+ * have to block on it. Safe to call multiple times — the underlying cache
+ * dedupes concurrent and repeat calls.
+ */
+app.post("/uploads/:filename/describe", async (c) => {
+  const filename = c.req.param("filename");
+  if (!/\.(png|jpg|jpeg|gif|webp|bmp|tiff)$/i.test(filename)) {
+    return c.json({ error: "Not an image" }, 400);
+  }
+  const filePath = resolveUploadPath(filename);
+  if (!filePath || !existsSync(filePath)) return c.json({ error: "File not found" }, 404);
+
+  const body = await c.req.json().catch(() => ({}));
+  const displayName = typeof body?.name === "string" && body.name.trim() ? body.name : filename;
+
+  try {
+    const description = await describeImageCached(filePath, filename, displayName);
+    return c.json({ description });
+  } catch (err) {
+    return c.json({ error: (err as Error).message }, 500);
+  }
+});
+
 app.get("/uploads/:filename", async (c) => {
   const filename = c.req.param("filename");
-  const filePath = resolve(ensureUploadsDir(), filename);
+  const filePath = resolveUploadPath(filename);
 
-  if (!existsSync(filePath)) return c.json({ error: "File not found" }, 404);
+  if (!filePath || !existsSync(filePath)) return c.json({ error: "File not found" }, 404);
 
   const stat = statSync(filePath);
   const fileSize = stat.size;

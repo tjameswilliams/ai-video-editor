@@ -29,6 +29,12 @@ mac:
   target: dmg
   category: public.app-category.video
   icon: build/icon.icns
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSCameraUsageDescription: "AI Video Editor needs camera access to record video clips directly into your project."
+    NSMicrophoneUsageDescription: "AI Video Editor needs microphone access to record audio for your video clips."
 
 win:
   target: nsis

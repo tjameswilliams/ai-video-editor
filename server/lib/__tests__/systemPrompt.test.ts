@@ -106,8 +106,8 @@ describe("getSystemPrompt", () => {
   test("includes recent assets", () => {
     const prompt = getSystemPrompt({
       recentAssets: [
-        { id: "a1", type: "image", prompt: "sunset over mountains", createdAt: "2024-01-01", onTimeline: false },
-        { id: "a2", type: "video", prompt: "walking in park", createdAt: "2024-01-02", onTimeline: true },
+        { id: "a1", type: "image", prompt: "sunset over mountains", description: null, createdAt: "2024-01-01", onTimeline: false },
+        { id: "a2", type: "video", prompt: "walking in park", description: null, createdAt: "2024-01-02", onTimeline: true },
       ],
     });
     expect(prompt).toContain("RECENT GENERATED ASSETS");
@@ -120,7 +120,7 @@ describe("getSystemPrompt", () => {
     const longPrompt = "a".repeat(100);
     const prompt = getSystemPrompt({
       recentAssets: [
-        { id: "a1", type: "image", prompt: longPrompt, createdAt: "2024-01-01", onTimeline: false },
+        { id: "a1", type: "image", prompt: longPrompt, description: null, createdAt: "2024-01-01", onTimeline: false },
       ],
     });
     expect(prompt).toContain("...");

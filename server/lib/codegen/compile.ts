@@ -16,9 +16,15 @@
 import { createHash } from "crypto";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
-import { existsSync } from "fs";
+import { existsSync, readFileSync, statSync } from "fs";
 import { mkdir, readdir, rm, writeFile } from "fs/promises";
 import { invalidateBundle } from "../remotionBundle";
+// NOTE: do not import db/client at the top level — it has top-level await
+// (the bun-vs-node driver pick), which would propagate async-init through
+// every importer of this file. esbuild's __esm bundling can't always lift
+// the wrapper to async, so transitive dependents (e.g. remotionBundle) end
+// up with `await` inside non-async wrappers and the bundle fails to parse
+// in Electron. Dynamic-import inside the function instead.
 
 export interface CompileResult {
   componentId: string;
@@ -51,6 +57,44 @@ export function infographicsDir(): string {
 
 function hashSource(source: string): string {
   return createHash("sha256").update(source).digest("hex").slice(0, 16);
+}
+
+/**
+ * Content hash of `infographics/custom/<dirHash>/index.tsx` as it lives on
+ * disk *right now*. Both the Remotion render cache and the Remotion bundle
+ * cache fold this into their keys so that an in-place edit of the source
+ * (via the Edit tool, a manual file rewrite, a git checkout, etc.) busts
+ * stale cache entries automatically.
+ *
+ * Returns null when the file is missing or `componentId` doesn't look like
+ * a `custom.*` id — callers should treat that as "no source factor" and
+ * key only on what they already had.
+ */
+const sourceHashCache = new Map<string, { mtimeMs: number; size: number; hash: string }>();
+export function customComponentSourceHash(componentId: string): string | null {
+  if (!componentId.startsWith("custom.")) return null;
+  const dirHash = componentId.slice("custom.".length);
+  if (!/^[a-f0-9]{8,64}$/.test(dirHash)) return null;
+  const indexPath = resolve(infographicsDir(), "custom", dirHash, "index.tsx");
+  let st;
+  try {
+    st = statSync(indexPath);
+  } catch {
+    return null;
+  }
+  const cached = sourceHashCache.get(indexPath);
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+    return cached.hash;
+  }
+  let buf: Buffer;
+  try {
+    buf = readFileSync(indexPath);
+  } catch {
+    return null;
+  }
+  const hash = createHash("sha256").update(buf).digest("hex").slice(0, 16);
+  sourceHashCache.set(indexPath, { mtimeMs: st.mtimeMs, size: st.size, hash });
+  return hash;
 }
 
 export async function compileCustomComponent(
@@ -98,6 +142,31 @@ export async function removeCustomComponent(hash: string): Promise<void> {
   await rm(sourceDir, { recursive: true, force: true });
   await rewriteCustomRegistry(root);
   invalidateBundle();
+
+  // Drop the per-component chat thread, but only if nothing else references
+  // this hash anymore. The artifact is gone, so the conversation about it is
+  // dead — but if a sibling overlay or styleguide animation still uses the
+  // same hash (rare; ref-counted callers normally check first), keep it.
+  try {
+    const [{ db, schema }, { eq }] = await Promise.all([
+      import("../../db/client"),
+      import("drizzle-orm"),
+    ]);
+    const overlaysUsing = await db.select({ id: schema.overlays.id })
+      .from(schema.overlays)
+      .where(eq(schema.overlays.component, `custom.${hash}`))
+      .limit(1);
+    if (overlaysUsing.length > 0) return;
+    const animsUsing = await db.select({ id: schema.styleguideAnimations.id })
+      .from(schema.styleguideAnimations)
+      .where(eq(schema.styleguideAnimations.componentHash, hash))
+      .limit(1);
+    if (animsUsing.length > 0) return;
+    await db.delete(schema.componentChatMessages)
+      .where(eq(schema.componentChatMessages.componentHash, hash));
+  } catch (e) {
+    console.warn(`[compile] component chat cleanup failed for ${hash}:`, e);
+  }
 }
 
 /**

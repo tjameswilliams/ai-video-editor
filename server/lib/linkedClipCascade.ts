@@ -137,6 +137,52 @@ export async function cascadeDelete(videoClipId: string): Promise<void> {
 }
 
 /**
+ * Drop or clamp zoom regions on a clip whose times now fall outside the
+ * clip's effective duration. Call after trim or speed changes.
+ *
+ * Manual zoom rows (where `sourceHotspotIds IS NULL`) are clamped or
+ * dropped in place. Hotspot-derived rows are regenerated from scratch via
+ * `regenerateZoomsForClip` so they reflect the new effective duration
+ * (and any hotspots that are now out of bounds become no-ops).
+ */
+export async function cleanupClipZooms(
+  clipId: string,
+  newEffectiveDur: number,
+): Promise<void> {
+  // Lazy-import to avoid a cycle (hotspotRegenerate imports from video.ts which we depend on).
+  const { regenerateZoomsForClip } = await import("./hotspotRegenerate");
+
+  const manualZooms = await db.select().from(schema.clipZooms)
+    .where(eq(schema.clipZooms.clipId, clipId));
+  const now = new Date().toISOString();
+  for (const z of manualZooms) {
+    if (z.sourceHotspotIds) continue; // derived rows are handled by regenerate below
+    const tIn = z.transitionIn ?? 0.4;
+    const tOut = z.transitionOut ?? 0.4;
+    if (z.startTime >= newEffectiveDur) {
+      await db.delete(schema.clipZooms).where(eq(schema.clipZooms.id, z.id));
+      continue;
+    }
+    if (z.endTime > newEffectiveDur) {
+      const newEnd = newEffectiveDur;
+      const remainingHold = newEnd - z.startTime - tIn - tOut;
+      if (remainingHold < 0.2) {
+        await db.delete(schema.clipZooms).where(eq(schema.clipZooms.id, z.id));
+      } else {
+        await db.update(schema.clipZooms)
+          .set({ endTime: newEnd, updatedAt: now })
+          .where(eq(schema.clipZooms.id, z.id));
+      }
+    }
+  }
+
+  // Hotspots whose `time` now exceeds the new duration silently produce no
+  // region (the clamp inside buildDerivedRegions handles it). Regenerate
+  // recomputes from current hotspots.
+  await regenerateZoomsForClip(clipId);
+}
+
+/**
  * Cascade a freeze frame gap into locked linked audio clips.
  * Splits audio at the freeze point and pushes remainder forward.
  */

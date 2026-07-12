@@ -62,12 +62,16 @@ const exposedTools = [
   "get_scene_descriptions",
   "search_scenes",
   "describe_frame_at",
+  "describe_asset_frame",
+  "describe_last_frame",
   "extract_last_frame",
   "freeze_frame",
   "set_clip_lock",
   "set_clip_speed",
   "set_clip_fade",
   "set_clip_chroma_key",
+  "detect_silence",
+  "remove_silence",
 ];
 
 const projectIdProp = {
@@ -268,11 +272,19 @@ const toolSchemas: Record<string, { description: string; inputSchema: Record<str
     },
   },
   run_fflf_workflow: {
-    description: "Run a First Frame Last Frame video generation workflow.",
+    description: "Generate a video by interpolating motion between a first frame and a last frame (FFLF). Both frames are required — start_frame + end_frame as paths (bare filenames from generate_image work directly), or source_clip_id (uses the clip's last frame) with end_frame.",
     inputSchema: {
       type: "object",
-      properties: { prompt: { type: "string" }, start_frame: { type: "string" }, end_frame: { type: "string" }, ...projectIdProp },
-      required: ["prompt", "start_frame"],
+      properties: {
+        prompt: { type: "string" },
+        source_clip_id: { type: "string" },
+        start_frame: { type: "string" },
+        end_frame: { type: "string" },
+        frames: { type: "number" },
+        fps: { type: "number" },
+        ...projectIdProp,
+      },
+      required: ["prompt", "end_frame"],
     },
   },
   compose_and_export: {
@@ -302,7 +314,58 @@ const toolSchemas: Record<string, { description: string; inputSchema: Record<str
       required: ["marker_id"],
     },
   },
+  list_folders: {
+    description: "List all folders in the workspace (id, name, parentId).",
+    inputSchema: { type: "object", properties: {} },
+  },
+  create_folder: {
+    description: "Create a new folder for organizing projects. Optionally nest it via parent_id.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        parent_id: { type: "string", description: "Optional parent folder id" },
+      },
+      required: ["name"],
+    },
+  },
+  rename_folder: {
+    description: "Rename an existing folder.",
+    inputSchema: {
+      type: "object",
+      properties: { folder_id: { type: "string" }, name: { type: "string" } },
+      required: ["folder_id", "name"],
+    },
+  },
+  delete_folder: {
+    description: "Delete a folder; contained projects and sub-folders are moved to the root (not deleted).",
+    inputSchema: {
+      type: "object",
+      properties: { folder_id: { type: "string" } },
+      required: ["folder_id"],
+    },
+  },
+  move_project_to_folder: {
+    description: "Move a project into a folder. Omit project_id to move the active project; omit folder_id (or null) to move to the root.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: { type: "string", description: "Project to move (defaults to active project)" },
+        folder_id: { type: "string", description: "Destination folder id; omit/null for root" },
+      },
+    },
+  },
 };
+
+// Workspace-organization tools are global — they operate across projects and
+// must NOT be gated by the "active project" requirement below.
+const globalFolderTools = new Set([
+  "list_folders",
+  "create_folder",
+  "rename_folder",
+  "delete_folder",
+  "move_project_to_folder",
+]);
 
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   const tools = Object.entries(toolSchemas).map(([name, def]) => ({
@@ -329,6 +392,16 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     }
     currentProjectId = projectId;
     return { content: [{ type: "text", text: `Active project set to "${project.name}" (${projectId})` }] };
+  }
+
+  if (globalFolderTools.has(name)) {
+    // Pass args through untouched (move_project_to_folder reads args.project_id
+    // as the subject); the context project is only a fallback for that tool.
+    const result = await executeToolCall(name, args as Record<string, unknown>, currentProjectId || "");
+    return {
+      content: [{ type: "text", text: JSON.stringify(result) }],
+      isError: !result.success,
+    };
   }
 
   const projectId = (args.project_id as string) || currentProjectId;

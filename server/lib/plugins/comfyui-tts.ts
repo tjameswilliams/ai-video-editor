@@ -68,9 +68,13 @@ export class ComfyUITTSPlugin implements TTSGeneratorPlugin {
       seed: params.seed,
     }, workflow);
 
+    const metadata = result.executedWorkflow
+      ? { executedWorkflow: result.executedWorkflow }
+      : undefined;
+
     if (result.success) {
-      return { success: true, filePath: result.filePath };
+      return { success: true, filePath: result.filePath, metadata };
     }
-    return { success: false, error: result.error };
+    return { success: false, error: result.error, metadata };
   }
 }

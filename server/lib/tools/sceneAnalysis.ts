@@ -1,13 +1,13 @@
 import type { ToolHandler } from "../types";
 import { db, schema } from "../../db/client";
-import { eq } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 import { newId } from "../nanoid";
 import { getFilePath } from "../video";
 import { extractSceneFrames, extractFrameAtTime } from "../sceneDetection";
 import { describeFrame } from "../vision";
 import { resolve } from "path";
 import { getUploadsDir } from "../config";
-import { existsSync, mkdirSync } from "fs";
+import { existsSync, mkdirSync, statSync } from "fs";
 
 export const sceneAnalysisTools: Record<string, ToolHandler> = {
   analyze_scenes: async (args, projectId) => {
@@ -141,23 +141,79 @@ export const sceneAnalysisTools: Record<string, ToolHandler> = {
     const time = args.time as number;
 
     const clips = await db.select().from(schema.clips).where(eq(schema.clips.trackId, trackId));
-    const clip = clips.find((c) => c.type === "video");
-    if (!clip) return { success: false, result: "No video clip found on track" };
+    type ClipRow = typeof clips[number];
+    const videoClips = clips.filter((c: ClipRow) => c.type === "video");
+    if (videoClips.length === 0) return { success: false, result: "No video clip found on track" };
+
+    // The agent passes project-timeline time. Find the clip whose timeline
+    // span [offset, offset + outputLen] covers `time`, then translate to
+    // source-file time using trimStart and speed.
+    const clip = videoClips.find((c: ClipRow) => {
+      const offset = c.offset ?? 0;
+      const trimStart = c.trimStart ?? 0;
+      const trimEnd = c.trimEnd ?? 0;
+      const speed = c.speed ?? 1;
+      const sourceDuration = c.duration ?? 0;
+      const usedSource = Math.max(0, sourceDuration - trimStart - trimEnd);
+      const outputLen = speed > 0 ? usedSource / speed : usedSource;
+      return time >= offset && time <= offset + outputLen + 1e-3;
+    });
+    if (!clip) {
+      const ranges = videoClips
+        .map((c: ClipRow) => {
+          const offset = c.offset ?? 0;
+          const trimStart = c.trimStart ?? 0;
+          const trimEnd = c.trimEnd ?? 0;
+          const speed = c.speed ?? 1;
+          const usedSource = Math.max(0, (c.duration ?? 0) - trimStart - trimEnd);
+          const outputLen = speed > 0 ? usedSource / speed : usedSource;
+          return `${offset.toFixed(2)}–${(offset + outputLen).toFixed(2)}s`;
+        })
+        .join(", ");
+      return {
+        success: false,
+        result: `No video clip on track ${trackId} covers project time ${time.toFixed(2)}s. Clip ranges on this track: ${ranges}.`,
+      };
+    }
+
+    const offset = clip.offset ?? 0;
+    const trimStart = clip.trimStart ?? 0;
+    const speed = clip.speed ?? 1;
+    const sourceTime = Math.max(0, trimStart + (time - offset) * speed);
 
     const filePath = getFilePath(clip.filePath);
     const sceneDir = resolve(getUploadsDir(), ".scenes", clip.id);
     if (!existsSync(sceneDir)) mkdirSync(sceneDir, { recursive: true });
 
-    const frameName = `frame_${time.toFixed(2).replace(".", "_")}.jpg`;
+    const frameName = `frame_${sourceTime.toFixed(2).replace(".", "_")}.jpg`;
     const framePath = resolve(sceneDir, frameName);
     const storedPath = `.scenes/${clip.id}/${frameName}`;
 
-    const extractResult = await extractFrameAtTime(filePath, time, framePath);
-    if (!extractResult.success) return { success: false, result: `Frame extraction failed: ${extractResult.error}` };
+    const extractResult = await extractFrameAtTime(filePath, sourceTime, framePath);
+    if (!extractResult.success) {
+      return { success: false, result: `Frame extraction failed at source time ${sourceTime.toFixed(2)}s: ${extractResult.error}` };
+    }
+    if (!existsSync(framePath) || statSync(framePath).size === 0) {
+      return {
+        success: false,
+        result: `Frame extraction at source time ${sourceTime.toFixed(2)}s produced no output — the requested time may be past the clip's source duration.`,
+      };
+    }
 
-    const { description, tags } = await describeFrame(framePath, `Video: track ${trackId}, time: ${time.toFixed(1)}s`);
+    let description = "";
+    let tags: string[] = [];
+    try {
+      const result = await describeFrame(framePath, `Video: track ${trackId}, time: ${time.toFixed(1)}s (clip source ${sourceTime.toFixed(2)}s)`);
+      description = result.description;
+      tags = result.tags;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        success: false,
+        result: `Vision description failed: ${msg}. Check the Vision settings (API URL / key / model).`,
+      };
+    }
 
-    // Store the description
     const now = new Date().toISOString();
     await db.insert(schema.sceneDescriptions).values({
       id: newId(),
@@ -170,6 +226,146 @@ export const sceneAnalysisTools: Record<string, ToolHandler> = {
       createdAt: now,
     });
 
-    return { success: true, result: { time, description, tags } };
+    return { success: true, result: { time, description, tags, clipId: clip.id, sourceTime } };
+  },
+
+  describe_asset_frame: async (args, projectId) => {
+    const assetId = args.asset_id as string;
+    const requestedTime = args.time as number | undefined;
+
+    const [asset] = await db.select().from(schema.assets)
+      .where(and(eq(schema.assets.id, assetId), eq(schema.assets.projectId, projectId)));
+    if (!asset) return { success: false, result: `Asset ${assetId} not found in this project` };
+
+    if (asset.type === "image") {
+      // Images: skip ffmpeg, describe the file directly via vision.
+      const filePath = getFilePath(asset.filePath);
+      if (!existsSync(filePath)) return { success: false, result: `Asset file missing on disk: ${asset.filePath}` };
+      try {
+        const { description, tags } = await describeFrame(filePath, `Asset: ${asset.fileName}`);
+        return { success: true, result: { assetId, type: "image", description, tags } };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { success: false, result: `Vision description failed: ${msg}. Check the Vision settings (API URL / key / model).` };
+      }
+    }
+
+    if (asset.type !== "video") {
+      return { success: false, result: `describe_asset_frame only supports video and image assets (got ${asset.type})` };
+    }
+
+    const duration = asset.duration ?? 0;
+    // Default to the midpoint — the opening frame of many generated clips is
+    // black or near-black, and the midpoint is a more representative sample.
+    const time = typeof requestedTime === "number"
+      ? requestedTime
+      : Math.max(0, duration > 0 ? duration / 2 : 0);
+
+    if (duration > 0 && time > duration + 1e-3) {
+      return {
+        success: false,
+        result: `Requested time ${time.toFixed(2)}s is past the asset's duration (${duration.toFixed(2)}s).`,
+      };
+    }
+
+    const filePath = getFilePath(asset.filePath);
+    if (!existsSync(filePath)) return { success: false, result: `Asset file missing on disk: ${asset.filePath}` };
+
+    const frameDir = resolve(getUploadsDir(), ".scenes", `asset_${assetId}`);
+    if (!existsSync(frameDir)) mkdirSync(frameDir, { recursive: true });
+    const frameName = `frame_${time.toFixed(2).replace(".", "_")}.jpg`;
+    const framePath = resolve(frameDir, frameName);
+
+    const extractResult = await extractFrameAtTime(filePath, time, framePath);
+    if (!extractResult.success) {
+      return { success: false, result: `Frame extraction failed at ${time.toFixed(2)}s: ${extractResult.error}` };
+    }
+    if (!existsSync(framePath) || statSync(framePath).size === 0) {
+      return {
+        success: false,
+        result: `Frame extraction at ${time.toFixed(2)}s produced no output — the requested time may be past the asset's source duration.`,
+      };
+    }
+
+    try {
+      const { description, tags } = await describeFrame(framePath, `Asset: ${asset.fileName}, time: ${time.toFixed(1)}s`);
+      return { success: true, result: { assetId, type: "video", time, description, tags } };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { success: false, result: `Vision description failed: ${msg}. Check the Vision settings (API URL / key / model).` };
+    }
+  },
+
+  describe_last_frame: async (args, projectId) => {
+    // Accept either a clip_id (timeline-aware: respects trimEnd and speed)
+    // or an asset_id (uses the asset's full source duration). The whole
+    // point of this tool is that the agent never has to compute the right
+    // "near-end" timestamp itself — trimming, split clips, and decoder
+    // duration mismatches are all handled here.
+    const clipId = args.clip_id as string | undefined;
+    const assetId = args.asset_id as string | undefined;
+    if (!clipId && !assetId) {
+      return { success: false, result: "Provide either clip_id or asset_id" };
+    }
+
+    let filePath: string;
+    let sourceTime: number;
+    let label: string;
+    let context: { clipId?: string; assetId?: string };
+
+    if (clipId) {
+      const [clip] = await db.select().from(schema.clips).where(eq(schema.clips.id, clipId));
+      if (!clip) return { success: false, result: `Clip ${clipId} not found` };
+      if (clip.type !== "video") {
+        return { success: false, result: `describe_last_frame requires a video clip (got ${clip.type})` };
+      }
+      const trimStart = clip.trimStart ?? 0;
+      const trimEnd = clip.trimEnd ?? 0;
+      const sourceDuration = clip.duration ?? 0;
+      // The last visible source frame of the clip lives at (duration - trimEnd).
+      // Step back one frame so we don't ask ffmpeg for a sample past the
+      // decodable range; extractFrameAtTime will retry with backoff if even
+      // this lands past the actual decoded end.
+      const fps = 24;
+      sourceTime = Math.max(trimStart, sourceDuration - trimEnd - 1 / fps);
+      filePath = getFilePath(clip.filePath);
+      label = `Clip ${clipId} last frame (source ${sourceTime.toFixed(2)}s)`;
+      context = { clipId };
+    } else {
+      const [asset] = await db.select().from(schema.assets)
+        .where(and(eq(schema.assets.id, assetId!), eq(schema.assets.projectId, projectId)));
+      if (!asset) return { success: false, result: `Asset ${assetId} not found in this project` };
+      if (asset.type !== "video") {
+        return { success: false, result: `describe_last_frame requires a video asset (got ${asset.type})` };
+      }
+      const duration = asset.duration ?? 0;
+      if (duration <= 0) {
+        return { success: false, result: `Asset ${assetId} has no recorded duration; cannot infer last-frame timestamp` };
+      }
+      sourceTime = Math.max(0, duration - 1 / 24);
+      filePath = getFilePath(asset.filePath);
+      label = `Asset ${asset.fileName} last frame (${sourceTime.toFixed(2)}s)`;
+      context = { assetId };
+    }
+
+    if (!existsSync(filePath)) return { success: false, result: `Source file missing on disk: ${filePath}` };
+
+    const frameDir = resolve(getUploadsDir(), ".scenes", clipId ? clipId : `asset_${assetId}`);
+    if (!existsSync(frameDir)) mkdirSync(frameDir, { recursive: true });
+    const frameName = `lastframe_${sourceTime.toFixed(2).replace(".", "_")}.jpg`;
+    const framePath = resolve(frameDir, frameName);
+
+    const extractResult = await extractFrameAtTime(filePath, sourceTime, framePath);
+    if (!extractResult.success || !existsSync(framePath) || statSync(framePath).size === 0) {
+      return { success: false, result: `Frame extraction failed near end of video: ${extractResult.error ?? "no output"}` };
+    }
+
+    try {
+      const { description, tags } = await describeFrame(framePath, label);
+      return { success: true, result: { ...context, time: sourceTime, description, tags } };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { success: false, result: `Vision description failed: ${msg}. Check the Vision settings (API URL / key / model).` };
+    }
   },
 };

@@ -4,14 +4,23 @@ import { SidebarPane } from "./components/sidebar/SidebarPane";
 import { EditorPane } from "./components/editor/EditorPane";
 import { ChatPane } from "./components/chat/ChatPane";
 import { SettingsModal } from "./components/SettingsModal";
+import { ProjectSettingsModal } from "./components/ProjectSettingsModal";
 import { ExportDialog } from "./components/ExportDialog";
+import { StyleguidePickerButton } from "./components/styleguide/StyleguidePickerPopover";
+import { IconButton } from "./components/ui/IconButton";
+import { Icon } from "./components/ui/Icon";
 
 export default function App() {
   const project = useStore((s) => s.project);
   const loadProjects = useStore((s) => s.loadProjects);
   const projects = useStore((s) => s.projects);
   const loadProject = useStore((s) => s.loadProject);
+  const activeStyleguideId = useStore((s) => s.activeStyleguideId);
+  const activeStyleguide = useStore((s) => s.activeStyleguide);
+  const loadStyleguide = useStore((s) => s.loadStyleguide);
+  const loadStyleguides = useStore((s) => s.loadStyleguides);
   const showSettings = useStore((s) => s.showSettings);
+  const showProjectSettings = useStore((s) => s.showProjectSettings);
   const showExportDialog = useStore((s) => s.showExportDialog);
   const loadSettings = useStore((s) => s.loadSettings);
   const initializedRef = useRef(false);
@@ -26,12 +35,18 @@ export default function App() {
     loadProjects();
     loadFolders();
     loadSettings();
+    loadStyleguides();
   }, []);
 
   useEffect(() => {
     if (initializedRef.current || projects.length === 0) return;
     initializedRef.current = true;
     const params = new URLSearchParams(window.location.search);
+    const urlStyleguideId = params.get("styleguide");
+    if (urlStyleguideId) {
+      loadStyleguide(urlStyleguideId);
+      return;
+    }
     const urlProjectId = params.get("project");
     const targetId = urlProjectId && projects.find(p => p.id === urlProjectId)
       ? urlProjectId
@@ -40,11 +55,18 @@ export default function App() {
   }, [projects]);
 
   useEffect(() => {
-    if (!project) return;
     const url = new URL(window.location.href);
-    url.searchParams.set("project", project.id);
+    if (activeStyleguideId) {
+      url.searchParams.set("styleguide", activeStyleguideId);
+      url.searchParams.delete("project");
+    } else if (project) {
+      url.searchParams.set("project", project.id);
+      url.searchParams.delete("styleguide");
+    } else {
+      return;
+    }
     window.history.replaceState({}, "", url.toString());
-  }, [project]);
+  }, [project, activeStyleguideId]);
 
   const onMouseDown = useCallback((target: "sidebar" | "chat", e: React.MouseEvent) => {
     e.preventDefault();
@@ -74,18 +96,60 @@ export default function App() {
   return (
     <div className="h-screen flex flex-col bg-zinc-950 text-zinc-100 overflow-hidden">
       {/* Top bar */}
-      <div className="h-10 flex items-center px-4 border-b border-zinc-800 bg-zinc-900 shrink-0">
-        <span className="text-sm font-semibold tracking-wide text-zinc-300">AI Video Editor</span>
-        {project && (
-          <span className="ml-3 text-xs text-zinc-500">/ {project.name}</span>
+      <div
+        className="h-11 flex items-center gap-2 px-3 border-b border-border-subtle shrink-0"
+        style={{
+          background: "linear-gradient(180deg, #1c1c20 0%, #16161a 100%)",
+          boxShadow:
+            "0 1px 0 rgba(255,255,255,0.02) inset, 0 1px 0 rgba(0,0,0,0.4)",
+        }}
+      >
+        <BrandLogo />
+        <span className="text-[12px] font-medium text-fg-2 tracking-tight">AI Studio</span>
+
+        {(activeStyleguide || project) && (
+          <div className="flex items-center gap-1.5 ml-2 min-w-0">
+            <Icon name="folder" size={12} className="text-fg-subtle shrink-0" />
+            {activeStyleguide ? (
+              <>
+                <span className="text-[12px] text-fg-muted">Styleguides</span>
+                <span className="text-[12px] text-border-default">/</span>
+                <span
+                  className="text-[12px] font-medium text-fg-2 truncate"
+                  style={{ maxWidth: 240 }}
+                >
+                  {activeStyleguide.name}
+                </span>
+              </>
+            ) : project ? (
+              <span
+                className="text-[12px] font-medium text-fg-2 truncate"
+                style={{ maxWidth: 240 }}
+              >
+                {project.name}
+              </span>
+            ) : null}
+          </div>
         )}
+
+        {project && !activeStyleguideId && <SavedPill />}
+
         <div className="flex-1" />
-        <button
+        {project && !activeStyleguideId && <StyleguidePickerButton />}
+        {project && !activeStyleguideId && (
+          <IconButton
+            icon="sliders"
+            tooltip="Project settings"
+            size="sm"
+            onClick={() => useStore.getState().setShowProjectSettings(true)}
+          />
+        )}
+        <IconButton
+          icon="settings"
+          tooltip="Settings"
+          size="sm"
           onClick={() => useStore.getState().setShowSettings(true)}
-          className="text-xs text-zinc-400 hover:text-zinc-200 px-2 py-1 rounded hover:bg-zinc-800"
-        >
-          Settings
-        </button>
+        />
       </div>
 
       {/* Main content */}
@@ -119,7 +183,51 @@ export default function App() {
       </div>
 
       {showSettings && <SettingsModal />}
+      {showProjectSettings && <ProjectSettingsModal />}
       {showExportDialog && <ExportDialog />}
+    </div>
+  );
+}
+
+function BrandLogo() {
+  return (
+    <div
+      className="relative w-[22px] h-[22px] rounded-[5px] shrink-0 flex items-center justify-center"
+      style={{ background: "var(--brand-gradient)" }}
+      aria-hidden="true"
+    >
+      <div className="absolute inset-[2px] rounded-[3px] bg-white/5 border border-white/10" />
+      <svg
+        className="relative"
+        width="9"
+        height="9"
+        viewBox="0 0 24 24"
+        fill="white"
+      >
+        <path d="M6 4l14 8-14 8z" />
+      </svg>
+    </div>
+  );
+}
+
+function SavedPill() {
+  return (
+    <div
+      className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] text-[9.5px] font-semibold uppercase tracking-[0.05em]"
+      style={{
+        color: "#10b981",
+        background: "rgba(16,185,129,0.1)",
+        border: "1px solid rgba(16,185,129,0.25)",
+      }}
+    >
+      <span
+        className="block w-[5px] h-[5px] rounded-full"
+        style={{
+          background: "#10b981",
+          boxShadow: "0 0 6px #10b981",
+        }}
+      />
+      Saved
     </div>
   );
 }

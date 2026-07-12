@@ -18,12 +18,17 @@ import { join } from "path";
 import { createCanvas } from "@napi-rs/canvas";
 import { preRenderOverlays } from "../lib/overlayCanvas";
 import { renderOverlayToWebM } from "../lib/remotionRender";
+import { setApiPort } from "../lib/config";
 import type { OverlaySpec } from "../lib/video";
 
 let scratchDir: string;
 
 beforeAll(async () => {
   scratchDir = await mkdtemp(join(tmpdir(), "parity-"));
+  // renderOverlayToWebM requires an API origin (normally set by server
+  // bootstrap). These are local shape/image renders with no remote assets, so
+  // a stand-in port is sufficient to satisfy the guard.
+  setApiPort(0);
 });
 
 afterAll(async () => {

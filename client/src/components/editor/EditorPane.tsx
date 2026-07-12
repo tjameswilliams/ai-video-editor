@@ -1,6 +1,13 @@
 import { useCallback, useRef, useState, useEffect, useMemo } from "react";
 
 const LANE_HEIGHT = 52; // px per lane
+const THUMB_COUNT = 20; // mirrors default in server/lib/thumbnails.ts
+const thumbUrl = (clipId: string, i: number) =>
+  `/api/thumbnails/${clipId}/${String(i + 1).padStart(4, "0")}.jpg`;
+
+const OVERLAY_THUMB_COUNT = 10; // mirrors server/lib/overlayThumbnails.ts
+const overlayThumbUrl = (overlayId: string, i: number, version: string) =>
+  `/api/overlay-thumbnails/${overlayId}/${String(i + 1).padStart(4, "0")}.jpg?v=${encodeURIComponent(version)}`;
 import { useStore } from "../../store";
 import { api } from "../../api/client";
 import { VideoPreview } from "./VideoPreview";
@@ -8,7 +15,11 @@ import { InfographicPropertiesPanel } from "./InfographicPropertiesPanel";
 import { InfographicLibrary } from "./InfographicLibrary";
 import { TransitionPicker } from "./TransitionPicker";
 import { TrackContextMenu } from "./TrackContextMenu";
-import type { Track, Clip, Overlay, Transition } from "../../types";
+import { StyleguideBuilderPane } from "../styleguide/StyleguideBuilderPane";
+import { RemotionEditorPane } from "./remotion/RemotionEditorPane";
+import { RegenerateAssetPopover } from "./RegenerateAssetPopover";
+import { RecordModal } from "./RecordModal";
+import type { Track, Clip, ClipZoom, Hotspot, HotspotKind, Overlay, Transition, AssetProvenance } from "../../types";
 
 /**
  * Auto-scroll helper for timeline dragging.
@@ -91,6 +102,18 @@ function clipEffectiveDur(c: Clip): number {
 }
 
 export function EditorPane() {
+  const editingComponentHash = useStore((s) => s.editingComponentHash);
+  const editingScope = useStore((s) => s.editingScope);
+  const activeStyleguideId = useStore((s) => s.activeStyleguideId);
+  // Only intercept here for overlay-scoped editing — styleguide-scoped editing
+  // swaps inside StyleguideBuilderPane so the user lands back on the
+  // animations tab when they're done, not the project timeline.
+  if (editingComponentHash && editingScope === "overlay") return <RemotionEditorPane />;
+  if (activeStyleguideId) return <StyleguideBuilderPane />;
+  return <ProjectEditorPane />;
+}
+
+function ProjectEditorPane() {
   const project = useStore((s) => s.project);
   const tracks = useStore((s) => s.tracks);
   const uploadTrack = useStore((s) => s.uploadTrack);
@@ -124,6 +147,7 @@ export function EditorPane() {
 
   const [pxPerSec, setPxPerSec] = useState(50);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [showRecord, setShowRecord] = useState(false);
   const timelineRef = useRef<HTMLDivElement>(null);
   const [selectedTransition, setSelectedTransition] = useState<Transition | null>(null);
   const [confirmDeleteTrackId, setConfirmDeleteTrackId] = useState<string | null>(null);
@@ -360,6 +384,13 @@ export function EditorPane() {
         >
           {libraryOpen ? "× Library" : "+ Library"}
         </button>
+        <button
+          onClick={() => setShowRecord(true)}
+          className="text-[10px] px-2 py-1 rounded bg-red-600/80 hover:bg-red-500 text-white flex items-center gap-1"
+          title="Record from camera / microphone"
+        >
+          <span className="w-1.5 h-1.5 rounded-full bg-white" /> Record
+        </button>
 
         <div className="w-px h-5 bg-zinc-700 mx-1" />
 
@@ -561,6 +592,13 @@ export function EditorPane() {
       </div>
       {libraryOpen && (
         <InfographicLibrary onClose={() => setLibraryOpen(false)} />
+      )}
+      {showRecord && (
+        <RecordModal
+          targetResolution={project?.resolution ?? undefined}
+          onClose={() => setShowRecord(false)}
+          onSave={async (file) => { await uploadTrack(file); }}
+        />
       )}
     </div>
   );
@@ -1034,6 +1072,7 @@ function OverlayActionBar({ overlayId }: { overlayId: string }) {
 function ClipPropertiesPanel({ clipId }: { clipId: string }) {
   const tracks = useStore((s) => s.tracks);
   const updateClip = useStore((s) => s.updateClip);
+  const currentTime = useStore((s) => s.currentTime);
 
   const clip = tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
   if (!clip) return null;
@@ -1252,6 +1291,563 @@ function ClipPropertiesPanel({ clipId }: { clipId: string }) {
           )}
         </div>
       )}
+
+      {/* Hotspots — only for video clips. Manual user-placed annotations
+          that drive derived zoom regions automatically. */}
+      {clip.type === "video" && (
+        <HotspotsSection clip={clip} />
+      )}
+
+      {/* Zoom cuts — only for video clips */}
+      {clip.type === "video" && (
+        <ZoomCutsSection clip={clip} currentTime={currentTime} />
+      )}
+
+      {/* If this clip's file came from an AI generator, surface the prompt
+          and a Regenerate button. Hidden for user uploads. */}
+      <ClipProvenancePanel clipId={clipId} />
+    </div>
+  );
+}
+
+function ClipProvenancePanel({ clipId }: { clipId: string }) {
+  const projectId = useStore((s) => s.project?.id);
+  const [provenance, setProvenance] = useState<AssetProvenance | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!projectId) return;
+    let cancelled = false;
+    setLoading(true);
+    api
+      .getAssetProvenance(projectId, { clipId })
+      .then((res) => { if (!cancelled) setProvenance(res.provenance); })
+      .catch(() => { if (!cancelled) setProvenance(null); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [projectId, clipId]);
+
+  if (loading || !provenance) return null;
+  return (
+    <RegenerateAssetPopover
+      provenance={provenance}
+      onRegenerated={() => {
+        if (!projectId) return;
+        api.getAssetProvenance(projectId, { clipId })
+          .then((r) => setProvenance(r.provenance))
+          .catch(() => {});
+      }}
+    />
+  );
+}
+
+const HOTSPOT_KINDS: { value: HotspotKind; label: string; color: string }[] = [
+  { value: "click", label: "Click", color: "#10b981" },
+  { value: "typing", label: "Typing", color: "#0ea5e9" },
+  { value: "scroll", label: "Scroll", color: "#a855f7" },
+  { value: "look", label: "Look", color: "#f59e0b" },
+];
+
+function HotspotsSection({ clip }: { clip: Clip }) {
+  const hotspotPlaceMode = useStore((s) => s.hotspotPlaceMode);
+  const setHotspotPlaceMode = useStore((s) => s.setHotspotPlaceMode);
+  const selectedHotspotId = useStore((s) => s.selectedHotspotId);
+  const setSelectedHotspotId = useStore((s) => s.setSelectedHotspotId);
+  const updateHotspot = useStore((s) => s.updateHotspot);
+  const deleteHotspot = useStore((s) => s.deleteHotspot);
+
+  const hotspots = (clip.hotspots ?? []).slice().sort((a, b) => a.time - b.time);
+  const derivedZoomCount = (clip.zooms ?? []).filter((z) => z.sourceHotspotIds != null).length;
+
+  const placeActive = !!hotspotPlaceMode?.active;
+  const placeKind: HotspotKind = hotspotPlaceMode?.kind ?? "click";
+
+  const togglePlace = useCallback(() => {
+    if (placeActive) setHotspotPlaceMode(null);
+    else setHotspotPlaceMode({ active: true, kind: placeKind });
+  }, [placeActive, placeKind, setHotspotPlaceMode]);
+
+  const setKind = useCallback((kind: HotspotKind) => {
+    // Changing the kind preserves the current placement state — it must not
+    // force placement mode on when it was off.
+    setHotspotPlaceMode({ active: placeActive, kind });
+  }, [placeActive, setHotspotPlaceMode]);
+
+  const selected = useMemo(
+    () => hotspots.find((h) => h.id === selectedHotspotId) ?? null,
+    [hotspots, selectedHotspotId],
+  );
+
+  return (
+    <div className="mt-2 pt-2 border-t border-zinc-800">
+      <div className="flex items-center justify-between mb-1.5">
+        <span className="text-[10px] font-semibold text-zinc-300">Hotspots</span>
+        <button
+          type="button"
+          onClick={togglePlace}
+          className={`text-[10px] px-2 py-0.5 rounded ${placeActive ? "bg-amber-600 text-white" : "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"}`}
+          title={placeActive ? "Click on the preview to drop a hotspot" : "Enable to place hotspots by clicking the preview"}
+        >
+          {placeActive ? "Placing… (click to stop)" : "+ Place hotspots"}
+        </button>
+      </div>
+
+      <div className="flex items-center gap-1.5 mb-1.5 text-[10px]">
+        <span className="text-zinc-500">Kind:</span>
+        {HOTSPOT_KINDS.map((k) => (
+          <button
+            key={k.value}
+            type="button"
+            onClick={() => setKind(k.value)}
+            className={`px-1.5 py-0.5 rounded text-[10px] ${placeKind === k.value ? "text-white" : "text-zinc-300 bg-zinc-800 hover:bg-zinc-700"}`}
+            style={placeKind === k.value ? { background: k.color } : undefined}
+          >
+            {k.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="text-[10px] text-zinc-500 mb-1.5">
+        {hotspots.length} hotspot{hotspots.length === 1 ? "" : "s"} → {derivedZoomCount} zoom region{derivedZoomCount === 1 ? "" : "s"}
+        {hotspots.length > 0 && (
+          <> · click a tick on the clip or a dot in the preview to edit</>
+        )}
+      </div>
+
+      {selected && (
+        <SelectedHotspotEditor
+          hotspot={selected}
+          onUpdate={(data) => updateHotspot(selected.id, data)}
+          onDelete={async () => {
+            await deleteHotspot(selected.id);
+            setSelectedHotspotId(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function SelectedHotspotEditor({
+  hotspot,
+  onUpdate,
+  onDelete,
+}: {
+  hotspot: Hotspot;
+  onUpdate: (data: Partial<Hotspot>) => void;
+  onDelete: () => void;
+}) {
+  const num = (v: number | null | undefined, fallback: number) =>
+    typeof v === "number" ? v : fallback;
+  const onNumber = (key: keyof Hotspot) =>
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const n = Number(e.target.value);
+      if (!Number.isFinite(n)) return;
+      onUpdate({ [key]: n } as Partial<Hotspot>);
+    };
+
+  return (
+    <div className="rounded bg-zinc-950 border border-zinc-800 p-1.5 mt-1">
+      <div className="flex items-center justify-between text-[10px] text-zinc-300 mb-1">
+        <span>Selected: <span className="font-semibold">{hotspot.kind}</span> @ {hotspot.time.toFixed(2)}s</span>
+        <button
+          type="button"
+          onClick={onDelete}
+          className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-red-700 text-zinc-200"
+        >
+          Delete
+        </button>
+      </div>
+
+      <div className="grid grid-cols-[repeat(6,_minmax(0,1fr))] gap-1 text-[10px]">
+        <div>
+          <label className="text-zinc-500 block">Kind</label>
+          <select
+            value={hotspot.kind}
+            onChange={(e) => onUpdate({ kind: e.target.value as HotspotKind })}
+            className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200"
+          >
+            {HOTSPOT_KINDS.map((k) => (
+              <option key={k.value} value={k.value}>{k.label}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="text-zinc-500 block">Time</label>
+          <input
+            type="number" step={0.1} min={0}
+            value={hotspot.time.toFixed(2)}
+            onChange={onNumber("time")}
+            className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200"
+          />
+        </div>
+        <div>
+          <label className="text-zinc-500 block">Scale</label>
+          <input
+            type="number" step={0.1} min={1} max={6}
+            value={num(hotspot.scale, 2.3).toFixed(1)}
+            onChange={onNumber("scale")}
+            className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200"
+          />
+        </div>
+        <div>
+          <label className="text-zinc-500 block">Hold</label>
+          <input
+            type="number" step={0.1} min={0.5}
+            value={num(hotspot.holdAfter, 1.5).toFixed(1)}
+            onChange={onNumber("holdAfter")}
+            className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200"
+          />
+        </div>
+        <div>
+          <label className="text-zinc-500 block">In</label>
+          <input
+            type="number" step={0.05} min={0}
+            value={num(hotspot.transitionIn, 0.3).toFixed(2)}
+            onChange={onNumber("transitionIn")}
+            className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200"
+          />
+        </div>
+        <div>
+          <label className="text-zinc-500 block">Out</label>
+          <input
+            type="number" step={0.05} min={0}
+            value={num(hotspot.transitionOut, 0.55).toFixed(2)}
+            onChange={onNumber("transitionOut")}
+            className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200"
+          />
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-1 text-[10px] mt-1">
+        <div>
+          <label className="text-zinc-500 block">Target X%</label>
+          <input
+            type="number" step={1} min={0} max={100}
+            value={num(hotspot.targetX, 50).toFixed(0)}
+            onChange={onNumber("targetX")}
+            className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200"
+          />
+        </div>
+        <div>
+          <label className="text-zinc-500 block">Target Y%</label>
+          <input
+            type="number" step={1} min={0} max={100}
+            value={num(hotspot.targetY, 50).toFixed(0)}
+            onChange={onNumber("targetY")}
+            className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function HotspotTicks({
+  hotspots,
+  effectiveDur,
+}: {
+  hotspots: Hotspot[];
+  effectiveDur: number;
+}) {
+  const selectedHotspotId = useStore((s) => s.selectedHotspotId);
+  const setSelectedHotspotId = useStore((s) => s.setSelectedHotspotId);
+  if (effectiveDur <= 0) return null;
+  return (
+    <div className="absolute left-0 right-0 bottom-0 h-1.5 pointer-events-none z-[7]">
+      {hotspots.map((h) => {
+        if (h.enabled === 0) return null;
+        const leftPct = Math.max(0, Math.min(100, (h.time / effectiveDur) * 100));
+        const isSel = h.id === selectedHotspotId;
+        const color = HOTSPOT_KINDS.find((k) => k.value === h.kind)?.color ?? "#10b981";
+        return (
+          <button
+            key={h.id}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelectedHotspotId(h.id);
+            }}
+            title={`${h.kind} hotspot @ ${h.time.toFixed(2)}s`}
+            className="absolute bottom-0"
+            style={{
+              left: `${leftPct}%`,
+              width: isSel ? 4 : 2,
+              marginLeft: isSel ? -2 : -1,
+              height: isSel ? 8 : 6,
+              background: color,
+              border: "none",
+              padding: 0,
+              cursor: "pointer",
+              pointerEvents: "auto",
+              boxShadow: isSel ? `0 0 0 1px white` : undefined,
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+function ZoomCutsSection({ clip, currentTime }: { clip: Clip; currentTime: number }) {
+  const addClipZoom = useStore((s) => s.addClipZoom);
+  const updateClipZoom = useStore((s) => s.updateClipZoom);
+  const deleteClipZoom = useStore((s) => s.deleteClipZoom);
+  const suggestClipZooms = useStore((s) => s.suggestClipZooms);
+  const pendingZoomTargetId = useStore((s) => s.pendingZoomTargetId);
+  const setPendingZoomTargetId = useStore((s) => s.setPendingZoomTargetId);
+
+  const [suggesting, setSuggesting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const zooms = (clip.zooms ?? []).slice().sort((a, b) => a.startTime - b.startTime);
+
+  const clipOffset = clip.offset || 0;
+  const trimStart = clip.trimStart || 0;
+  const trimEnd = clip.trimEnd || clip.duration || 0;
+  const speed = clip.speed || 1;
+  // Approximate effective duration (no ramp adjustment for UI guess)
+  const effDur = (trimEnd - trimStart) / speed;
+
+  const addAtCurrent = useCallback(async () => {
+    setError(null);
+    const localT = Math.max(0, Math.min(effDur, currentTime - clipOffset));
+    // Best-practice region: 0.5s pre-roll, ~1.5s hold-after the playhead so
+    // a click+UI-response is covered. Asymmetric 0.3 in / 0.5 out.
+    const preRoll = 0.5;
+    const holdAfter = 1.5;
+    let start = localT - preRoll;
+    let end = localT + holdAfter;
+    if (start < 0) { end += -start; start = 0; }
+    if (end > effDur) { start = Math.max(0, start - (end - effDur)); end = effDur; }
+    const created = await addClipZoom(clip.id, {
+      startTime: start,
+      endTime: end,
+      transitionIn: 0.3,
+      transitionOut: 0.5,
+      targetX: 50,
+      targetY: 50,
+      scale: 2.0,
+      easing: "easeInOut",
+    });
+    if (!created) setError("Could not add zoom (check console for overlap or duration error).");
+  }, [clip.id, currentTime, clipOffset, effDur, addClipZoom]);
+
+  const runSuggest = useCallback(async () => {
+    setError(null);
+    setSuggesting(true);
+    try {
+      const suggestions = await suggestClipZooms(clip.id);
+      if (!suggestions) {
+        setError("Suggestion failed — see console.");
+        return;
+      }
+      // Insert each suggestion sequentially, ignoring overlap errors
+      for (const s of suggestions) {
+        await addClipZoom(clip.id, {
+          startTime: s.startTime,
+          endTime: s.endTime,
+          transitionIn: s.transitionIn ?? 0.4,
+          transitionOut: s.transitionOut ?? 0.4,
+          targetX: s.targetX ?? 50,
+          targetY: s.targetY ?? 50,
+          scale: s.scale ?? 2,
+          easing: s.easing ?? "easeInOut",
+        });
+      }
+      if (suggestions.length === 0) setError("No interesting zoom moments found.");
+    } finally {
+      setSuggesting(false);
+    }
+  }, [clip.id, suggestClipZooms, addClipZoom]);
+
+  return (
+    <div className="mt-2 pt-2 border-t border-zinc-800">
+      <div className="flex items-center justify-between mb-1.5">
+        <span className="text-[10px] font-semibold text-zinc-300">Zoom Cuts</span>
+        <div className="flex gap-1">
+          <button
+            type="button"
+            onClick={addAtCurrent}
+            className="text-[10px] px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+          >
+            + At Playhead
+          </button>
+          <button
+            type="button"
+            onClick={runSuggest}
+            disabled={suggesting}
+            className="text-[10px] px-2 py-0.5 rounded bg-purple-700 hover:bg-purple-600 disabled:opacity-50 text-zinc-50"
+          >
+            {suggesting ? "Suggesting…" : "Suggest"}
+          </button>
+        </div>
+      </div>
+      {error && (
+        <div className="text-[10px] text-amber-400 mb-1">{error}</div>
+      )}
+      {zooms.length === 0 ? (
+        <div className="text-[10px] text-zinc-500 italic">
+          No zoom cuts. Click "+ At Playhead" or "Suggest" (AI vision) to add.
+        </div>
+      ) : (
+        <div className="space-y-1">
+          {zooms.map((z) => z.sourceHotspotIds != null
+            ? <DerivedZoomRow key={z.id} zoom={z} />
+            : (
+              <ZoomRegionRow
+                key={z.id}
+                zoom={z}
+                isPickingTarget={pendingZoomTargetId === z.id}
+                onPickTarget={() => setPendingZoomTargetId(pendingZoomTargetId === z.id ? null : z.id)}
+                onUpdate={(data) => updateClipZoom(z.id, data)}
+                onDelete={() => deleteClipZoom(z.id)}
+              />
+            )
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Read-only summary row for hotspot-derived zooms. Shows the times/scale/target
+ * but doesn't let the user edit them directly — those edits would be wiped on
+ * the next regenerate. An "Edit hotspot" button selects the source hotspot so
+ * the user lands in the SelectedHotspotEditor where their changes actually stick.
+ */
+function DerivedZoomRow({ zoom }: { zoom: ClipZoom }) {
+  const setSelectedHotspotId = useStore((s) => s.setSelectedHotspotId);
+  const sourceIds: string[] = zoom.sourceHotspotIds
+    ? (() => { try { return JSON.parse(zoom.sourceHotspotIds!); } catch { return []; } })()
+    : [];
+  const firstId = sourceIds[0];
+  const merged = sourceIds.length > 1;
+
+  const goToHotspot = useCallback(() => {
+    if (!firstId) return;
+    setSelectedHotspotId(firstId);
+  }, [firstId, setSelectedHotspotId]);
+
+  return (
+    <div className="rounded bg-zinc-950/60 border border-purple-900/40 px-1.5 py-1 text-[10px]">
+      <div className="flex items-center justify-between mb-0.5">
+        <span className="text-purple-300/80">
+          📌 from hotspot{merged ? `s (×${sourceIds.length})` : ""}
+        </span>
+        <button
+          type="button"
+          onClick={goToHotspot}
+          disabled={!firstId}
+          className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 disabled:opacity-50"
+          title={merged
+            ? "Open the first contributing hotspot. Edit it (or each contributor) to change the merged zoom."
+            : "Open this hotspot in the editor — change Hold to extend the zoom"}
+        >
+          Edit hotspot
+        </button>
+      </div>
+      <div className="grid grid-cols-[repeat(5,_minmax(0,1fr))] gap-1 text-zinc-500">
+        <div>Start <span className="text-zinc-300">{zoom.startTime.toFixed(2)}s</span></div>
+        <div>End <span className="text-zinc-300">{zoom.endTime.toFixed(2)}s</span></div>
+        <div>Scale <span className="text-zinc-300">{(zoom.scale ?? 2).toFixed(1)}x</span></div>
+        <div>X <span className="text-zinc-300">{(zoom.targetX ?? 50).toFixed(0)}%</span></div>
+        <div>Y <span className="text-zinc-300">{(zoom.targetY ?? 50).toFixed(0)}%</span></div>
+      </div>
+    </div>
+  );
+}
+
+function ZoomRegionRow({
+  zoom,
+  isPickingTarget,
+  onPickTarget,
+  onUpdate,
+  onDelete,
+}: {
+  zoom: ClipZoom;
+  isPickingTarget: boolean;
+  onPickTarget: () => void;
+  onUpdate: (data: Partial<ClipZoom>) => void;
+  onDelete: () => void;
+}) {
+  const num = (v: number | null | undefined, fallback: number) =>
+    typeof v === "number" ? v : fallback;
+  const onNumber = (key: keyof ClipZoom, parser: (n: number) => number = (n) => n) =>
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const n = Number(e.target.value);
+      if (!Number.isFinite(n)) return;
+      onUpdate({ [key]: parser(n) } as Partial<ClipZoom>);
+    };
+
+  return (
+    <div className="grid grid-cols-[repeat(7,_minmax(0,1fr))_auto] gap-1 items-center text-[10px]">
+      <div>
+        <label className="text-zinc-500 block">Start</label>
+        <input type="number" step={0.1} min={0}
+          value={zoom.startTime.toFixed(2)}
+          onChange={onNumber("startTime")}
+          className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200" />
+      </div>
+      <div>
+        <label className="text-zinc-500 block">End</label>
+        <input type="number" step={0.1} min={0}
+          value={zoom.endTime.toFixed(2)}
+          onChange={onNumber("endTime")}
+          className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200" />
+      </div>
+      <div>
+        <label className="text-zinc-500 block">Scale</label>
+        <input type="number" step={0.1} min={1} max={6}
+          value={num(zoom.scale, 2).toFixed(1)}
+          onChange={onNumber("scale")}
+          className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200" />
+      </div>
+      <div>
+        <label className="text-zinc-500 block">In</label>
+        <input type="number" step={0.05} min={0}
+          value={num(zoom.transitionIn, 0.4).toFixed(2)}
+          onChange={onNumber("transitionIn")}
+          className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200" />
+      </div>
+      <div>
+        <label className="text-zinc-500 block">Out</label>
+        <input type="number" step={0.05} min={0}
+          value={num(zoom.transitionOut, 0.4).toFixed(2)}
+          onChange={onNumber("transitionOut")}
+          className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200" />
+      </div>
+      <div>
+        <label className="text-zinc-500 block">X%</label>
+        <input type="number" step={1} min={0} max={100}
+          value={num(zoom.targetX, 50).toFixed(0)}
+          onChange={onNumber("targetX")}
+          className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200" />
+      </div>
+      <div>
+        <label className="text-zinc-500 block">Y%</label>
+        <input type="number" step={1} min={0} max={100}
+          value={num(zoom.targetY, 50).toFixed(0)}
+          onChange={onNumber("targetY")}
+          className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200" />
+      </div>
+      <div className="flex flex-col gap-0.5 pt-3">
+        <button
+          type="button"
+          onClick={onPickTarget}
+          className={`text-[9px] px-1.5 py-0.5 rounded ${isPickingTarget ? "bg-amber-600 text-white" : "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"}`}
+          title={isPickingTarget ? "Click in preview to set target" : "Set target via preview click"}
+        >
+          {isPickingTarget ? "Click ↑" : "Target"}
+        </button>
+        <button
+          type="button"
+          onClick={onDelete}
+          className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-red-700 text-zinc-200"
+        >
+          Del
+        </button>
+      </div>
     </div>
   );
 }
@@ -1298,6 +1894,16 @@ function ClipBlock({
   const moveClipToTrack = useStore((s) => s.moveClipToTrack);
   const allTracks = useStore((s) => s.tracks);
   const isDraggingRef = useRef(false);
+  const [hover, setHover] = useState<{ x: number; y: number; srcT: number } | null>(null);
+
+  const handleHoverMove = useCallback((e: React.MouseEvent) => {
+    if (isDraggingRef.current) { setHover(null); return; }
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const localX = e.clientX - rect.left + 6; // +6 for drag-area's left-1.5 offset vs clip root
+    const rawSrc = ts + (localX / pxPerSec) * clipSpeed;
+    const srcT = Math.max(ts, Math.min(te, rawSrc));
+    setHover({ x: e.clientX, y: rect.top, srcT });
+  }, [ts, te, pxPerSec, clipSpeed]);
 
   const handleMoveDrag = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
@@ -1412,6 +2018,29 @@ function ClipBlock({
       }}
       onClick={(e) => { e.stopPropagation(); onSelect(); }}
     >
+      {/* Filmstrip (video only) */}
+      {isClipVideo && clip.thumbnailsPath && totalDuration > 0 && (
+        <div className="absolute inset-0 overflow-hidden rounded pointer-events-none z-0">
+          {Array.from({ length: THUMB_COUNT }).map((_, i) => {
+            const srcT = ((i + 0.5) / THUMB_COUNT) * totalDuration;
+            if (srcT < ts || srcT >= te) return null;
+            const leftPx = ((srcT - ts) / clipSpeed) * pxPerSec;
+            const cellPx = (totalDuration / THUMB_COUNT / clipSpeed) * pxPerSec;
+            return (
+              <img
+                key={i}
+                src={thumbUrl(clip.id, i)}
+                loading="lazy"
+                draggable={false}
+                className="absolute top-0 bottom-0 object-cover opacity-80"
+                style={{ left: leftPx - cellPx / 2, width: cellPx, height: "100%" }}
+              />
+            );
+          })}
+          <div className="absolute inset-0 bg-black/25" />
+        </div>
+      )}
+
       {/* Left trim handle */}
       <div
         className="absolute left-0 top-0 bottom-0 w-1.5 cursor-col-resize z-10 hover:bg-white/20 rounded-l"
@@ -1422,6 +2051,8 @@ function ClipBlock({
       <div
         className="absolute left-1.5 right-1.5 top-0 bottom-0 cursor-grab active:cursor-grabbing z-[5]"
         onMouseDown={handleMoveDrag}
+        onMouseMove={handleHoverMove}
+        onMouseLeave={() => setHover(null)}
       />
 
       {/* Right trim handle */}
@@ -1432,7 +2063,7 @@ function ClipBlock({
 
       {/* Label */}
       {effectiveDur * pxPerSec > 40 && (
-        <div className="absolute inset-x-2 inset-y-0 flex items-center overflow-hidden pointer-events-none">
+        <div className="absolute inset-x-2 inset-y-0 flex items-center overflow-hidden pointer-events-none z-[6]">
           {clip.linkedClipId && (
             <span className={`text-[9px] mr-1 ${clip.locked ? "text-amber-400" : "text-zinc-500"}`} title={clip.locked ? "Locked to video" : "Unlocked"}>
               {clip.locked ? "\u{1F512}" : "\u{1F513}"}
@@ -1459,6 +2090,11 @@ function ClipBlock({
           style={{ width: Math.min(clip.fadeOut / effectiveDur * 100, 50) + "%" }}>
           <div className="w-full h-full bg-gradient-to-l from-white/20 to-transparent" />
         </div>
+      )}
+
+      {/* Hotspot ticks (video clips only) */}
+      {isClipVideo && clip.hotspots && clip.hotspots.length > 0 && (
+        <HotspotTicks hotspots={clip.hotspots} effectiveDur={effectiveDur} />
       )}
 
       {/* Waveform */}
@@ -1496,6 +2132,30 @@ function ClipBlock({
           })}
         </div>
       )}
+
+      {/* Hover preview popup (video only) */}
+      {hover && isClipVideo && clip.thumbnailsPath && totalDuration > 0 && (
+        <div
+          className="fixed z-50 pointer-events-none bg-zinc-800 border border-zinc-700 rounded shadow-lg overflow-hidden"
+          style={{
+            left: Math.max(8, hover.x - 80),
+            top: hover.y - 110,
+            width: 160,
+          }}
+        >
+          <img
+            src={thumbUrl(
+              clip.id,
+              Math.min(THUMB_COUNT - 1, Math.max(0, Math.floor((hover.srcT / totalDuration) * THUMB_COUNT)))
+            )}
+            draggable={false}
+            className="w-full h-[90px] object-cover bg-black"
+          />
+          <div className="px-2 py-1 text-[10px] text-zinc-200 font-mono text-center">
+            {formatTime(hover.srcT)}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1528,6 +2188,17 @@ function OverlayBlock({
   const duration = overlay.endTime - overlay.startTime;
   const props = typeof overlay.properties === "string"
     ? JSON.parse(overlay.properties) : overlay.properties;
+  const [hover, setHover] = useState<{ x: number; y: number; localT: number } | null>(null);
+  const canThumb = !!overlay.component && duration > 0;
+
+  const handleHoverMove = useCallback((e: React.MouseEvent) => {
+    if (overlayDraggingRef.current) { setHover(null); return; }
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const localX = e.clientX - rect.left + 6; // +6 for drag-area's left-1.5 offset
+    const rawLocalT = (localX / pxPerSec);
+    const localT = Math.max(0, Math.min(duration, rawLocalT));
+    setHover({ x: e.clientX, y: rect.top, localT });
+  }, [pxPerSec, duration]);
 
   const bgColors = {
     text: "rgba(168,85,247,0.3)",
@@ -1648,6 +2319,29 @@ function OverlayBlock({
       }}
       onClick={(e) => { e.stopPropagation(); onSelect(); }}
     >
+      {/* Filmstrip */}
+      {canThumb && (
+        <div className="absolute inset-0 overflow-hidden rounded pointer-events-none z-0">
+          {Array.from({ length: OVERLAY_THUMB_COUNT }).map((_, i) => {
+            const localT = ((i + 0.5) / OVERLAY_THUMB_COUNT) * duration;
+            const leftPx = localT * pxPerSec;
+            const cellPx = (duration / OVERLAY_THUMB_COUNT) * pxPerSec;
+            return (
+              <img
+                key={i}
+                src={overlayThumbUrl(overlay.id, i, overlay.updatedAt)}
+                loading="lazy"
+                draggable={false}
+                className="absolute top-0 bottom-0 object-cover opacity-80"
+                style={{ left: leftPx - cellPx / 2, width: cellPx, height: "100%" }}
+                onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
+              />
+            );
+          })}
+          <div className="absolute inset-0 bg-black/25" />
+        </div>
+      )}
+
       {/* Left drag handle */}
       <div
         className="absolute left-0 top-0 bottom-0 w-1.5 cursor-col-resize z-10 hover:bg-white/20 rounded-l"
@@ -1658,6 +2352,8 @@ function OverlayBlock({
       <div
         className="absolute left-1.5 right-1.5 top-0 bottom-0 cursor-grab active:cursor-grabbing z-[5]"
         onMouseDown={handleMoveDrag}
+        onMouseMove={handleHoverMove}
+        onMouseLeave={() => setHover(null)}
       />
 
       {/* Right drag handle */}
@@ -1668,10 +2364,35 @@ function OverlayBlock({
 
       {/* Label */}
       {duration * pxPerSec > 30 && (
-        <div className="absolute inset-x-2 inset-y-0 flex items-center overflow-hidden pointer-events-none">
+        <div className="absolute inset-x-2 inset-y-0 flex items-center overflow-hidden pointer-events-none z-[6]">
           <span className="text-[10px] text-zinc-200 truncate">
             {overlay.type === "text" ? (props.text as string || overlay.name) : overlay.name || overlay.type}
           </span>
+        </div>
+      )}
+
+      {/* Hover preview popup */}
+      {hover && canThumb && (
+        <div
+          className="fixed z-50 pointer-events-none bg-zinc-800 border border-zinc-700 rounded shadow-lg overflow-hidden"
+          style={{
+            left: Math.max(8, hover.x - 80),
+            top: hover.y - 110,
+            width: 160,
+          }}
+        >
+          <img
+            src={overlayThumbUrl(
+              overlay.id,
+              Math.min(OVERLAY_THUMB_COUNT - 1, Math.max(0, Math.floor((hover.localT / duration) * OVERLAY_THUMB_COUNT))),
+              overlay.updatedAt,
+            )}
+            draggable={false}
+            className="w-full h-[90px] object-cover bg-black"
+          />
+          <div className="px-2 py-1 text-[10px] text-zinc-200 font-mono text-center">
+            {formatTime(overlay.startTime + hover.localT)}
+          </div>
         </div>
       )}
     </div>

@@ -19,6 +19,7 @@ export interface VideoGenerationParams {
   audioDuration?: number;
   seed?: number;
   workflowId?: string;
+  cfg?: number;
 }
 
 export interface ImageGenerationParams {
@@ -29,6 +30,7 @@ export interface ImageGenerationParams {
   seed?: number;
   inputImage?: string;
   workflowId?: string;
+  cfg?: number;
 }
 
 export interface AudioGenerationParams {

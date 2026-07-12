@@ -92,12 +92,14 @@ app.post("/plugins/comfyui/workflows", async (c) => {
     promptNodeId: body.promptNodeId || analysis?.promptNodeId || null,
     outputNodeId: body.outputNodeId || analysis?.outputNodeId || null,
     imageInputNodeId: body.imageInputNodeId || analysis?.imageInputNodeId || null,
+    endImageInputNodeId: body.endImageInputNodeId || analysis?.endImageInputNodeId || null,
     audioInputNodeId: body.audioInputNodeId || analysis?.audioInputNodeId || null,
     voiceInputNodeId: body.voiceInputNodeId || analysis?.voiceInputNodeId || null,
     defaultVoiceFile: body.defaultVoiceFile || null,
     defaultCfg: body.defaultCfg ?? analysis?.cfg ?? null,
     postfix: body.postfix || "",
     overrideBaseUrl: body.overrideBaseUrl || null,
+    trimEndFrames: body.trimEndFrames ?? 0,
     isDefault: body.isDefault ? 1 : 0,
     createdAt: now,
     updatedAt: now,
@@ -114,7 +116,7 @@ app.put("/plugins/comfyui/workflows/:id", async (c) => {
   const updates: Record<string, unknown> = { updatedAt: new Date().toISOString() };
 
   for (const key of ["name", "description", "workflowType", "workflowJson", "promptNodeId", "outputNodeId",
-    "imageInputNodeId", "audioInputNodeId", "voiceInputNodeId", "defaultVoiceFile", "defaultCfg", "postfix", "overrideBaseUrl"]) {
+    "imageInputNodeId", "endImageInputNodeId", "audioInputNodeId", "voiceInputNodeId", "defaultVoiceFile", "defaultCfg", "postfix", "overrideBaseUrl", "trimEndFrames"]) {
     if (body[key] !== undefined) updates[key] = body[key];
   }
   if (body.isDefault !== undefined) updates.isDefault = body.isDefault ? 1 : 0;

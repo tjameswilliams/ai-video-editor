@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, real } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real, primaryKey, index } from "drizzle-orm/sqlite-core";
 
 export const folders = sqliteTable("folders", {
   id: text("id").primaryKey(),
@@ -16,6 +16,9 @@ export const projects = sqliteTable("projects", {
   folderId: text("folder_id").references(() => folders.id, { onDelete: "set null" }),
   frameRate: real("frame_rate").default(30),
   resolution: text("resolution").default("1920x1080"),
+  // JSON array of tool-bucket ids the agent should NOT see for this project.
+  // See server/lib/toolBuckets.ts. Empty array = all buckets on (default for new projects).
+  disabledToolBuckets: text("disabled_tool_buckets").notNull().default("[]"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -141,8 +144,30 @@ export const chatMessages = sqliteTable("chat_messages", {
   thinking: text("thinking"),
   toolCalls: text("tool_calls"),
   segments: text("segments"),
+  // "streaming" while a background agent run is still producing this assistant
+  // message; "complete" once finalized. Lets a reconnecting client tell an
+  // in-flight row from a finished one, and boot reconciliation flip orphans.
+  status: text("status").notNull().default("complete"),
   createdAt: text("created_at").notNull(),
 });
+
+/**
+ * One background agent run = one streamed assistant turn, decoupled from the
+ * HTTP request that started it (see server/lib/agentRuns.ts). The durable row
+ * lets the client discover still-running work after navigating away, and lets
+ * boot reconciliation mark runs orphaned by a restart as "interrupted".
+ */
+export const agentRuns = sqliteTable("agent_runs", {
+  id: text("id").primaryKey(),
+  scope: text("scope").notNull(),                 // "project" (only detached scope for now)
+  conversationId: text("conversation_id").notNull(),
+  projectId: text("project_id"),
+  status: text("status").notNull().default("running"), // running | complete | error | cancelled | interrupted
+  assistantMsgId: text("assistant_msg_id"),
+  error: text("error"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (t) => [index("ix_agent_runs_project_status").on(t.projectId, t.status)]);
 
 export const transcriptions = sqliteTable("transcriptions", {
   id: text("id").primaryKey(),
@@ -152,6 +177,9 @@ export const transcriptions = sqliteTable("transcriptions", {
   text: text("text").notNull(),
   confidence: real("confidence").default(1.0),
   speaker: text("speaker"),
+  // JSON array of per-word timings ({text,start,end}) in SOURCE-FILE seconds.
+  // Null for legacy rows / providers without word granularity.
+  words: text("words"),
   createdAt: text("created_at").notNull(),
 });
 
@@ -240,22 +268,80 @@ export const transitions = sqliteTable("transitions", {
   updatedAt: text("updated_at").notNull(),
 });
 
+/**
+ * Per-clip "zoom cut" regions: a window during which the clip pixels are
+ * zoomed into a target point and then back out. Times are in clip *output*
+ * seconds (post-speed-ramp, relative to clip start) so they survive offset
+ * moves. Multiple regions per clip allowed but must not overlap.
+ */
+export const clipZooms = sqliteTable("clip_zooms", {
+  id: text("id").primaryKey(),
+  clipId: text("clip_id").notNull().references(() => clips.id, { onDelete: "cascade" }),
+  startTime: real("start_time").notNull(),
+  endTime: real("end_time").notNull(),
+  transitionIn: real("transition_in").default(0.4),   // zoom-in animation duration
+  transitionOut: real("transition_out").default(0.4), // zoom-out animation duration
+  targetX: real("target_x").default(50),  // 0-100 % of post-pad frame, center of zoom
+  targetY: real("target_y").default(50),
+  scale: real("scale").default(2.0),      // 1.0 = no zoom
+  easing: text("easing").default("easeInOut"), // linear | easeIn | easeOut | easeInOut
+  order: integer("order").default(0),
+  // JSON array of hotspot IDs that produced this zoom (null = manual, not derived).
+  // Regeneration only deletes/recreates rows where this is non-null, so manually
+  // placed zooms survive a hotspot edit.
+  sourceHotspotIds: text("source_hotspot_ids"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (t) => [index("ix_clip_zooms_clip").on(t.clipId)]);
+
+/**
+ * User-placed "hotspot" annotations on a clip — points at (time, x, y) marked
+ * as a click / typing / scroll / look-here moment. Hotspots are the source of
+ * truth for derived zoom regions in `clip_zooms` (see hotspotRegenerate.ts).
+ * Editing a hotspot regenerates its zoom region; deleting deletes it.
+ */
+export const hotspots = sqliteTable("hotspots", {
+  id: text("id").primaryKey(),
+  clipId: text("clip_id").notNull().references(() => clips.id, { onDelete: "cascade" }),
+  time: real("time").notNull(),
+  targetX: real("target_x").notNull(),
+  targetY: real("target_y").notNull(),
+  kind: text("kind").notNull().default("click"), // click | typing | scroll | look
+  // Zoom-region params, defaulted from kind on insert; user-editable.
+  scale: real("scale").default(2.3),
+  preRoll: real("pre_roll").default(0.5),
+  holdAfter: real("hold_after").default(1.5),
+  transitionIn: real("transition_in").default(0.3),
+  transitionOut: real("transition_out").default(0.55),
+  easing: text("easing").default("easeInOut"),
+  enabled: integer("enabled").default(1),
+  label: text("label").default(""),
+  order: integer("order").default(0),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (t) => [index("ix_hotspots_clip").on(t.clipId)]);
+
 export const workflows = sqliteTable("workflows", {
   id: text("id").primaryKey(),
   pluginId: text("plugin_id").notNull().default("comfyui"),
   name: text("name").notNull(),
   description: text("description").default(""), // human-readable description for the AI agent
-  workflowType: text("workflow_type").notNull(), // t2v | i2v | t2i | i2i | t2m | tts | ia2v
+  workflowType: text("workflow_type").notNull(), // t2v | i2v | t2i | i2i | t2m | tts | ia2v | fflf
   workflowJson: text("workflow_json"),
   promptNodeId: text("prompt_node_id"),
   outputNodeId: text("output_node_id"),
   imageInputNodeId: text("image_input_node_id"),
+  endImageInputNodeId: text("end_image_input_node_id"),
   audioInputNodeId: text("audio_input_node_id"),
   voiceInputNodeId: text("voice_input_node_id"),
   defaultVoiceFile: text("default_voice_file"),
   defaultCfg: real("default_cfg"),
   postfix: text("postfix").default(""),
   overrideBaseUrl: text("override_base_url"),
+  // Number of trailing video frames to drop after generation. Many VL/video
+  // models produce 1-3 garbage frames at the tail; setting this per-workflow
+  // lets us silently trim them before the asset is registered.
+  trimEndFrames: integer("trim_end_frames").default(0),
   isDefault: integer("is_default").default(0),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
@@ -285,6 +371,7 @@ export const assets = sqliteTable("assets", {
   type: text("type").notNull(), // "video" | "image" | "tts" | "audio"
   filePath: text("file_path").notNull(),
   fileName: text("file_name").notNull(),
+  description: text("description").default(""),
   prompt: text("prompt"),
   negativePrompt: text("negative_prompt"),
   seed: integer("seed"),
@@ -292,6 +379,10 @@ export const assets = sqliteTable("assets", {
   workflowName: text("workflow_name"),
   generationTool: text("generation_tool").notNull(), // generate_video | generate_image | generate_tts | generate_audio
   generationParams: text("generation_params"), // JSON blob of all params
+  // Full prepared workflow JSON sent to the generator (e.g. ComfyUI prompt
+  // payload) after our pre-flight mutations. Lets users inspect exactly what
+  // the model ran when output quality diverges from a manual run.
+  executedWorkflowJson: text("executed_workflow_json"),
   sourceAssetIds: text("source_asset_ids"), // JSON array of parent asset IDs
   sourceClipId: text("source_clip_id"),
   duration: real("duration"),
@@ -323,3 +414,108 @@ export const mcpServers = sqliteTable("mcp_servers", {
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
+
+/**
+ * A named brand bundle: markdown doc + tagged brand assets + reusable Remotion
+ * animations. Can be attached to 0..N projects to inject brand context into
+ * that project's LLM system prompt.
+ */
+export const styleguides = sqliteTable("styleguides", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  description: text("description").default(""),
+  markdown: text("markdown").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+/**
+ * Brand asset attached to a styleguide (logo, wordmark, etc.). Stores its own
+ * file metadata rather than FKing to `assets` because brand assets aren't
+ * project-scoped — they belong to the styleguide and can be reused anywhere.
+ */
+export const styleguideAssets = sqliteTable("styleguide_assets", {
+  id: text("id").primaryKey(),
+  styleguideId: text("styleguide_id").notNull()
+    .references(() => styleguides.id, { onDelete: "cascade" }),
+  filePath: text("file_path").notNull(),
+  fileName: text("file_name").notNull(),
+  mimeType: text("mime_type"),
+  fileSize: integer("file_size"),
+  role: text("role").notNull(),
+  label: text("label").default(""),
+  order: integer("order").default(0),
+  createdAt: text("created_at").notNull(),
+});
+
+/**
+ * A reusable Remotion animation tied to a styleguide. The underlying component
+ * lives on disk at `infographics/custom/<componentHash>/` — this row names it
+ * and scopes it to a styleguide so the LLM can reference it by slug.
+ */
+export const styleguideAnimations = sqliteTable("styleguide_animations", {
+  id: text("id").primaryKey(),
+  styleguideId: text("styleguide_id").notNull()
+    .references(() => styleguides.id, { onDelete: "cascade" }),
+  componentHash: text("component_hash").notNull(),
+  slug: text("slug").notNull(),
+  name: text("name").notNull(),
+  description: text("description").default(""),
+  brief: text("brief").notNull(),
+  defaultDurationSeconds: real("default_duration_seconds").default(3),
+  previewPath: text("preview_path"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+/**
+ * Many-to-many attachment of styleguides to projects. When a styleguide is
+ * attached, its markdown + asset refs + named animations are injected into
+ * that project's LLM system prompt.
+ */
+export const projectStyleguides = sqliteTable("project_styleguides", {
+  projectId: text("project_id").notNull()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  styleguideId: text("styleguide_id").notNull()
+    .references(() => styleguides.id, { onDelete: "cascade" }),
+  attachedAt: text("attached_at").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.projectId, t.styleguideId] }),
+]);
+
+/**
+ * Chat message history for the styleguide-editing conversation. Separate from
+ * `chatMessages` (which is project-scoped) so the two contexts don't bleed.
+ */
+export const styleguideChatMessages = sqliteTable("styleguide_chat_messages", {
+  id: text("id").primaryKey(),
+  styleguideId: text("styleguide_id").notNull()
+    .references(() => styleguides.id, { onDelete: "cascade" }),
+  role: text("role").notNull(),
+  content: text("content").notNull(),
+  thinking: text("thinking"),
+  toolCalls: text("tool_calls"),
+  segments: text("segments"),
+  createdAt: text("created_at").notNull(),
+});
+
+/**
+ * Chat history scoped to a single custom.<hash> Remotion component, so users
+ * can iterate with the LLM on one animation without project-wide noise. Keyed
+ * by hash because the artifact is the on-disk source — overlays and styleguide
+ * animations referencing the same hash share the conversation. No FK: the
+ * component lives under infographics/custom/<hash>/, not in the DB. Cleanup
+ * happens in removeCustomComponent when the last reference goes away.
+ */
+export const componentChatMessages = sqliteTable("component_chat_messages", {
+  id: text("id").primaryKey(),
+  componentHash: text("component_hash").notNull(),
+  role: text("role").notNull(),
+  content: text("content").notNull(),
+  thinking: text("thinking"),
+  toolCalls: text("tool_calls"),
+  segments: text("segments"),
+  createdAt: text("created_at").notNull(),
+}, (t) => [
+  index("ix_component_chat_messages_hash").on(t.componentHash),
+]);

@@ -212,7 +212,15 @@ export function translateToAnthropic(
 
     // role === "user"
     const blocks = oaiContentToAnthropicBlocks(m.content);
-    out.push({ role: "user", content: blocks.length ? blocks : [{ type: "text", text: "" }] });
+    const lastUser = out[out.length - 1];
+    if (lastUser && lastUser.role === "user") {
+      // Anthropic requires alternating user/assistant turns. Merge consecutive
+      // user messages — e.g. a tool-result turn immediately followed by an
+      // injected image (view_image) — into a single user turn.
+      if (blocks.length) lastUser.content.push(...blocks);
+    } else {
+      out.push({ role: "user", content: blocks.length ? blocks : [{ type: "text", text: "" }] });
+    }
   }
 
   // 3. Translate tools and stamp cache_control on the last one.

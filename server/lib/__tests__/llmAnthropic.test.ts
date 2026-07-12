@@ -83,7 +83,10 @@ describe("translateToAnthropic — assistant tool calls", () => {
       { role: "user", content: "thanks" },
     ];
     const out = translateToAnthropic(msgs);
-    expect(out.messages).toHaveLength(4);
+    // The trailing user ("thanks") merges into the tool_result user turn —
+    // Anthropic requires alternating roles, so consecutive user messages are
+    // coalesced rather than emitted as two back-to-back user turns.
+    expect(out.messages).toHaveLength(3);
     expect(out.messages[1].role).toBe("assistant");
     expect(out.messages[1].content[0]).toEqual({
       type: "tool_use",
@@ -97,6 +100,8 @@ describe("translateToAnthropic — assistant tool calls", () => {
       tool_use_id: "call_1",
       content: '{"success":true}',
     });
+    // ...followed by the merged user text in the same turn.
+    expect(out.messages[2].content[1]).toEqual({ type: "text", text: "thanks" });
   });
 
   test("consecutive tool messages coalesce into one user turn", () => {

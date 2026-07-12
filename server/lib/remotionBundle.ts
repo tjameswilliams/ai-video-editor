@@ -21,6 +21,7 @@ import { existsSync } from "fs";
 import { mkdir, writeFile } from "fs/promises";
 import { fileURLToPath } from "url";
 import { createHash } from "crypto";
+import { customComponentSourceHash } from "./codegen/compile";
 
 export interface BundleScope {
   /**
@@ -98,8 +99,15 @@ function scopeKey(scope?: BundleScope): string {
   if (isGlobalScope(scope)) return "global";
   const ids = (scope!.customComponentIds ?? []).slice().sort();
   const builtins = scope!.includeBuiltins !== false;
-  // Hash the id list — many overlays per project can produce long keys.
-  const idHash = createHash("sha256").update(ids.join(",")).digest("hex").slice(0, 16);
+  // Fold each component's current on-disk source hash into the key — an
+  // in-place edit of any included custom changes its source hash, which
+  // changes this key, which forces a fresh esbuild instead of reusing the
+  // pre-edit bundle. Same reasoning as the render cache (see hashOverlay
+  // in remotionRender.ts).
+  const fingerprint = ids
+    .map((id) => `${id}@${customComponentSourceHash(id) ?? "missing"}`)
+    .join(",");
+  const idHash = createHash("sha256").update(fingerprint).digest("hex").slice(0, 16);
   return `scoped:builtins=${builtins}:ids=${idHash}:n=${ids.length}`;
 }
 
@@ -196,6 +204,8 @@ function renderScopedEntry(opts: {
     ? `import { BUILTIN_REGISTRY } from ${JSON.stringify(join(opts.root, "builtinRegistry"))};`
     : "";
 
+  const apiOriginImport = `import { ensureApiOriginBase } from ${JSON.stringify(join(opts.root, "apiOriginBase"))};`;
+
   const customImports = opts.customIds
     .map((id, i) => {
       const hash = id.replace(/^custom\./, "");
@@ -210,6 +220,7 @@ function renderScopedEntry(opts: {
 
   return `import React from "react";
 import { AbsoluteFill, Composition, registerRoot } from "remotion";
+${apiOriginImport}
 ${builtinImport}
 ${customImports}
 
@@ -219,6 +230,7 @@ ${customEntries}
 };
 
 const InfographicFrame: React.FC<Record<string, unknown>> = (raw) => {
+  ensureApiOriginBase(raw.apiOrigin as string | undefined);
   const component = (raw.component as string) ?? "";
   const props = (raw.props as Record<string, unknown>) ?? {};
   const Comp = REGISTRY[component];

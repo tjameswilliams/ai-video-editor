@@ -2,9 +2,20 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
+import sourceLocationPlugin from "../infographics/buildPlugins/sourceLocationPlugin";
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react({
+      babel: {
+        // The plugin self-filters to `infographics/custom/<hash>/index.tsx`
+        // so unrelated client files stay untouched. See the plugin file for
+        // the rationale and loc encoding.
+        plugins: [sourceLocationPlugin],
+      },
+    }),
+    tailwindcss(),
+  ],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

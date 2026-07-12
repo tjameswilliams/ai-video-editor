@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { db, schema } from "../db/client";
 import { eq } from "drizzle-orm";
 import { newId } from "../lib/nanoid";
-import { composeTimeline, getFilePath, type TimelineComposition, type VideoTrackSpec, type OverlaySpec } from "../lib/video";
+import { composeTimeline, getFilePath, resolveOverlayImagePath, type TimelineComposition, type VideoTrackSpec, type OverlaySpec } from "../lib/video";
 
 const app = new Hono();
 
@@ -25,7 +25,8 @@ app.post("/projects/:projectId/export", async (c) => {
   const videoTrackSpecs: VideoTrackSpec[] = [];
 
   for (const track of tracks) {
-    if (track.muted) continue;
+    // `muted` only suppresses audio; video still renders when `visible`.
+    // (`set_track_enabled` flips both flags together for "fully off".)
 
     if (track.type === "graphics" && track.visible) {
       const trackOverlays = await db.select().from(schema.overlays).where(eq(schema.overlays.trackId, track.id));
@@ -43,7 +44,7 @@ app.post("/projects/:projectId/export", async (c) => {
           properties: props,
           enterAnimation: o.enterAnimation || "none", exitAnimation: o.exitAnimation || "none",
           enterDuration: o.enterDuration || 0.5, exitDuration: o.exitDuration || 0.5,
-          filePath: o.type === "image" ? getFilePath(props.filePath || "") : undefined,
+          filePath: o.type === "image" ? resolveOverlayImagePath(props) : undefined,
           trackOrder: track.order || 0,
           overlayOrder: o.order ?? 0,
         });
@@ -72,6 +73,18 @@ app.post("/projects/:projectId/export", async (c) => {
         const backdropEffect = (clip.backdropEffect ?? track.backdropEffect ?? "none") as string;
         const backdropIntensity = clip.backdropIntensity ?? track.backdropIntensity ?? 0.5;
         const backdropColor = clip.backdropColor ?? track.backdropColor ?? "#000000";
+        const zoomRows = await db.select().from(schema.clipZooms)
+          .where(eq(schema.clipZooms.clipId, clip.id));
+        const zooms = zoomRows.map((z: typeof schema.clipZooms.$inferSelect) => ({
+          startTime: z.startTime,
+          endTime: z.endTime,
+          transitionIn: z.transitionIn ?? 0.4,
+          transitionOut: z.transitionOut ?? 0.4,
+          targetX: z.targetX ?? 50,
+          targetY: z.targetY ?? 50,
+          scale: z.scale ?? 2,
+          easing: (z.easing ?? "easeInOut") as "linear" | "easeIn" | "easeOut" | "easeInOut",
+        }));
         const clipSpec = {
           filePath: getFilePath(clip.filePath),
           offset: clip.offset || 0,
@@ -90,12 +103,13 @@ app.post("/projects/:projectId/export", async (c) => {
           canvasWidth: clip.canvasWidth ?? 100,
           canvasHeight: clip.canvasHeight ?? 100,
           backdropEffect, backdropIntensity, backdropColor,
+          zooms,
         };
         videoClips.push(clipSpec);
         trackVideoClips.push(clipSpec);
       }
       const hasAudio = clip.type === "audio" || (clip.type === "video" && clip.sampleRate);
-      if (hasAudio && !clip.audioMuted) {
+      if (hasAudio && !clip.audioMuted && !track.muted) {
         audioClips.push({
           filePath: getFilePath(clip.filePath),
           offset: clip.offset || 0,
@@ -185,12 +199,18 @@ app.post("/projects/:projectId/export", async (c) => {
         });
 
         if (!result.success) {
+          // Mirror the FFmpeg failure to the server console — the SSE stream
+          // is the only other consumer, so without this log a failed export
+          // disappears into the client UI without leaving a server-side trail
+          // to diagnose against.
+          console.error("[export] composeTimeline failed:\n" + (result.error || "(no error message)"));
           sendEvent("error", { error: result.error || "Export failed" });
         } else {
           sendEvent("progress", { percent: 100, stage: "Done!" });
           sendEvent("done", { downloadUrl: `/api/uploads/export_${outputId}.${format}`, fileName });
         }
       } catch (err: unknown) {
+        console.error("[export] threw:", err);
         sendEvent("error", { error: err instanceof Error ? err.message : String(err) });
       } finally {
         controller.close();

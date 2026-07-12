@@ -2,7 +2,7 @@ import { resolve } from "path";
 import { readFileSync, existsSync } from "fs";
 import { execFileSync } from "child_process";
 import { getUploadsDir, getFfmpegPath } from "../lib/config";
-import { describeImage } from "../lib/vision";
+import { describeImageCached } from "../lib/vision";
 import { estimateTokens } from "../lib/llm";
 import { db, schema } from "../db/client";
 import { eq } from "drizzle-orm";
@@ -201,21 +201,24 @@ export async function stripImageContentWithVisionFallback(
       let description = "";
       if (imgPath && existsSync(imgPath)) {
         try {
-          description = await describeImage(imgPath, imgName);
+          description = await describeImageCached(imgPath, filename, imgName);
           console.log(`[chat] Vision described "${imgName}": ${description.slice(0, 80)}...`);
         } catch (vErr) {
           console.warn(`[chat] Vision describe failed for "${imgName}":`, (vErr as Error).message);
         }
       }
 
-      // Replace the image_url part with a text description
+      // Replace the image_url part with a text description. When the vision
+      // model produced nothing (none configured, or it shares the same
+      // non-vision model that just rejected the image), leave a visible note
+      // rather than silently dropping the image — otherwise the assistant
+      // answers as if no image was sent. The "[Attached image: …]" path
+      // reference added alongside each image stays intact for tool calls.
       const idx = msg.content.indexOf(imgPart);
       if (idx !== -1) {
-        if (description) {
-          msg.content[idx] = { type: "text", text: `[Visual description of "${imgName}": ${description}]` };
-        } else {
-          msg.content.splice(idx, 1);
-        }
+        msg.content[idx] = description
+          ? { type: "text", text: `[Visual description of "${imgName}": ${description}]` }
+          : { type: "text", text: `[Image "${imgName}" could not be analyzed — the current model has no vision support and no separate vision model is configured. Configure a vision model in Settings to let the assistant see images.]` };
       }
     }
 

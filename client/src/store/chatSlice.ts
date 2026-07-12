@@ -35,10 +35,20 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
 
   loadMessages: async () => {
     if (get().isStreaming) { set({ messagesLoaded: true }); return; }
+    // Mode precedence: component (code-edit mode) > styleguide > project.
+    const editingHash = get().editingComponentHash;
+    const styleguideId = get().activeStyleguideId;
     const project = get().project;
-    if (!project) { set({ messagesLoaded: true }); return; }
+    const fetcher = editingHash
+      ? () => api.listCustomComponentMessages(editingHash)
+      : styleguideId
+        ? () => api.listStyleguideMessages(styleguideId)
+        : project
+          ? () => api.listMessages(project.id)
+          : null;
+    if (!fetcher) { set({ messages: [], messagesLoaded: true }); return; }
     try {
-      const rows = await api.listMessages(project.id);
+      const rows = await fetcher();
       const messages: ChatMessage[] = rows.map((r) => ({
         id: r.id, role: r.role, content: r.content,
         thinking: r.thinking || undefined,
@@ -55,8 +65,14 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
   retryLastMessage: () => chatStreamRetry(),
 
   clearMessages: async () => {
+    const editingHash = get().editingComponentHash;
+    const styleguideId = get().activeStyleguideId;
     const p = get().project;
-    if (p) {
+    if (editingHash) {
+      api.clearCustomComponentMessages(editingHash).catch((e) => console.error("[store] clear component messages failed", e));
+    } else if (styleguideId) {
+      api.clearStyleguideMessages(styleguideId).catch((e) => console.error("[store] clear styleguide messages failed", e));
+    } else if (p) {
       api.clearMessages(p.id).catch((e) => console.error("[store] clear messages failed", e));
       if (get().activePlan) {
         api.cancelActivePlan(p.id).catch((e) => console.error("[store] cancel plan failed", e));

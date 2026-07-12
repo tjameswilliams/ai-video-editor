@@ -14,7 +14,6 @@
  * debugging the parity test without editing manifests.
  */
 
-import os from "os";
 import type { OverlaySpec } from "./video";
 import { preRenderOverlays } from "./overlayCanvas";
 import { renderOverlayToWebM } from "./remotionRender";
@@ -123,10 +122,12 @@ export async function prepareOverlays(
     ),
   );
 
-  // Run Remotion renders in parallel, bounded by CPU count. Each Chromium
-  // instance gets its own process so we leave one CPU for FFmpeg + the server.
-  const concurrency = Math.max(1, (os.cpus().length || 2) - 1);
-  await runWithConcurrency(remotionIndices, concurrency, async (i) => {
+  // Dispatch all Remotion renders; true concurrency is enforced by the
+  // shared remotionRenderGate (see server/lib/remotionRenderGate.ts), which
+  // also coordinates with timeline thumbnail renders. Releasing all jobs at
+  // once here is fine — queueing happens at the gate, and renders not yet
+  // started consume nothing but a promise.
+  await Promise.all(remotionIndices.map(async (i) => {
     const overlay = overlays[i];
     const overlayT0 = Date.now();
     try {
@@ -163,28 +164,7 @@ export async function prepareOverlays(
       tempFiles.push(...pngTemps);
       outSpecs[i] = rendered[0];
     }
-  });
+  }));
 
   return { specs: outSpecs, tempFiles };
-}
-
-async function runWithConcurrency<T>(
-  items: T[],
-  concurrency: number,
-  worker: (item: T) => Promise<void>,
-): Promise<void> {
-  let cursor = 0;
-  const runners: Promise<void>[] = [];
-  for (let k = 0; k < Math.min(concurrency, items.length); k++) {
-    runners.push(
-      (async () => {
-        while (true) {
-          const idx = cursor++;
-          if (idx >= items.length) return;
-          await worker(items[idx]);
-        }
-      })(),
-    );
-  }
-  await Promise.all(runners);
 }

@@ -6,6 +6,7 @@
 
 import { createCanvas, loadImage, type SKRSContext2D } from "@napi-rs/canvas";
 import { writeFile, unlink } from "fs/promises";
+import { existsSync, statSync } from "fs";
 import { resolve } from "path";
 import { getUploadsDir } from "./config";
 import { newId } from "./nanoid";
@@ -192,7 +193,14 @@ async function renderImage(ctx: SKRSContext2D, width: number, height: number, pr
 
   const objectFit = (props.objectFit as string) || "contain";
 
-  // filePath is already an absolute path when it comes from the export tool
+  // filePath is already an absolute path when it comes from the export tool.
+  // Guard against a missing file or a path that resolved to a directory (e.g. an
+  // overlay whose image reference couldn't be resolved) so one bad overlay skips
+  // instead of throwing "Is a directory" and failing the whole export.
+  if (!existsSync(filePath) || !statSync(filePath).isFile()) {
+    console.warn(`[overlay-canvas] skipping image overlay — not a readable file: ${filePath}`);
+    return;
+  }
   const image = await loadImage(filePath);
   const imgW = image.width;
   const imgH = image.height;

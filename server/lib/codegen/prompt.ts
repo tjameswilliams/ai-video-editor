@@ -89,11 +89,17 @@ export function buildAuthoringUserMessage(ctx: ComponentAuthoringContext): strin
     parts.push(
       `# Previous attempt failed\nYour last component was rejected for these reasons:\n${ctx.previousFailure.errors.map((e) => `- ${e}`).join("\n")}\n\nThe source you wrote:\n\`\`\`tsx\n${ctx.previousFailure.source}\n\`\`\`\n\nFix these specific issues. Do not start over from scratch — keep what was working.`,
     );
+    parts.push(
+      `# Now\nYou have two ways to respond:\n` +
+      `1. **patch_component({ search, replace })** — preferred for small targeted fixes (a wrong URL, typo, swapped color). The \`search\` string must appear EXACTLY ONCE in the source above. Copy it verbatim, including whitespace, and widen with surrounding context if needed for uniqueness.\n` +
+      `2. **submit_component({ source })** — only when the structural problem is large enough that >50% of the file would change. Pass the full new TSX.\n\n` +
+      `Pick patch_component unless you genuinely need to restructure. Prefer minimal change.`,
+    );
+  } else {
+    parts.push(
+      `# Now\nCall **submit_component({ source })** with the full TSX. No fenced blocks, no prose around the call.`,
+    );
   }
-
-  parts.push(
-    `# Now\nEmit the full component as one fenced \`\`\`tsx block, nothing else.`,
-  );
 
   return parts.join("\n\n");
 }

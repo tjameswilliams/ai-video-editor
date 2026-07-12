@@ -1,12 +1,68 @@
 import { useRef, useEffect, useMemo, useCallback, useState } from "react";
 import { useStore } from "../../store";
 import { api } from "../../api/client";
-import type { Clip, Track, Overlay } from "../../types";
+import type { Clip, Track, Overlay, ClipZoom, Hotspot, HotspotKind } from "../../types";
 import { getActiveOverlays, computeOverlayBoxStyle } from "../../lib/overlayRenderer";
 import { createChromaKeyProcessor } from "../../lib/chromaKey";
 import { InfographicLayer } from "./InfographicLayer";
+import { CanvasItemMenu, type CanvasItemRef } from "./CanvasItemMenu";
 import { inferComponentId } from "../../lib/inferComponent";
 import { resolveBackdrop, backdropToCssFilter, backdropTintOverlay } from "infographics/backdrop";
+import { evaluateZoomAt, type ZoomRegion, type ZoomEasing } from "infographics/zoom";
+
+/**
+ * Append `?v=<version>` to a media URL so an in-place regeneration (which
+ * overwrites the same file path) busts the browser/video element cache.
+ * Skips empty versions to keep upload URLs untouched on first load.
+ */
+function withVersion(url: string, version?: string | null): string {
+  if (!version) return url;
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}v=${encodeURIComponent(version)}`;
+}
+
+function clipZoomsToRegions(zooms: ClipZoom[] | undefined): ZoomRegion[] {
+  if (!zooms || zooms.length === 0) return [];
+  return zooms.map((z) => ({
+    id: z.id,
+    startTime: z.startTime,
+    endTime: z.endTime,
+    transitionIn: z.transitionIn ?? 0.4,
+    transitionOut: z.transitionOut ?? 0.4,
+    targetX: z.targetX ?? 50,
+    targetY: z.targetY ?? 50,
+    scale: z.scale ?? 2,
+    easing: ((z.easing as ZoomEasing) ?? "easeInOut"),
+    order: z.order ?? 0,
+  }));
+}
+
+/**
+ * Convert a click on a positioned wrapper into (x%, y%) of its bounding rect.
+ * Shared by zoom-target picking and hotspot placement.
+ */
+function getPreviewClickPct(
+  e: React.MouseEvent,
+  el: HTMLDivElement | null,
+): { x: number; y: number } | null {
+  if (!el) return null;
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  return {
+    x: Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100)),
+    y: Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100)),
+  };
+}
+
+const HOTSPOT_COLORS: Record<HotspotKind, string> = {
+  click: "#10b981",   // emerald-500
+  typing: "#0ea5e9",  // sky-500
+  scroll: "#a855f7",  // purple-500
+  look: "#f59e0b",    // amber-500
+};
+
+/** Show hotspot dots when scrubbed within this many seconds of the hotspot's time. */
+const HOTSPOT_DOT_VISIBLE_WINDOW = 0.5;
 
 /**
  * Compute the effective (output) duration of a clip with optional speed ramps.
@@ -140,6 +196,36 @@ export function VideoPreview() {
 
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
+  const [canvasMenu, setCanvasMenu] = useState<
+    { x: number; y: number; items: CanvasItemRef[] } | null
+  >(null);
+
+  // Right-click on the canvas → list every clip/overlay stacked under the
+  // cursor (topmost first) so items hidden beneath a full-frame layer are
+  // still reachable. Uses elementsFromPoint against the actual painted DOM,
+  // so it honors z-order, canvas positioning, and zoom transforms. Runs in
+  // the capture phase to win over per-item onContextMenu handlers.
+  const handleCanvasContextMenu = useCallback((e: React.MouseEvent) => {
+    if (typeof document === "undefined") return;
+    const stack = document.elementsFromPoint(e.clientX, e.clientY);
+    const seen = new Set<string>();
+    const items: CanvasItemRef[] = [];
+    for (const el of stack) {
+      const wrap = (el as HTMLElement).closest?.(
+        "[data-canvas-item-id]",
+      ) as HTMLElement | null;
+      if (!wrap) continue;
+      const id = wrap.getAttribute("data-canvas-item-id");
+      const kind = wrap.getAttribute("data-canvas-item-kind");
+      if (!id || (kind !== "clip" && kind !== "overlay") || seen.has(id)) continue;
+      seen.add(id);
+      items.push({ id, kind });
+    }
+    if (items.length === 0) return; // empty area — leave the native menu alone
+    e.preventDefault();
+    e.stopPropagation();
+    setCanvasMenu({ x: e.clientX, y: e.clientY, items });
+  }, []);
 
   // Track container size for overlay positioning
   useEffect(() => {
@@ -204,7 +290,11 @@ export function VideoPreview() {
   const totalLayers = visibleTracks.length;
 
   return (
-    <div ref={containerRef} className="h-full w-full flex items-center justify-center bg-black relative">
+    <div
+      ref={containerRef}
+      className="h-full w-full flex items-center justify-center bg-black relative"
+      onContextMenuCapture={handleCanvasContextMenu}
+    >
       {/* Render all visible tracks in layer order — video and graphics interleaved */}
       {visibleTracks.map((track, idx) => {
         const zIndex = totalLayers - idx;
@@ -237,6 +327,8 @@ export function VideoPreview() {
                   key={overlay.id}
                   overlay={overlay}
                   currentTime={currentTime}
+                  isPlaying={isPlaying}
+                  seekVersion={seekVersion}
                   containerSize={containerSize}
                   outputWidth={outputWidth}
                   outputHeight={outputHeight}
@@ -267,6 +359,15 @@ export function VideoPreview() {
           <span className="text-zinc-500 text-sm">No clip at current position</span>
         </div>
       )}
+
+      {canvasMenu && (
+        <CanvasItemMenu
+          x={canvasMenu.x}
+          y={canvasMenu.y}
+          items={canvasMenu.items}
+          onClose={() => setCanvasMenu(null)}
+        />
+      )}
     </div>
   );
 }
@@ -294,12 +395,20 @@ function VideoTrackLayer({
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const posRef = useRef<HTMLDivElement>(null);
   const chromaProcessorRef = useRef<ReturnType<typeof createChromaKeyProcessor> | null>(null);
   const loadedClipIdRef = useRef<string | null>(null);
   const lastSeekVersionRef = useRef(seekVersion);
   const updateClip = useStore((s) => s.updateClip);
   const selectClip = useStore((s) => s.selectClip);
   const selectedClipId = useStore((s) => s.selectedClipId);
+  const pendingZoomTargetId = useStore((s) => s.pendingZoomTargetId);
+  const setPendingZoomTargetId = useStore((s) => s.setPendingZoomTargetId);
+  const updateClipZoom = useStore((s) => s.updateClipZoom);
+  const hotspotPlaceMode = useStore((s) => s.hotspotPlaceMode);
+  const addHotspot = useStore((s) => s.addHotspot);
+  const selectedHotspotId = useStore((s) => s.selectedHotspotId);
+  const setSelectedHotspotId = useStore((s) => s.setSelectedHotspotId);
 
   const videoClips = useMemo(() => {
     return track.clips.filter((c) => c.type === "video");
@@ -321,9 +430,68 @@ function VideoTrackLayer({
   const cw = activeClip?.canvasWidth ?? 100;
   const ch = activeClip?.canvasHeight ?? 100;
 
+  // Zoom-cut evaluation at the current clip-output time. activeResult.localTime
+  // is source-time (for video.currentTime); for zoom we need output-time.
+  const outT = activeClip ? currentTime - (activeClip.offset || 0) : 0;
+  const zoomState = useMemo(() => {
+    if (!activeClip) {
+      return { scale: 1, targetXPct: 50, targetYPct: 50, centerXPct: 50, centerYPct: 50 };
+    }
+    return evaluateZoomAt(clipZoomsToRegions(activeClip.zooms), outT);
+  }, [activeClip, outT]);
+  const isZoomTargeting = pendingZoomTargetId !== null && activeClip
+    ? (activeClip.zooms ?? []).some((z) => z.id === pendingZoomTargetId)
+    : false;
+  const isPlacingHotspot = !!hotspotPlaceMode?.active && !!activeClip;
+
+  // Hotspots visible at the current playhead — render as small dots on the preview.
+  const visibleHotspots = useMemo<Hotspot[]>(() => {
+    if (!activeClip || !activeClip.hotspots) return [];
+    return activeClip.hotspots.filter(
+      (h) =>
+        h.enabled !== 0 &&
+        Math.abs(h.time - outT) <= HOTSPOT_DOT_VISIBLE_WINDOW,
+    );
+  }, [activeClip, outT]);
+
+  // Click capture for "set zoom target" mode — converts a click on the
+  // posStyle div to a (x%, y%) within the clip's content rect and writes
+  // it back to the pending zoom region. With object-fit: contain the
+  // letterbox is approximate, but ≈ matches FFmpeg crop coordinates for
+  // screen recordings (source aspect ≈ project aspect).
+  const handleZoomTargetClick = useCallback(async (e: React.MouseEvent) => {
+    if (!isZoomTargeting || !pendingZoomTargetId) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const pct = getPreviewClickPct(e, posRef.current);
+    if (!pct) return;
+    await updateClipZoom(pendingZoomTargetId, { targetX: pct.x, targetY: pct.y });
+    setPendingZoomTargetId(null);
+  }, [isZoomTargeting, pendingZoomTargetId, updateClipZoom, setPendingZoomTargetId]);
+
+  // Click capture for hotspot placement — drops a hotspot at (currentTime
+  // relative to clip) with the kind currently selected in the editor panel.
+  // Stays in place mode for multi-placement (toggled off via the panel).
+  const handleHotspotPlaceClick = useCallback(async (e: React.MouseEvent) => {
+    if (!isPlacingHotspot || !activeClip || !hotspotPlaceMode) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const pct = getPreviewClickPct(e, posRef.current);
+    if (!pct) return;
+    await addHotspot(activeClip.id, {
+      time: outT,
+      targetX: pct.x,
+      targetY: pct.y,
+      kind: hotspotPlaceMode.kind,
+    });
+  }, [isPlacingHotspot, activeClip, hotspotPlaceMode, outT, addHotspot]);
+
   // Drag handler for moving video on canvas
   const handleDragStart = useCallback((e: React.MouseEvent) => {
+    if (e.button !== 0) return; // ignore right/middle click (right-click opens the layer menu)
     if (!activeClip) return;
+    if (isZoomTargeting) return; // suppress drag while picking zoom target
+    if (isPlacingHotspot) return; // suppress drag while placing hotspots
     e.stopPropagation();
     e.preventDefault();
     selectClip(activeClip.id);
@@ -357,6 +525,7 @@ function VideoTrackLayer({
 
   // Resize handler
   const handleResizeStart = useCallback((edge: string, e: React.MouseEvent) => {
+    if (e.button !== 0) return; // ignore right/middle click
     if (!activeClip) return;
     e.stopPropagation();
     e.preventDefault();
@@ -459,7 +628,9 @@ function VideoTrackLayer({
     const needsNewSource = loadedClipIdRef.current !== result.clip.id;
 
     if (needsNewSource) {
-      video.src = api.mediaUrl(result.clip.filePath);
+      // Append updatedAt so the regenerate-in-place flow forces a fresh fetch
+      // (the file was overwritten on disk; URL alone wouldn't change).
+      video.src = withVersion(api.mediaUrl(result.clip.filePath), result.clip.updatedAt);
       loadedClipIdRef.current = result.clip.id;
       video.load();
 
@@ -555,10 +726,32 @@ function VideoTrackLayer({
     top: `${cy - ch / 2}%`,
     width: `${cw}%`,
     height: `${ch}%`,
-    cursor: "grab",
+    cursor: (isZoomTargeting || isPlacingHotspot) ? "crosshair" : "grab",
     outline: isSelected ? "2px solid rgba(59,130,246,0.7)" : undefined,
     outlineOffset: 2,
+    overflow: "hidden",
   };
+
+  // Zoom transform applied to the video (and chroma canvas mirror).
+  // "Move-to-center" semantics: the target point translates to the center
+  // of the visible area as the zoom scales up, matching how Screen Studio
+  // (and our FFmpeg crop+scale) behave. With overflow:hidden on the
+  // wrapper, this gives a clean magnifying-glass result.
+  //
+  // Math: scale around the element center, then translate so the clamped
+  // window center (zoomState.centerXPct, centerYPct of source) ends up at
+  // (50%, 50%) of container. translate(%) is relative to the element's
+  // pre-transform size (= container size).
+  const zoomTransform = zoomState.scale > 1.001
+    ? (() => {
+        const dx = (50 - zoomState.centerXPct) * zoomState.scale;
+        const dy = (50 - zoomState.centerYPct) * zoomState.scale;
+        return {
+          transform: `translate(${dx}%, ${dy}%) scale(${zoomState.scale})`,
+          transformOrigin: "50% 50%",
+        } as React.CSSProperties;
+      })()
+    : null;
 
   const handleStyle = "w-2 h-2 bg-blue-500 border border-white rounded-sm absolute z-10";
 
@@ -570,24 +763,74 @@ function VideoTrackLayer({
     ? { position: "absolute", opacity: 0, pointerEvents: "none" }
     : {};
   if (cssFilter) videoBaseStyle.filter = cssFilter;
+  const videoStyle: React.CSSProperties = { ...videoBaseStyle, ...(zoomTransform ?? {}) };
+  const canvasStyle: React.CSSProperties = {
+    ...(cssFilter ? { filter: cssFilter } : {}),
+    ...(zoomTransform ?? {}),
+  };
 
   return (
     <div className="absolute inset-0 overflow-hidden" style={{ zIndex }}>
-      <div style={posStyle} onMouseDown={handleDragStart}>
+      <div
+        ref={posRef}
+        data-canvas-item-id={activeClip.id}
+        data-canvas-item-kind="clip"
+        style={posStyle}
+        onMouseDown={handleDragStart}
+        onClick={
+          isZoomTargeting ? handleZoomTargetClick :
+          isPlacingHotspot ? handleHotspotPlaceClick :
+          undefined
+        }
+      >
         <video
           ref={videoRef}
           className="w-full h-full object-contain"
-          style={videoBaseStyle}
+          style={videoStyle}
           playsInline
         />
         {hasChromaKey && (
           <canvas
             ref={canvasRef}
             className="w-full h-full object-contain"
-            style={cssFilter ? { filter: cssFilter } : undefined}
+            style={canvasStyle}
           />
         )}
         {tintStyle && <div style={tintStyle} />}
+
+        {/* Hotspot dots — visible when scrubbed within ±0.5s of a hotspot */}
+        {visibleHotspots.map((h) => {
+          const isSel = h.id === selectedHotspotId;
+          const color = HOTSPOT_COLORS[h.kind];
+          const size = isSel ? 18 : 12;
+          return (
+            <button
+              key={h.id}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setSelectedHotspotId(h.id);
+              }}
+              title={`${h.kind} @ ${h.time.toFixed(2)}s${h.label ? ` — ${h.label}` : ""}`}
+              style={{
+                position: "absolute",
+                left: `${h.targetX}%`,
+                top: `${h.targetY}%`,
+                width: size,
+                height: size,
+                marginLeft: -size / 2,
+                marginTop: -size / 2,
+                borderRadius: "50%",
+                background: color,
+                border: isSel ? "2px solid white" : "1px solid rgba(255,255,255,0.7)",
+                boxShadow: isSel ? `0 0 0 2px ${color}` : "0 0 4px rgba(0,0,0,0.6)",
+                zIndex: 5,
+                cursor: "pointer",
+                padding: 0,
+              }}
+            />
+          );
+        })}
 
         {/* Resize handles — shown when selected */}
         {isSelected && (
@@ -637,7 +880,7 @@ function AudioClipPlayer({
     const audio = audioRef.current;
     if (!audio) return;
 
-    const src = api.mediaUrl(clip.filePath);
+    const src = withVersion(api.mediaUrl(clip.filePath), clip.updatedAt);
     if (loadedSrcRef.current !== src) {
       audio.src = src;
       loadedSrcRef.current = src;
@@ -664,7 +907,7 @@ function AudioClipPlayer({
     }
 
     lastSeekRef.current = seekVersion;
-  }, [currentTime, isPlaying, seekVersion, isActive, clip.filePath, clip.volume, trackVolume, offset, trimStart, speed]);
+  }, [currentTime, isPlaying, seekVersion, isActive, clip.filePath, clip.updatedAt, clip.volume, trackVolume, offset, trimStart, speed]);
 
   return <audio ref={audioRef} preload="auto" style={{ display: "none" }} />;
 }
@@ -672,6 +915,8 @@ function AudioClipPlayer({
 function DraggableOverlay({
   overlay,
   currentTime,
+  isPlaying,
+  seekVersion,
   containerSize,
   outputWidth,
   outputHeight,
@@ -680,6 +925,8 @@ function DraggableOverlay({
 }: {
   overlay: Overlay;
   currentTime: number;
+  isPlaying: boolean;
+  seekVersion: number;
   containerSize: { width: number; height: number };
   outputWidth: number;
   outputHeight: number;
@@ -701,6 +948,7 @@ function DraggableOverlay({
     : { ...overlay, component: componentId };
 
   const handleDragStart = useCallback((e: React.MouseEvent) => {
+    if (e.button !== 0) return; // ignore right/middle click (right-click opens the layer menu)
     e.stopPropagation();
     e.preventDefault();
     selectOverlay(overlay.id);
@@ -733,6 +981,7 @@ function DraggableOverlay({
   }, [overlay.id, overlay.x, overlay.y, containerSize, updateOverlay, selectOverlay]);
 
   const handleResizeStart = useCallback((edge: string, e: React.MouseEvent) => {
+    if (e.button !== 0) return; // ignore right/middle click
     e.stopPropagation();
     e.preventDefault();
 
@@ -780,8 +1029,12 @@ function DraggableOverlay({
 
   const handleStyle = "w-2 h-2 bg-blue-500 border border-white rounded-sm absolute z-10";
 
+  const isCustomComponent = (overlay.component ?? "").startsWith("custom.");
+
   return (
     <div
+      data-canvas-item-id={overlay.id}
+      data-canvas-item-kind="overlay"
       style={{
         ...style,
         pointerEvents: "auto",
@@ -790,10 +1043,13 @@ function DraggableOverlay({
         outlineOffset: 2,
       }}
       onMouseDown={handleDragStart}
+      title={isCustomComponent ? "Right-click for layer menu (edit code)" : undefined}
     >
       <InfographicLayer
         overlay={overlayForPlayer}
         currentTime={currentTime}
+        isPlaying={isPlaying}
+        seekVersion={seekVersion}
         outputWidth={outputWidth}
         outputHeight={outputHeight}
         fps={fps}

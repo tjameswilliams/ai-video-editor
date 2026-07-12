@@ -1,5 +1,5 @@
 import { resolve } from "path";
-import { existsSync, mkdirSync } from "fs";
+import { existsSync, mkdirSync, statSync } from "fs";
 import { spawnProcess } from "./compat";
 import { getFfmpegPath } from "./config";
 import { getUploadsDir } from "./config";
@@ -52,19 +52,47 @@ export async function detectScenes(filePath: string, threshold: number = 0.3): P
 
 /**
  * Extract a single frame from a video at a specific timestamp.
+ *
+ * Uses *accurate* seek (`-i` before `-ss`) so the seek is frame-accurate
+ * regardless of keyframe layout — fast seek (`-ss` before `-i`) silently
+ * produced empty output near the end of ComfyUI-generated clips whose only
+ * keyframe is near the start. On empty output (which still happens when a
+ * container reports a duration slightly past its decodable range, as some
+ * VHS_VideoCombine outputs do), retry with progressively larger backoffs
+ * before giving up.
  */
 export async function extractFrameAtTime(
   filePath: string,
   time: number,
   outputPath: string
 ): Promise<{ success: boolean; error?: string }> {
-  return runFFmpeg([
-    "-ss", time.toString(),
-    "-i", filePath,
-    "-vframes", "1",
-    "-q:v", "2",
-    outputPath,
-  ]);
+  const tryAt = async (t: number) => {
+    const r = await runFFmpeg([
+      "-i", filePath,
+      "-ss", Math.max(0, t).toString(),
+      "-frames:v", "1",
+      "-q:v", "2",
+      outputPath,
+    ]);
+    if (!r.success) return r;
+    if (!existsSync(outputPath) || statSync(outputPath).size === 0) {
+      return { success: false, error: "ffmpeg produced no output" };
+    }
+    return { success: true };
+  };
+
+  let result = await tryAt(time);
+  if (result.success) return result;
+
+  // Retry slightly earlier — encoders sometimes report a duration that's
+  // a frame or two past the actual decodable range.
+  for (const backoff of [0.1, 0.5, 1.0]) {
+    if (time - backoff < 0) break;
+    result = await tryAt(time - backoff);
+    if (result.success) return result;
+  }
+
+  return { success: false, error: result.error || "Frame extraction produced no output" };
 }
 
 /**

@@ -2,6 +2,7 @@ import type { ToolHandler } from "../types";
 import { db, schema } from "../../db/client";
 import { eq, and, like, desc } from "drizzle-orm";
 import { searchAssetsSemantic } from "../assetEmbeddings";
+import { regenerateAsset } from "../regenerateAsset";
 
 export const assetTools: Record<string, ToolHandler> = {
   list_assets: async (args, projectId) => {
@@ -42,7 +43,7 @@ export const assetTools: Record<string, ToolHandler> = {
 
     const matches = rows.filter((a: typeof schema.assets.$inferSelect) => {
       if (type && a.type !== type) return false;
-      const searchable = [a.prompt, a.fileName, a.tags, a.workflowName, a.negativePrompt]
+      const searchable = [a.prompt, a.fileName, a.tags, a.workflowName, a.negativePrompt, a.description]
         .filter(Boolean).join(" ").toLowerCase();
       return searchable.includes(query);
     });
@@ -93,6 +94,7 @@ export const assetTools: Record<string, ToolHandler> = {
         type: asset.type,
         filePath: asset.filePath,
         fileName: asset.fileName,
+        description: asset.description ?? "",
         prompt: asset.prompt,
         negativePrompt: asset.negativePrompt,
         seed: asset.seed,
@@ -130,6 +132,32 @@ export const assetTools: Record<string, ToolHandler> = {
 
     return { success: true, result: { assetId, tags } };
   },
+
+  regenerate_asset: async (args, projectId) => {
+    const assetId = args.asset_id as string;
+    if (!assetId) return { success: false, result: "asset_id is required" };
+    const outcome = await regenerateAsset(projectId, assetId, {
+      prompt: typeof args.prompt === "string" ? args.prompt : undefined,
+      negativePrompt: typeof args.negative_prompt === "string" ? args.negative_prompt : undefined,
+      seed: typeof args.seed === "number" ? args.seed : undefined,
+      workflowId: typeof args.workflow_id === "string" ? args.workflow_id : undefined,
+      params: args.params && typeof args.params === "object" ? args.params as Record<string, unknown> : undefined,
+    });
+    if (!outcome.success || !outcome.asset) {
+      return { success: false, result: outcome.error || "Regeneration failed" };
+    }
+    return {
+      success: true,
+      result: {
+        assetId: outcome.asset.id,
+        filePath: outcome.asset.filePath,
+        prompt: outcome.asset.prompt,
+        seed: outcome.asset.seed,
+        updatedAt: outcome.asset.updatedAt,
+        message: "Asset rebuilt in place. Timeline clips and overlays referencing this file will reflect the new bytes after the next refresh.",
+      },
+    };
+  },
 };
 
 function summarizeAsset(a: typeof schema.assets.$inferSelect) {
@@ -138,6 +166,7 @@ function summarizeAsset(a: typeof schema.assets.$inferSelect) {
     type: a.type,
     filePath: a.filePath,
     fileName: a.fileName,
+    description: a.description || null,
     prompt: a.prompt ? (a.prompt.length > 100 ? a.prompt.slice(0, 100) + "..." : a.prompt) : null,
     workflowName: a.workflowName,
     generationTool: a.generationTool,

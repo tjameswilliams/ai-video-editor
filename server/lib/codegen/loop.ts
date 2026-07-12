@@ -99,15 +99,23 @@ export async function authorCustomComponent(
     //      any code came out.
     //   2. The output shape is schema-enforced: no preamble, no markdown
     //      fences, no trailing explanation.
-    let raw: string;
+    // On retries we also expose patch_component so the model can apply a
+    // surgical search/replace to the prior source instead of re-emitting
+    // the full file. Massively cheaper for typo-class fixes (e.g. wrong
+    // asset URL) and keeps the rest of the working code stable.
+    const tools = previousFailure
+      ? [SUBMIT_COMPONENT_TOOL, PATCH_COMPONENT_TOOL]
+      : [SUBMIT_COMPONENT_TOOL];
+
+    let resp: Awaited<ReturnType<typeof chatCompletion>>;
     const genT0 = Date.now();
     try {
-      const resp = await chatCompletion(
+      resp = await chatCompletion(
         [
           { role: "system", content: COMPONENT_AUTHORING_SYSTEM },
           { role: "user", content: buildAuthoringUserMessage(ctx) },
         ],
-        [SUBMIT_COMPONENT_TOOL],
+        tools,
         {
           model: authoringCfg.model,
           apiBaseUrl: authoringCfg.apiBaseUrl,
@@ -121,13 +129,21 @@ export async function authorCustomComponent(
           // tool. extractSourceFromToolCall ?? extractCodeBlock(content)
           // below handles either outcome.
           toolChoice: "auto",
+          // Local LMStudio + a thinking-heavy model (e.g. qwen3.6-27b) can
+          // go quiet for minutes between chunks when it's mid-reasoning or
+          // transitioning between thinking and tool-call emission. The
+          // default 90s idle window is too tight for that workload and
+          // frequently kills still-alive streams; 4 minutes gives the
+          // local model room to breathe without letting truly-dead
+          // connections hang the codegen loop for too long.
+          idleTimeoutMs: 240_000,
         },
       );
-      raw = extractSourceFromToolCall(resp) ?? resp?.choices?.[0]?.message?.content ?? "";
       const elapsed = Date.now() - genT0;
-      const usedToolCall = extractSourceFromToolCall(resp) !== null;
+      const usedToolCall = resp?.choices?.[0]?.message?.tool_calls?.[0]?.function?.name ?? null;
+      const rawLen = resp?.choices?.[0]?.message?.content?.length ?? 0;
       console.log(
-        `[codegen] attempt ${i} generate ok in ${elapsed}ms content=${raw.length}ch via=${usedToolCall ? "tool_call" : "content"}`,
+        `[codegen] attempt ${i} generate ok in ${elapsed}ms content=${rawLen}ch via=${usedToolCall ?? "content"}`,
       );
     } catch (err) {
       const ms = Date.now() - genT0;
@@ -143,12 +159,55 @@ export async function authorCustomComponent(
       return { ok: false, attempts, lastErrors: [(err as Error).message] };
     }
 
-    const source = extractCodeBlock(raw);
-    if (!source) {
-      const errors = ["model returned no code"];
-      attempts.push({ attempt: i, stage: "generate", ok: false, errors });
-      previousFailure = { source: raw, errors };
-      continue;
+    // Decide whether the model called submit_component, patch_component, or
+    // fell back to a fenced code block in plain content.
+    const action = extractAuthoringAction(resp);
+    let source: string | null = null;
+
+    if (action?.kind === "submit") {
+      source = action.source;
+    } else if (action?.kind === "patch") {
+      if (!previousFailure) {
+        const errors = ["patch_component called on first attempt with no prior source"];
+        attempts.push({ attempt: i, stage: "generate", ok: false, errors });
+        previousFailure = { source: "", errors };
+        continue;
+      }
+      const prev = previousFailure.source;
+      if (!prev.includes(action.search)) {
+        const errors = [
+          `patch_component: search string not found in previous source (be exact — copy from the snippet above)`,
+        ];
+        console.warn(`[codegen] attempt ${i} patch FAIL — search not found`);
+        attempts.push({ attempt: i, stage: "generate", ok: false, source: prev, errors });
+        previousFailure = { source: prev, errors };
+        continue;
+      }
+      const occurrences = prev.split(action.search).length - 1;
+      if (occurrences > 1) {
+        const errors = [
+          `patch_component: search matches ${occurrences} times; widen it with surrounding context until unique`,
+        ];
+        console.warn(`[codegen] attempt ${i} patch FAIL — search ambiguous (${occurrences}×)`);
+        attempts.push({ attempt: i, stage: "generate", ok: false, source: prev, errors });
+        previousFailure = { source: prev, errors };
+        continue;
+      }
+      source = prev.replace(action.search, action.replace);
+      console.log(
+        `[codegen] attempt ${i} patch applied: -${action.search.length}ch +${action.replace.length}ch (Δ=${source.length - prev.length})`,
+      );
+    } else {
+      // Fall back: model emitted plain content (some providers don't honor
+      // tool_choice strictly). Try to peel a fenced ```tsx block.
+      const raw = resp?.choices?.[0]?.message?.content ?? "";
+      source = extractCodeBlock(raw);
+      if (!source) {
+        const errors = ["model returned no code (no submit_component, no patch_component, no fenced block)"];
+        attempts.push({ attempt: i, stage: "generate", ok: false, errors });
+        previousFailure = { source: raw, errors };
+        continue;
+      }
     }
 
     // --- validate --------------------------------------------------
@@ -346,22 +405,71 @@ const SUBMIT_COMPONENT_TOOL = {
 };
 
 /**
- * Pull the `source` argument out of a forced `submit_component` tool call.
- * Returns null when the model emitted plain content instead (which can
- * happen on providers that don't strictly honor `tool_choice`), so callers
- * can fall through to the old extract-code-block path.
+ * Retry-only tool: apply a single search/replace to the previous attempt's
+ * source instead of re-emitting the whole file. The orchestrator gives this
+ * to the model only when there is a `previousFailure` to patch against.
+ *
+ * Cheaper, lower-risk, and forces the model to actually look at what broke
+ * — it can't just regenerate from the brief and hope a different
+ * hallucination lands.
  */
-function extractSourceFromToolCall(
+const PATCH_COMPONENT_TOOL = {
+  type: "function" as const,
+  function: {
+    name: "patch_component",
+    description:
+      "Apply a single search-and-replace to the previous attempt's TSX source. " +
+      "Use this on retries when the previous source was almost right and only a small portion needs to change " +
+      "(e.g. a wrong asset URL, a typo, a swapped color). " +
+      "The `search` string must appear EXACTLY ONCE in the previous source — copy it verbatim including whitespace. " +
+      "Prefer this over submit_component when the fix is local; it preserves everything else and uses far fewer tokens.",
+    parameters: {
+      type: "object",
+      properties: {
+        search: {
+          type: "string",
+          description:
+            "Exact substring from the previous source. Must match exactly once — widen with surrounding context if your candidate would match multiple times.",
+        },
+        replace: {
+          type: "string",
+          description: "Replacement text. May be empty to delete.",
+        },
+      },
+      required: ["search", "replace"],
+    },
+  },
+};
+
+type AuthoringAction =
+  | { kind: "submit"; source: string }
+  | { kind: "patch"; search: string; replace: string };
+
+/**
+ * Resolve the model's response into one of: submit_component (full source),
+ * patch_component (search/replace), or null (fall through to plain content).
+ */
+function extractAuthoringAction(
   resp: { choices?: Array<{ message?: { tool_calls?: Array<{ function?: { name?: string; arguments?: string } }> } }> } | undefined,
-): string | null {
+): AuthoringAction | null {
   const call = resp?.choices?.[0]?.message?.tool_calls?.[0];
-  if (!call || call.function?.name !== "submit_component") return null;
-  const raw = call.function?.arguments ?? "";
+  if (!call?.function) return null;
+  const name = call.function.name;
+  let args: Record<string, unknown> = {};
   try {
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.source === "string") return parsed.source;
+    args = JSON.parse(call.function.arguments ?? "{}");
   } catch {
-    // Malformed JSON — let the caller fall back to content extraction.
+    return null;
+  }
+  if (name === "submit_component" && typeof args.source === "string") {
+    return { kind: "submit", source: args.source };
+  }
+  if (
+    name === "patch_component" &&
+    typeof args.search === "string" &&
+    typeof args.replace === "string"
+  ) {
+    return { kind: "patch", search: args.search, replace: args.replace };
   }
   return null;
 }

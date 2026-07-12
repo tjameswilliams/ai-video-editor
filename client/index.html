@@ -5,6 +5,24 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <title>AI Video Editor</title>
+    <!--
+      Importmap for dynamically-imported custom Remotion components.
+      The bridges in /_modules/ re-export from globalThis.__APP_BRIDGES__,
+      which client/src/main.tsx populates from the main bundle's already-
+      loaded React/Remotion. Lets the editor canvas play newly-authored
+      components live without rebuilding the client.
+      Only intercepts unbundled imports — the main bundle's React etc are
+      already resolved by Vite at build time and are unaffected.
+    -->
+    <script type="importmap">
+    {
+      "imports": {
+        "react": "/_modules/react.mjs",
+        "react/jsx-runtime": "/_modules/react-jsx-runtime.mjs",
+        "remotion": "/_modules/remotion.mjs"
+      }
+    }
+    </script>
   </head>
   <body class="bg-zinc-950 text-zinc-100">
     <div id="root"></div>

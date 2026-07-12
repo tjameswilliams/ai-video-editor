@@ -20,8 +20,21 @@ async function getSTTConfig(): Promise<STTConfig> {
   return {
     apiBaseUrl: map.sttApiBaseUrl || "https://api.openai.com/v1",
     apiKey: map.sttApiKey || map.apiKey || "",
-    model: map.sttModel || "gpt-4o-transcribe-diarize",
+    // whisper-1 is the only OpenAI model that returns per-word timestamps
+    // (verbose_json + timestamp_granularities=word), which kinetic captions
+    // need to lock onto each spoken word. gpt-4o-transcribe-diarize adds
+    // speaker labels but only segment-level timing — switch to it explicitly
+    // if you need diarization and can accept looser caption sync.
+    model: map.sttModel || "whisper-1",
   };
+}
+
+export interface WordTiming {
+  /** source-file seconds */
+  start: number;
+  /** source-file seconds */
+  end: number;
+  text: string;
 }
 
 export interface TranscriptionSegment {
@@ -30,6 +43,8 @@ export interface TranscriptionSegment {
   text: string;
   confidence: number;
   speaker?: string;
+  /** Per-word timings within this segment, in source-file seconds. */
+  words?: WordTiming[];
 }
 
 async function prepareAudioForSTT(filePath: string): Promise<{ fileToSend: string; tempFile: string | null }> {
@@ -130,10 +145,20 @@ async function transcribeChunk(
     formData.append("model", config.model);
 
     if (isDiarizeModel(config.model)) {
+      // NOTE: OpenAI's gpt-4o-transcribe-diarize supports ONLY json/text/
+      // diarized_json and explicitly rejects timestamp_granularities[] — it
+      // returns speaker segments, never word-level timing. So we do NOT request
+      // word granularity here (it would 400). Word-accurate captions require a
+      // word-capable model like whisper-1 (the verbose_json branch below).
+      // We still parse per-segment words if a compatible endpoint returns them.
       formData.append("response_format", "diarized_json");
       formData.append("chunking_strategy", "auto");
     } else {
       formData.append("response_format", "verbose_json");
+      // Word-level granularity is what lets kinetic captions lock onto each
+      // spoken word instead of being spaced evenly across the segment.
+      // Supported by whisper-1; other gpt-4o-* models only return segments.
+      formData.append("timestamp_granularities[]", "word");
       formData.append("timestamp_granularities[]", "segment");
     }
 
@@ -200,6 +225,11 @@ async function transcribeInChunks(
           ...seg,
           start: seg.start + chunk.startOffset,
           end: seg.end + chunk.startOffset,
+          words: seg.words?.map((w) => ({
+            ...w,
+            start: w.start + chunk.startOffset,
+            end: w.end + chunk.startOffset,
+          })),
         });
       }
     }
@@ -255,26 +285,76 @@ export async function transcribeAudio(
   return transcribeChunk(filePath, config, language);
 }
 
+/**
+ * Normalize a provider word object ({word|punctuated_word|text, start, end})
+ * into a WordTiming in seconds. Returns null if it lacks usable timing.
+ */
+function normalizeWord(w: Record<string, unknown>, msTimes = false): WordTiming | null {
+  const text = String((w.punctuated_word ?? w.word ?? w.text ?? "")).trim();
+  const rawStart = w.start as number | undefined;
+  const rawEnd = w.end as number | undefined;
+  if (text.length === 0 || rawStart == null || rawEnd == null) return null;
+  const scale = msTimes ? 1 / 1000 : 1;
+  return { text, start: rawStart * scale, end: rawEnd * scale };
+}
+
+/**
+ * Attach a flat word list to segments by time-containment (word midpoint falls
+ * within [seg.start, seg.end]). Used when a provider returns top-level words
+ * separate from segments (e.g. OpenAI verbose_json with word granularity).
+ */
+function attachWordsToSegments(
+  segments: TranscriptionSegment[],
+  words: WordTiming[],
+): void {
+  if (words.length === 0) return;
+  for (const seg of segments) {
+    const inSeg = words.filter((w) => {
+      const mid = (w.start + w.end) / 2;
+      return mid >= seg.start - 0.001 && mid <= seg.end + 0.001;
+    });
+    if (inSeg.length > 0) seg.words = inSeg;
+  }
+}
+
+function extractTopLevelWords(data: Record<string, unknown>): WordTiming[] {
+  if (!Array.isArray(data.words)) return [];
+  return (data.words as Array<Record<string, unknown>>)
+    .map((w) => normalizeWord(w))
+    .filter((w): w is WordTiming => w !== null);
+}
+
 function parseTranscriptionResponse(data: Record<string, unknown>): TranscriptionSegment[] {
+  const topLevelWords = extractTopLevelWords(data);
+
   if (data.segments && Array.isArray(data.segments)) {
     const segments = data.segments as Array<Record<string, unknown>>;
-    if (segments.length > 0 && "speaker" in segments[0]) {
-      return segments.map((seg) => ({
+    const mapSeg = (seg: Record<string, unknown>, diarized: boolean): TranscriptionSegment => {
+      // Prefer per-segment words if the provider nests them there.
+      const segWords = Array.isArray(seg.words)
+        ? (seg.words as Array<Record<string, unknown>>)
+            .map((w) => normalizeWord(w))
+            .filter((w): w is WordTiming => w !== null)
+        : undefined;
+      return {
         start: seg.start as number,
         end: seg.end as number,
         text: (seg.text as string || "").trim(),
-        confidence: 0.95,
+        confidence: diarized ? 0.95 : (seg.avg_logprob ? Math.exp(seg.avg_logprob as number) : 0.9),
         speaker: seg.speaker != null ? String(seg.speaker) : undefined,
-      }));
-    }
+        words: segWords && segWords.length > 0 ? segWords : undefined,
+      };
+    };
 
-    return segments.map((seg) => ({
-      start: seg.start as number,
-      end: seg.end as number,
-      text: (seg.text as string || "").trim(),
-      confidence: seg.avg_logprob ? Math.exp(seg.avg_logprob as number) : 0.9,
-      speaker: seg.speaker != null ? String(seg.speaker) : undefined,
-    }));
+    const diarized = segments.length > 0 && "speaker" in segments[0];
+    const result = segments.map((seg) => mapSeg(seg, diarized));
+
+    // If words came separately (top-level), distribute them into segments.
+    const anySegWords = result.some((s) => s.words && s.words.length > 0);
+    if (!anySegWords && topLevelWords.length > 0) {
+      attachWordsToSegments(result, topLevelWords);
+    }
+    return result;
   }
 
   const results = data.results as Record<string, unknown> | undefined;
@@ -287,13 +367,21 @@ function parseTranscriptionResponse(data: Record<string, unknown>): Transcriptio
   }
 
   if (data.utterances && Array.isArray(data.utterances)) {
-    return (data.utterances as Array<Record<string, unknown>>).map((utt) => ({
-      start: (utt.start as number) / 1000,
-      end: (utt.end as number) / 1000,
-      text: (utt.text as string || "").trim(),
-      confidence: (utt.confidence as number) ?? 0.9,
-      speaker: utt.speaker != null ? String(utt.speaker) : undefined,
-    }));
+    return (data.utterances as Array<Record<string, unknown>>).map((utt) => {
+      const words = Array.isArray(utt.words)
+        ? (utt.words as Array<Record<string, unknown>>)
+            .map((w) => normalizeWord(w, true))
+            .filter((w): w is WordTiming => w !== null)
+        : undefined;
+      return {
+        start: (utt.start as number) / 1000,
+        end: (utt.end as number) / 1000,
+        text: (utt.text as string || "").trim(),
+        confidence: (utt.confidence as number) ?? 0.9,
+        speaker: utt.speaker != null ? String(utt.speaker) : undefined,
+        words: words && words.length > 0 ? words : undefined,
+      };
+    });
   }
 
   return [{
@@ -311,7 +399,22 @@ function wordsToSegments(words: Array<Record<string, unknown>>): TranscriptionSe
   let currentSpeaker = words[0].speaker as number | undefined;
   let segStart = (words[0].start as number) ?? 0;
   let segWords: string[] = [];
+  let segTimings: WordTiming[] = [];
   let segConfidence: number[] = [];
+
+  const flush = (endTime: number) => {
+    if (segWords.length === 0) return;
+    segments.push({
+      start: segStart,
+      end: endTime,
+      text: segWords.join(" ").trim(),
+      confidence: segConfidence.length > 0
+        ? segConfidence.reduce((a, b) => a + b, 0) / segConfidence.length
+        : 0.9,
+      speaker: currentSpeaker != null ? String(currentSpeaker) : undefined,
+      words: segTimings.length > 0 ? segTimings : undefined,
+    });
+  };
 
   for (let i = 0; i < words.length; i++) {
     const word = words[i];
@@ -319,35 +422,21 @@ function wordsToSegments(words: Array<Record<string, unknown>>): TranscriptionSe
     const wordText = (word.punctuated_word || word.word) as string || "";
 
     if (speaker !== currentSpeaker && segWords.length > 0) {
-      segments.push({
-        start: segStart,
-        end: (words[i - 1]?.end as number) ?? segStart,
-        text: segWords.join(" ").trim(),
-        confidence: segConfidence.reduce((a, b) => a + b, 0) / segConfidence.length,
-        speaker: currentSpeaker != null ? String(currentSpeaker) : undefined,
-      });
+      flush((words[i - 1]?.end as number) ?? segStart);
       segStart = (word.start as number) ?? 0;
       segWords = [];
+      segTimings = [];
       segConfidence = [];
       currentSpeaker = speaker;
     }
 
     segWords.push(wordText);
+    const timing = normalizeWord(word);
+    if (timing) segTimings.push(timing);
     if (word.confidence != null) segConfidence.push(word.confidence as number);
   }
 
-  if (segWords.length > 0) {
-    const lastWord = words[words.length - 1];
-    segments.push({
-      start: segStart,
-      end: (lastWord.end as number) ?? segStart,
-      text: segWords.join(" ").trim(),
-      confidence: segConfidence.length > 0
-        ? segConfidence.reduce((a, b) => a + b, 0) / segConfidence.length
-        : 0.9,
-      speaker: currentSpeaker != null ? String(currentSpeaker) : undefined,
-    });
-  }
+  flush((words[words.length - 1]?.end as number) ?? segStart);
 
   return segments;
 }

@@ -9,6 +9,8 @@ import { createSelectionSlice, type SelectionSlice } from "./selectionSlice";
 import { createOverlaySlice, type OverlaySlice } from "./overlaySlice";
 import { createFolderSlice, type FolderSlice } from "./folderSlice";
 import { createAssetSlice, type AssetSlice } from "./assetSlice";
+import { createStyleguideSlice, type StyleguideSlice } from "./styleguideSlice";
+import { createRemotionEditorSlice, type RemotionEditorSlice } from "./remotionEditorSlice";
 import type { Marker, ComfyWorkflowSummary } from "../types";
 
 interface WorkflowSlice {
@@ -32,6 +34,8 @@ interface SettingsSlice {
   updateSettings: (data: Record<string, string>) => Promise<void>;
   showSettings: boolean;
   setShowSettings: (v: boolean) => void;
+  showProjectSettings: boolean;
+  setShowProjectSettings: (v: boolean) => void;
 }
 
 interface MarkerSlice {
@@ -51,6 +55,8 @@ export type AppState =
   & OverlaySlice
   & FolderSlice
   & AssetSlice
+  & StyleguideSlice
+  & RemotionEditorSlice
   & UndoSlice
   & SettingsSlice
   & MarkerSlice
@@ -68,6 +74,8 @@ export const useStore = create<AppState>((...a) => {
     ...createOverlaySlice(...a),
     ...createFolderSlice(...a),
     ...createAssetSlice(...a),
+    ...createStyleguideSlice(...a),
+    ...createRemotionEditorSlice(...a),
 
     // Undo/Redo
     canUndo: false,
@@ -111,6 +119,8 @@ export const useStore = create<AppState>((...a) => {
     },
     showSettings: false,
     setShowSettings: (v) => set({ showSettings: v }),
+    showProjectSettings: false,
+    setShowProjectSettings: (v) => set({ showProjectSettings: v }),
 
     // Workflows
     workflows: [],

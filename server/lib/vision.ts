@@ -1,6 +1,7 @@
 import { readFileSync } from "fs";
 import { chatCompletion } from "./llm";
 import { db, schema } from "../db/client";
+import { eq } from "drizzle-orm";
 
 export async function getVisionConfig(): Promise<{ model: string; apiBaseUrl?: string; apiKey?: string }> {
   const rows = await db.select().from(schema.settings);
@@ -171,12 +172,82 @@ export async function locateInFrame(
 }
 
 /**
+ * In-flight + completed description cache, keyed by stored filename
+ * (the UUID.ext name on disk under uploads/, not the user's display name).
+ *
+ * The chat flow used to call describeImage synchronously inside the streaming
+ * request, blocking the user until vision finished. The client now fires a
+ * describe call as soon as an image is attached, so by the time the user hits
+ * send the description is usually already done — or at least already in
+ * flight, which this cache shares so we never describe the same upload twice.
+ *
+ * Lifetime is the process: descriptions are short strings and we don't expect
+ * an Electron session to attach enough images to matter. Restart wipes it.
+ */
+const descriptionCache = new Map<string, Promise<string>>();
+
+export function getCachedImageDescription(storedFilename: string): Promise<string> | undefined {
+  return descriptionCache.get(storedFilename);
+}
+
+/**
+ * Replace the cached description for a stored filename with a known-good
+ * value. Used by the regenerate endpoint so a subsequent chat read hits the
+ * fresh description instead of the stale one.
+ */
+export function setCachedImageDescription(storedFilename: string, description: string): void {
+  descriptionCache.set(storedFilename, Promise.resolve(description));
+}
+
+export function describeImageCached(
+  filePath: string,
+  storedFilename: string,
+  displayName: string,
+): Promise<string> {
+  const existing = descriptionCache.get(storedFilename);
+  if (existing) return existing;
+  const p = (async () => {
+    // If an asset row for this upload already has a description (prior run
+    // described it before the process restarted, or the user manually edited
+    // it), reuse that and skip the vision round-trip entirely.
+    const existingRow = await db
+      .select({ id: schema.assets.id, description: schema.assets.description })
+      .from(schema.assets)
+      .where(eq(schema.assets.filePath, storedFilename))
+      .limit(1);
+    const stored = existingRow[0]?.description?.trim();
+    if (stored) return stored;
+
+    const description = await describeImage(filePath, displayName);
+    if (existingRow[0]?.id && description) {
+      await db
+        .update(schema.assets)
+        .set({ description, updatedAt: new Date().toISOString() })
+        .where(eq(schema.assets.id, existingRow[0].id));
+    }
+    return description;
+  })().catch((err) => {
+    // Drop failures so a transient vision-server hiccup doesn't permanently
+    // poison the cache for this upload.
+    descriptionCache.delete(storedFilename);
+    throw err;
+  });
+  descriptionCache.set(storedFilename, p);
+  return p;
+}
+
+/**
  * Describe an uploaded image for chat context.
  * Returns a text description the main LLM can use even without vision.
+ *
+ * `customPrompt` lets the caller steer the describe — e.g. "focus on the
+ * colors only" or "list every object in the scene". When omitted, falls back
+ * to the generic 2-3 sentence summary used by the auto-describe-on-upload path.
  */
 export async function describeImage(
   filePath: string,
   fileName: string,
+  customPrompt?: string,
 ): Promise<string> {
   const visionConfig = await getVisionConfig();
   const imageBuffer = readFileSync(filePath);
@@ -185,16 +256,19 @@ export async function describeImage(
   const mimeType = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
   const dataUrl = `data:${mimeType};base64,${base64}`;
 
+  const trimmedPrompt = customPrompt?.trim();
+  const systemContent = trimmedPrompt
+    ? "You are a vision assistant. Follow the user's instruction about this image precisely. Be specific and factual."
+    : "Describe this image concisely in 2-3 sentences. Focus on: subject, setting, colors, composition, notable details. Be specific and factual.";
+  const userText = trimmedPrompt || `Describe this image ("${fileName}").`;
+
   const result = await chatCompletion([
-    {
-      role: "system",
-      content: "Describe this image concisely in 2-3 sentences. Focus on: subject, setting, colors, composition, notable details. Be specific and factual.",
-    },
+    { role: "system", content: systemContent },
     {
       role: "user",
       content: [
         { type: "image_url", image_url: { url: dataUrl } },
-        { type: "text", text: `Describe this image ("${fileName}").` },
+        { type: "text", text: userText },
       ],
     },
   ], undefined, visionConfig);

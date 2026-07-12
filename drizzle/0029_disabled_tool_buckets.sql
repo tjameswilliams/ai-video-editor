@@ -1,0 +1,1 @@
+ALTER TABLE `projects` ADD `disabled_tool_buckets` text DEFAULT '[]' NOT NULL;

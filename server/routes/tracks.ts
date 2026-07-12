@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { db, schema } from "../db/client";
 import { eq, asc } from "drizzle-orm";
 import { newId } from "../lib/nanoid";
-import { getMediaInfo, getFilePath, generateWaveformData, computeEffectiveDuration } from "../lib/video";
+import { getMediaInfoForUpload, getFilePath, generateWaveformData, computeEffectiveDuration } from "../lib/video";
 import { generateThumbnails } from "../lib/thumbnails";
 import { resolve } from "path";
 import { getUploadsDir } from "../lib/config";
@@ -23,15 +23,33 @@ app.get("/projects/:projectId/tracks", async (c) => {
     const clips = await db.select().from(schema.clips)
       .where(eq(schema.clips.trackId, track.id))
       .orderBy(asc(schema.clips.offset));
+    const clipsWithZooms = await Promise.all(clips.map(async (clip: typeof schema.clips.$inferSelect) => {
+      if (clip.type !== "video") {
+        return {
+          ...clip,
+          zooms: [] as Array<typeof schema.clipZooms.$inferSelect>,
+          hotspots: [] as Array<typeof schema.hotspots.$inferSelect>,
+        };
+      }
+      const [zooms, hotspots] = await Promise.all([
+        db.select().from(schema.clipZooms)
+          .where(eq(schema.clipZooms.clipId, clip.id))
+          .orderBy(asc(schema.clipZooms.startTime)),
+        db.select().from(schema.hotspots)
+          .where(eq(schema.hotspots.clipId, clip.id))
+          .orderBy(asc(schema.hotspots.time)),
+      ]);
+      return { ...clip, zooms, hotspots };
+    }));
     const trackTransitions = await db.select().from(schema.transitions)
       .where(eq(schema.transitions.trackId, track.id));
     if (track.type === "graphics") {
       const overlays = await db.select().from(schema.overlays)
         .where(eq(schema.overlays.trackId, track.id))
         .orderBy(asc(schema.overlays.startTime));
-      result.push({ ...track, clips, overlays, transitions: trackTransitions });
+      result.push({ ...track, clips: clipsWithZooms, overlays, transitions: trackTransitions });
     } else {
-      result.push({ ...track, clips, overlays: [], transitions: trackTransitions });
+      result.push({ ...track, clips: clipsWithZooms, overlays: [], transitions: trackTransitions });
     }
   }
   return c.json(result);
@@ -56,7 +74,7 @@ app.post("/projects/:projectId/tracks/upload", async (c) => {
   const arrayBuffer = await file.arrayBuffer();
   await writeFile(filePath, Buffer.from(arrayBuffer));
 
-  const info = await getMediaInfo(filePath);
+  const info = await getMediaInfoForUpload(filePath);
   const now = new Date().toISOString();
   const trackType = info.hasVideo ? "video" : "audio";
 
@@ -167,7 +185,7 @@ app.post("/tracks/:trackId/clips/upload", async (c) => {
   const arrayBuffer = await file.arrayBuffer();
   await writeFile(filePath, Buffer.from(arrayBuffer));
 
-  const info = await getMediaInfo(filePath);
+  const info = await getMediaInfoForUpload(filePath);
   const now = new Date().toISOString();
 
   // Compute offset: place after the last clip on the track

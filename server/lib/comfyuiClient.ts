@@ -67,6 +67,88 @@ const TTS_NODE_TYPES = new Set([
   "VibeVoiceSingleSpeakerNode", "VibeVoiceMultiSpeakerNode",
 ]);
 
+// String-primitive node types a workflow author may expose as the editable
+// prompt entry. Some authors wire their CLIPTextEncode `text` input to one of
+// these and rename the node "Prompt" so the user can edit it in one place;
+// when the prompt is *not* wired through, only the title gives away intent.
+const USER_PROMPT_PRIMITIVE_TYPES = new Set([
+  "PrimitiveStringMultiline", "PrimitiveString",
+  "StringConstantMultiline", "String", "StringFunction",
+]);
+
+// Match titles the workflow author uses to mark the editable user prompt.
+// Accepts "Prompt", "User Prompt", "Positive Prompt", "Main Prompt" — but
+// not "Negative Prompt", which we never want to overwrite.
+const USER_PROMPT_TITLE_RE = /^\s*(?:user|positive|main)?\s*prompt\s*$/i;
+
+// Titles workflow authors give to the duration / frame-rate primitives that
+// feed a ComfyMathExpression producing the latent frame count. Compared
+// case-insensitively after trimming.
+const DURATION_TITLES = new Set([
+  "duration", "length", "seconds", "video duration", "clip duration",
+]);
+const FRAME_RATE_TITLES = new Set([
+  "frame rate", "framerate", "fps", "frames per second",
+]);
+
+/**
+ * Parse a ComfyMathExpression of the form `a*b`, `a*b+N`, or `a*b-N` and
+ * return the additive offset (so `frames = duration * fps + offset`). Returns
+ * null for any expression we don't recognize — the caller falls back to
+ * leaving frames unchanged rather than guessing.
+ */
+function parseFrameMathExpression(expr: string): { offset: number } | null {
+  const stripped = expr.replace(/\s+/g, "");
+  const m = stripped.match(/^a\*b([+-]\d+)?$/);
+  if (!m) return null;
+  return { offset: m[1] ? parseInt(m[1], 10) : 0 };
+}
+
+/**
+ * Given a ComfyMathExpression node id, find which referenced primitive carries
+ * the duration value and which carries the frame rate, identified by their
+ * `_meta.title` (the convention workflow authors use to label these knobs).
+ * Returns the current values plus the duration node id so callers can either
+ * read the resolved frame count or write a new one back.
+ */
+function resolveMathChain(
+  wf: Record<string, any>,
+  mathNodeId: string,
+): {
+  durationNodeId: string | null;
+  durationValue: number | null;
+  durationKind: "float" | "int";
+  fps: number | null;
+  offset: number;
+} | null {
+  const math = wf[mathNodeId];
+  if (!math?.inputs || typeof math.inputs.expression !== "string") return null;
+  const parsed = parseFrameMathExpression(math.inputs.expression);
+  if (!parsed) return null;
+
+  let durationNodeId: string | null = null;
+  let durationValue: number | null = null;
+  let durationKind: "float" | "int" = "float";
+  let fps: number | null = null;
+
+  for (const [, val] of Object.entries(math.inputs)) {
+    if (!Array.isArray(val) || typeof val[0] !== "string") continue;
+    const ref = wf[val[0]];
+    const title = String(ref?._meta?.title || "").toLowerCase().trim();
+    if (!title) continue;
+    if (DURATION_TITLES.has(title)) {
+      durationNodeId = val[0];
+      durationKind = ref.class_type === "PrimitiveInt" ? "int" : "float";
+      if (typeof ref.inputs?.value === "number") durationValue = ref.inputs.value;
+    } else if (FRAME_RATE_TITLES.has(title)) {
+      if (typeof ref.inputs?.value === "number") fps = ref.inputs.value;
+    }
+  }
+
+  if (!durationNodeId || fps === null) return null;
+  return { durationNodeId, durationValue, durationKind, fps, offset: parsed.offset };
+}
+
 const VOICE_INPUT_NODE_TYPES = new Set([
   "LoadAudio",
 ]);
@@ -130,7 +212,8 @@ export interface WorkflowAnalysis {
   imageInputNodeId: string | null;
   audioInputNodeId: string | null;
   voiceInputNodeId: string | null;
-  suggestedType: "t2v" | "i2v" | "t2i" | "i2i" | "t2m" | "tts" | "ia2v";
+  suggestedType: "t2v" | "i2v" | "t2i" | "i2i" | "t2m" | "tts" | "ia2v" | "fflf";
+  endImageInputNodeId: string | null;
   width: number | null;
   height: number | null;
   cfg: number | null;
@@ -143,6 +226,7 @@ export function analyzeWorkflow(workflowJson: string): WorkflowAnalysis {
   let promptNodeId: string | null = null;
   let outputNodeId: string | null = null;
   let imageInputNodeId: string | null = null;
+  let endImageInputNodeId: string | null = null;
   let width: number | null = null;
   let height: number | null = null;
   let cfg: number | null = null;
@@ -155,11 +239,40 @@ export function analyzeWorkflow(workflowJson: string): WorkflowAnalysis {
   let hasAudioOutput = false;
   let hasAudioPromptNode = false;
   let hasTTSNode = false;
+  // Track every image-input node we encounter so FFLF workflows (which carry
+  // two LoadImage nodes — one for the first frame, one for the last) can be
+  // classified by node count rather than by node-title heuristics.
+  const imageInputNodeIds: string[] = [];
 
-  let workflow: Record<string, { class_type?: string; inputs?: Record<string, unknown> }>;
+  let workflow: Record<string, {
+    class_type?: string;
+    inputs?: Record<string, unknown>;
+    _meta?: { title?: string };
+  }>;
   try { workflow = JSON.parse(workflowJson); } catch {
-    return { promptNodeId, outputNodeId, imageInputNodeId, audioInputNodeId, voiceInputNodeId, suggestedType: "t2i", width, height, cfg, frames, details: ["Invalid JSON"] };
+    return { promptNodeId, outputNodeId, imageInputNodeId, endImageInputNodeId, audioInputNodeId, voiceInputNodeId, suggestedType: "t2i", width, height, cfg, frames, details: ["Invalid JSON"] };
   }
+
+  // Highest-priority prompt signal: a string-primitive node whose title the
+  // author set to "Prompt" (or "User Prompt", "Positive Prompt", etc.). When
+  // present, these are the workflow's intended user-facing prompt slot — the
+  // CLIPTextEncode `text` inputs are usually hardcoded scaffolding the author
+  // doesn't expect callers to edit, so we want to inject the user's prompt
+  // here even when the primitive isn't wired into a CLIP encoder in the JSON
+  // (orphaned-but-titled primitives are a common ComfyUI authoring pattern).
+  for (const [nodeId, node] of Object.entries(workflow)) {
+    if (!node.class_type || !USER_PROMPT_PRIMITIVE_TYPES.has(node.class_type)) continue;
+    const title = node._meta?.title;
+    if (typeof title !== "string" || !USER_PROMPT_TITLE_RE.test(title)) continue;
+    promptNodeId = nodeId;
+    details.push(`Prompt (user-titled primitive "${title}"): ${node.class_type} (node ${nodeId})`);
+    break;
+  }
+
+  // Collect CFG values across all sampler/guider nodes so we can detect
+  // multi-stage pipelines (base + refiner, etc.) and avoid auto-populating
+  // a single defaultCfg that would later clobber per-stage values.
+  const cfgValues: number[] = [];
 
   // First pass: trace connections to identify which prompt nodes feed into "positive" vs "negative" inputs.
   // This prevents picking the negative prompt node when multiple CLIPTextEncode nodes exist.
@@ -234,13 +347,15 @@ export function analyzeWorkflow(workflowJson: string): WorkflowAnalysis {
     // Image input nodes
     if (IMAGE_INPUT_NODE_TYPES.has(node.class_type)) {
       if (!imageInputNodeId) imageInputNodeId = nodeId;
+      else if (!endImageInputNodeId) endImageInputNodeId = nodeId;
+      imageInputNodeIds.push(nodeId);
       hasImageInput = true;
       details.push(`Image input: ${node.class_type} (node ${nodeId})`);
     }
 
-    // Sampler / CFGGuider → CFG
+    // Sampler / CFGGuider → CFG. Collect all values; resolve after the loop.
     if (CFG_NODE_TYPES.has(node.class_type) && node.inputs && typeof node.inputs.cfg === "number") {
-      cfg = node.inputs.cfg as number;
+      cfgValues.push(node.inputs.cfg as number);
     }
 
     // Latent image → resolution
@@ -258,8 +373,23 @@ export function analyzeWorkflow(workflowJson: string): WorkflowAnalysis {
     details.push(`Prompt (from connection trace): node ${promptNodeId}`);
   }
 
+  // Resolve CFG. A defaultCfg is only safe when every sampler in the workflow
+  // already uses the same value; otherwise `overrideSamplerParams` would force
+  // every stage to a single cfg and break multi-stage pipelines (e.g. CHROMA
+  // base at cfg=4 + ZIT refiner at cfg=1). Leave null in that case.
+  if (cfgValues.length === 1) {
+    cfg = cfgValues[0];
+  } else if (cfgValues.length > 1) {
+    const unique = Array.from(new Set(cfgValues));
+    if (unique.length === 1) {
+      cfg = unique[0];
+    } else {
+      details.push(`Multi-sampler workflow with differing CFG values [${cfgValues.join(", ")}] — leaving defaultCfg unset`);
+    }
+  }
+
   // Detect frames
-  for (const [nodeId, node] of Object.entries(workflow)) {
+  for (const [, node] of Object.entries(workflow)) {
     if (!node.inputs) continue;
     for (const key of Object.keys(node.inputs)) {
       const baseName = key.includes(".") ? key.split(".").pop()! : key;
@@ -269,6 +399,31 @@ export function analyzeWorkflow(workflowJson: string): WorkflowAnalysis {
       }
     }
     if (frames) break;
+  }
+
+  // Frames fallback: some workflows (LTX with audio) compute frame count via
+  // a ComfyMathExpression node like `a * b + 1` where `a` = Duration and
+  // `b` = Frame Rate primitives. The first pass sees only the array ref and
+  // gives up; walk one level deeper to read the resolved count from the
+  // chain so the UI shows the right default.
+  if (!frames) {
+    for (const [, node] of Object.entries(workflow)) {
+      if (!node.inputs) continue;
+      for (const [key, val] of Object.entries(node.inputs)) {
+        const baseName = key.includes(".") ? key.split(".").pop()! : key;
+        if (!FRAME_COUNT_KEYS.has(baseName)) continue;
+        if (!Array.isArray(val) || typeof val[0] !== "string") continue;
+        const resolved = resolveMathChain(workflow as Record<string, any>, val[0]);
+        if (!resolved || resolved.durationValue === null) continue;
+        const computed = resolved.durationValue * resolved.fps! + resolved.offset;
+        if (computed > 1) {
+          frames = Math.round(computed);
+          details.push(`Frames (math chain): ${resolved.durationValue}s × ${resolved.fps} + ${resolved.offset} = ${frames}`);
+          break;
+        }
+      }
+      if (frames) break;
+    }
   }
 
   // Also check resolution on non-latent nodes (for video workflows)
@@ -283,15 +438,22 @@ export function analyzeWorkflow(workflowJson: string): WorkflowAnalysis {
     }
   }
 
+  // FFLF heuristic: a video workflow with two distinct image-input nodes is
+  // almost always a first-frame/last-frame setup. We treat the second
+  // image-input as the end-frame slot. Users can still override the type in
+  // Settings if a particular workflow uses the second LoadImage for something
+  // else (e.g. a control map).
+  const isFFLF = hasVideoOutput && imageInputNodeIds.length >= 2;
+
   const suggestedType = hasTTSNode
     ? "tts"
     : (hasAudioOutput || hasAudioPromptNode)
       ? "t2m"
       : hasVideoOutput
-        ? (hasImageInput && hasAudioInput ? "ia2v" : hasImageInput ? "i2v" : "t2v")
+        ? (isFFLF ? "fflf" : hasImageInput && hasAudioInput ? "ia2v" : hasImageInput ? "i2v" : "t2v")
         : (hasImageInput ? "i2i" : "t2i");
 
-  return { promptNodeId, outputNodeId, imageInputNodeId, audioInputNodeId, voiceInputNodeId, suggestedType, width, height, cfg, frames, details };
+  return { promptNodeId, outputNodeId, imageInputNodeId, endImageInputNodeId, audioInputNodeId, voiceInputNodeId, suggestedType, width, height, cfg, frames, details };
 }
 
 // --- Workflow preparation helpers ---
@@ -314,6 +476,8 @@ export interface GenerationParams {
   voiceFilePath?: string;
   // IA2V-specific
   sourceAudioPath?: string;
+  // FFLF-specific: last-frame image fed to the second LoadImage node
+  endImagePath?: string;
 }
 
 /**
@@ -404,17 +568,40 @@ export function overrideFrames(
       }
     }
   }
-  // Also check primitive node references
+  // Also check primitive node references. Two shapes:
+  //   (a) Direct primitive: latent.length → PrimitiveInt.value — set value.
+  //   (b) Math chain: latent.length → ComfyMathExpression(a*b[+N])
+  //       where a = Duration primitive, b = Frame Rate primitive. Invert the
+  //       expression and set Duration so both video and audio latents
+  //       sharing the same math node stay in sync.
+  // We collect math-node ids and dedupe so we only invert each chain once.
+  const seenMathNodes = new Set<string>();
   for (const [, node] of Object.entries(wf) as [string, any][]) {
-    if (!node.class_type || !VIDEO_LATENT_NODE_TYPES.has(node.class_type) || !node.inputs) continue;
+    if (!node.inputs) continue;
+    const isVideoLatent = node.class_type && VIDEO_LATENT_NODE_TYPES.has(node.class_type);
     for (const [key, val] of Object.entries(node.inputs)) {
       const baseName = key.includes(".") ? key.split(".").pop()! : key;
       if (!FRAME_COUNT_KEYS.has(baseName)) continue;
-      if (Array.isArray(val) && typeof val[0] === "string") {
-        const refNode = wf[val[0]];
-        if (refNode?.inputs && typeof refNode.inputs.value === "number") {
-          refNode.inputs.value = frames;
-        }
+      if (!Array.isArray(val) || typeof val[0] !== "string") continue;
+      const refNode = wf[val[0]];
+      if (!refNode) continue;
+
+      // (a) Direct primitive — keep the original behavior (only on video-latent
+      //     parents, matching the prior scope).
+      if (isVideoLatent && refNode.inputs && typeof refNode.inputs.value === "number") {
+        refNode.inputs.value = frames;
+        continue;
+      }
+
+      // (b) Math chain — applies whether the parent is a video or audio latent.
+      if (refNode.class_type === "ComfyMathExpression" && !seenMathNodes.has(val[0])) {
+        const resolved = resolveMathChain(wf, val[0]);
+        if (!resolved) continue;
+        seenMathNodes.add(val[0]);
+        const targetVal = (frames - resolved.offset) / resolved.fps!;
+        const dur = wf[resolved.durationNodeId!];
+        if (!dur?.inputs) continue;
+        dur.inputs.value = resolved.durationKind === "int" ? Math.round(targetVal) : targetVal;
       }
     }
   }
@@ -467,17 +654,25 @@ export function overrideSamplerParams(
  */
 export function resolveNodeIds(
   workflowJson: string,
-  workflowRow: { promptNodeId?: string | null; outputNodeId?: string | null; imageInputNodeId?: string | null; audioInputNodeId?: string | null; voiceInputNodeId?: string | null },
-): { promptNodeId: string | null; imageInputNodeId: string | null; audioInputNodeId: string | null; voiceInputNodeId: string | null } {
+  workflowRow: { promptNodeId?: string | null; outputNodeId?: string | null; imageInputNodeId?: string | null; endImageInputNodeId?: string | null; audioInputNodeId?: string | null; voiceInputNodeId?: string | null },
+): { promptNodeId: string | null; imageInputNodeId: string | null; endImageInputNodeId: string | null; audioInputNodeId: string | null; voiceInputNodeId: string | null } {
   let promptNodeId = workflowRow.promptNodeId ?? null;
   let imageInputNodeId = workflowRow.imageInputNodeId ?? null;
+  let endImageInputNodeId = workflowRow.endImageInputNodeId ?? null;
   let audioInputNodeId = workflowRow.audioInputNodeId ?? null;
   let voiceInputNodeId = workflowRow.voiceInputNodeId ?? null;
 
-  if (!promptNodeId || !workflowRow.outputNodeId) {
+  // Re-analyze to backfill ANY missing node id (stored ids always win via the
+  // `if (!x)` guards below). Analysis is cheap — one JSON parse + a single pass.
+  // Critically, rows added before end-frame detection (or saved partially) often
+  // lack endImageInputNodeId; without this, FFLF end frames were silently
+  // dropped while the first frame still injected fine.
+  if (!promptNodeId || !workflowRow.outputNodeId || !imageInputNodeId ||
+      !endImageInputNodeId || !audioInputNodeId || !voiceInputNodeId) {
     const analysis = analyzeWorkflow(workflowJson);
     if (!promptNodeId) promptNodeId = analysis.promptNodeId;
     if (!imageInputNodeId) imageInputNodeId = analysis.imageInputNodeId;
+    if (!endImageInputNodeId) endImageInputNodeId = analysis.endImageInputNodeId;
     if (!audioInputNodeId) audioInputNodeId = analysis.audioInputNodeId;
     if (!voiceInputNodeId) voiceInputNodeId = analysis.voiceInputNodeId;
     if (promptNodeId) {
@@ -485,7 +680,7 @@ export function resolveNodeIds(
     }
   }
 
-  return { promptNodeId, imageInputNodeId, audioInputNodeId, voiceInputNodeId };
+  return { promptNodeId, imageInputNodeId, endImageInputNodeId, audioInputNodeId, voiceInputNodeId };
 }
 
 // --- Workflow preparation (orchestrator) ---
@@ -493,16 +688,16 @@ export function resolveNodeIds(
 export async function prepareWorkflow(
   workflowJson: string,
   params: GenerationParams,
-  workflowRow: { promptNodeId?: string | null; outputNodeId?: string | null; imageInputNodeId?: string | null; audioInputNodeId?: string | null; voiceInputNodeId?: string | null; defaultVoiceFile?: string | null; postfix?: string | null; defaultCfg?: number | null },
+  workflowRow: { promptNodeId?: string | null; outputNodeId?: string | null; imageInputNodeId?: string | null; endImageInputNodeId?: string | null; audioInputNodeId?: string | null; voiceInputNodeId?: string | null; defaultVoiceFile?: string | null; postfix?: string | null; defaultCfg?: number | null },
   baseUrl: string,
 ): Promise<Record<string, any>> {
   const wf = JSON.parse(workflowJson);
 
   // Resolve missing node IDs via re-analysis
-  const { promptNodeId, imageInputNodeId, audioInputNodeId, voiceInputNodeId } =
+  const { promptNodeId, imageInputNodeId, endImageInputNodeId, audioInputNodeId, voiceInputNodeId } =
     resolveNodeIds(workflowJson, workflowRow);
 
-  console.log(`[comfyui] prepareWorkflow: promptNode=${promptNodeId}, imageNode=${imageInputNodeId}, audioNode=${audioInputNodeId}, hasImage=${!!params.sourceImagePath}, hasAudio=${!!params.sourceAudioPath}`);
+  console.log(`[comfyui] prepareWorkflow: promptNode=${promptNodeId}, imageNode=${imageInputNodeId}, endImageNode=${endImageInputNodeId}, audioNode=${audioInputNodeId}, hasImage=${!!params.sourceImagePath}, hasEndImage=${!!params.endImagePath}, hasAudio=${!!params.sourceAudioPath}`);
 
   // Inject prompt
   if (promptNodeId) {
@@ -553,10 +748,16 @@ export async function prepareWorkflow(
   }
 
   // Override CFG, steps, and seed
-  const cfgVal = params.cfg ?? workflowRow.defaultCfg ?? null;
-  overrideSamplerParams(wf, cfgVal, params.steps, params.seed);
+  // CFG is overridden ONLY when the caller explicitly passes one (e.g. a
+  // regenerate with an override field). We deliberately do NOT fall back to
+  // `workflowRow.defaultCfg` here — that silent fallback would force every
+  // sampler in the workflow to a single value and break multi-stage
+  // pipelines whose stages run at intentionally different CFGs (e.g. CHROMA
+  // base at 4 + ZIT refiner at 1). The workflow JSON's own per-sampler cfg
+  // values are the source of truth on first-time runs.
+  overrideSamplerParams(wf, params.cfg ?? null, params.steps, params.seed);
 
-  // Upload source image for i2v/i2i/ia2v
+  // Upload source image for i2v/i2i/ia2v/fflf
   if (params.sourceImagePath && imageInputNodeId) {
     const comfyFilename = await uploadImage(baseUrl, params.sourceImagePath);
     const imageNode = wf[imageInputNodeId];
@@ -564,6 +765,21 @@ export async function prepareWorkflow(
       imageNode.inputs.image = comfyFilename;
       console.log(`[comfyui] Injected source image "${comfyFilename}" into node ${imageInputNodeId}`);
     }
+  }
+
+  // Upload end-frame image for fflf workflows
+  if (params.endImagePath && endImageInputNodeId) {
+    const comfyFilename = await uploadImage(baseUrl, params.endImagePath);
+    const endNode = wf[endImageInputNodeId];
+    if (endNode?.inputs) {
+      endNode.inputs.image = comfyFilename;
+      console.log(`[comfyui] Injected end-frame image "${comfyFilename}" into node ${endImageInputNodeId}`);
+    }
+  } else if (params.endImagePath && !endImageInputNodeId) {
+    // An end frame was requested but we couldn't find a node to hold it — the
+    // video would render as plain i2v with no last-frame guidance. Surface it
+    // loudly instead of producing a silently wrong result.
+    console.warn(`[comfyui] end-frame image provided but no end-image input node resolved — the last frame will be IGNORED. Set the workflow's endImageInputNodeId (it should have a second LoadImage node titled e.g. "Load Last Frame").`);
   }
 
   // Upload source audio for ia2v workflows
@@ -735,19 +951,22 @@ export async function executeWorkflow(
   baseUrl: string,
   workflowJson: string,
   params: GenerationParams,
-  workflowRow: { promptNodeId?: string | null; outputNodeId?: string | null; imageInputNodeId?: string | null; audioInputNodeId?: string | null; voiceInputNodeId?: string | null; defaultVoiceFile?: string | null; postfix?: string | null; defaultCfg?: number | null },
-): Promise<{ success: boolean; filePath?: string; error?: string }> {
+  workflowRow: { promptNodeId?: string | null; outputNodeId?: string | null; imageInputNodeId?: string | null; endImageInputNodeId?: string | null; audioInputNodeId?: string | null; voiceInputNodeId?: string | null; defaultVoiceFile?: string | null; postfix?: string | null; defaultCfg?: number | null },
+): Promise<{ success: boolean; filePath?: string; error?: string; executedWorkflow?: Record<string, any> }> {
+  let prepared: Record<string, any> | undefined;
   try {
-    const prepared = await prepareWorkflow(workflowJson, params, workflowRow, baseUrl);
+    prepared = await prepareWorkflow(workflowJson, params, workflowRow, baseUrl);
     const promptId = await queueWorkflow(baseUrl, prepared);
     console.log(`[comfyui] Queued workflow, prompt_id: ${promptId}`);
 
     const outputData = await pollForCompletion(baseUrl, promptId, workflowRow.outputNodeId || undefined);
     const filename = await downloadResult(baseUrl, outputData);
 
-    return { success: true, filePath: filename };
+    return { success: true, filePath: filename, executedWorkflow: prepared };
   } catch (err) {
-    return { success: false, error: (err as Error).message };
+    // Return the prepared workflow even on failure so the UI can show what we
+    // tried to run when debugging quality regressions or queue rejections.
+    return { success: false, error: (err as Error).message, executedWorkflow: prepared };
   }
 }
 
@@ -755,7 +974,7 @@ export async function executeWorkflow(
 
 export async function resolveWorkflow(
   pluginId: string,
-  type: "t2v" | "i2v" | "t2i" | "i2i" | "t2m" | "tts" | "ia2v",
+  type: "t2v" | "i2v" | "t2i" | "i2i" | "t2m" | "tts" | "ia2v" | "fflf",
   workflowId?: string,
 ): Promise<typeof schema.workflows.$inferSelect | null> {
   const disabledIds = await getComfyDisabledWorkflowIds();

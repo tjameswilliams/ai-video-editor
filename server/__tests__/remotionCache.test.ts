@@ -11,12 +11,17 @@ import { rm, mkdtemp } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { renderOverlayToWebM } from "../lib/remotionRender";
+import { setApiPort } from "../lib/config";
 import type { OverlaySpec } from "../lib/video";
 
 let scratchDir: string;
 
 beforeAll(async () => {
   scratchDir = await mkdtemp(join(tmpdir(), "remotion-cache-"));
+  // renderOverlayToWebM requires an API origin (normally set by server
+  // bootstrap). These are local shape renders with no remote assets, so a
+  // stand-in port is sufficient to satisfy the guard.
+  setApiPort(0);
 });
 
 afterAll(async () => {

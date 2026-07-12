@@ -13,6 +13,7 @@ export interface Asset {
   type: string; // "video" | "image" | "tts" | "audio"
   filePath: string;
   fileName: string;
+  description: string | null;
   prompt: string | null;
   negativePrompt: string | null;
   seed: number | null;
@@ -20,6 +21,10 @@ export interface Asset {
   workflowName: string | null;
   generationTool: string;
   generationParams: string | null;
+  // Full prepared workflow JSON sent to the generator. Only populated on
+  // single-asset GET; stripped from list/search responses to keep payloads
+  // light.
+  executedWorkflowJson?: string | null;
   sourceAssetIds: string | null;
   sourceClipId: string | null;
   duration: number | null;
@@ -30,6 +35,27 @@ export interface Asset {
   favorite: number;
   onTimeline: number;
   createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * Server-resolved generation provenance for a focused clip or image overlay.
+ * Null when the focused item is a user upload (no matching generated asset).
+ * Mirrors `ProvenanceSummary` in server/lib/assetProvenance.ts.
+ */
+export interface AssetProvenance {
+  assetId: string;
+  generationTool: string;
+  prompt: string | null;
+  negativePrompt: string | null;
+  seed: number | null;
+  workflowId: string | null;
+  workflowName: string | null;
+  generationParams: Record<string, unknown> | null;
+  sourceClipId: string | null;
+  sourceAssetIds: string[];
+  filePath: string;
+  type: string;
   updatedAt: string;
 }
 
@@ -123,6 +149,50 @@ export interface Clip {
   backdropEffect?: string | null;
   backdropIntensity?: number | null;
   backdropColor?: string | null;
+  /** Zoom-cut regions on this clip. Times are clip-output seconds (post-speed-ramp). */
+  zooms?: ClipZoom[];
+  /** User-placed hotspot annotations that drive derived zoom regions. */
+  hotspots?: Hotspot[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ClipZoom {
+  id: string;
+  clipId: string;
+  startTime: number;
+  endTime: number;
+  transitionIn: number | null;
+  transitionOut: number | null;
+  targetX: number | null;
+  targetY: number | null;
+  scale: number | null;
+  easing: string | null;
+  order: number | null;
+  /** JSON array of hotspot IDs (string) — null = manually placed, not derived. */
+  sourceHotspotIds: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type HotspotKind = "click" | "typing" | "scroll" | "look";
+
+export interface Hotspot {
+  id: string;
+  clipId: string;
+  time: number;
+  targetX: number;
+  targetY: number;
+  kind: HotspotKind;
+  scale: number | null;
+  preRoll: number | null;
+  holdAfter: number | null;
+  transitionIn: number | null;
+  transitionOut: number | null;
+  easing: string | null;
+  enabled: number | null;
+  label: string | null;
+  order: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -210,9 +280,25 @@ export interface ChatMessage {
 }
 
 export interface MessageSegment {
-  type: "text" | "thinking" | "tool_call";
+  type: "text" | "thinking" | "tool_call" | "subagent";
   content?: string;
   toolCall?: ToolCall;
+  subagent?: SubAgentActivity;
+}
+
+/**
+ * A delegated sub-agent's live, nested transcript, shown inline as a collapsible
+ * card. Live-only: the server never persists these (only the final summary is
+ * saved as a normal tool_call), so this appears while a run streams/reattaches
+ * but not after a full reload.
+ */
+export interface SubAgentActivity {
+  delegateId: string;          // the delegate tool-call id this activity belongs to
+  agent: string;               // "generation" | "analysis"
+  status: "running" | "executed" | "rejected";
+  segments: MessageSegment[];  // nested child segments (text / thinking / tool_call)
+  toolCount: number;
+  summary?: string;
 }
 
 export interface ToolCall {
@@ -277,4 +363,69 @@ export interface UndoRedoResult {
   label?: string;
   canUndo: boolean;
   canRedo: boolean;
+}
+
+export type StyleguideAssetRole =
+  | "primary-logo"
+  | "secondary-logo"
+  | "wordmark"
+  | "icon"
+  | "accent-image"
+  | "color-swatch"
+  | "reference";
+
+export interface StyleguideBrandAsset {
+  id: string;
+  styleguideId: string;
+  filePath: string;
+  fileName: string;
+  mimeType: string | null;
+  fileSize: number | null;
+  role: StyleguideAssetRole | string;
+  label: string | null;
+  order: number | null;
+  createdAt: string;
+}
+
+export interface StyleguideAnimation {
+  id: string;
+  styleguideId: string;
+  componentHash: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  brief: string;
+  defaultDurationSeconds: number | null;
+  previewPath: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StyleguideAttachedProject {
+  projectId: string;
+  projectName: string;
+  attachedAt: string;
+}
+
+export interface Styleguide {
+  id: string;
+  name: string;
+  description: string | null;
+  markdown: string;
+  createdAt: string;
+  updatedAt: string;
+  /** Present on list responses only. */
+  attachedProjectCount?: number;
+  /** Present on detail responses only. */
+  assets?: StyleguideBrandAsset[];
+  animations?: StyleguideAnimation[];
+  attachedProjects?: StyleguideAttachedProject[];
+}
+
+export interface AttachedStyleguideSummary {
+  id: string;
+  name: string;
+  description: string | null;
+  updatedAt: string;
+  attachedAt: string;
 }

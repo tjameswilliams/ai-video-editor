@@ -1,0 +1,1 @@
+ALTER TABLE `assets` ADD `executed_workflow_json` text;

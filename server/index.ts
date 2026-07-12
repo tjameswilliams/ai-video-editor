@@ -12,14 +12,20 @@ import markers from "./routes/markers";
 import thumbnails from "./routes/thumbnails";
 import overlayRoutes from "./routes/overlays";
 import transitionRoutes from "./routes/transitions";
+import clipZoomRoutes from "./routes/clipZooms";
+import hotspotRoutes from "./routes/hotspots";
 import exportRoute from "./routes/exportRoute";
 import comfyuiRoutes from "./routes/comfyui";
 import planRoutes from "./routes/plans";
 import folderRoutes from "./routes/folders";
 import assetRoutes from "./routes/assets";
 import customComponentRoutes from "./routes/customComponents";
+import styleguideRoutes from "./routes/styleguides";
+import runRoutes from "./routes/runs";
 import { mcpClientManager } from "./lib/mcp/clientManager";
 import { backfillOverlayComponents } from "./lib/overlayMigration";
+import { reconcileInterruptedRuns } from "./lib/agentRuns";
+import { reconcileStreamingMessages } from "./lib/chatPersistence";
 
 const app = new Hono();
 
@@ -30,6 +36,17 @@ backfillOverlayComponents()
     }
   })
   .catch((err) => console.error("[overlay-migration] Backfill failed:", err));
+
+// On boot there are no in-memory runs, so any DB row still marked "running" (or
+// message still "streaming") was orphaned by a restart — mark them terminal so
+// the UI doesn't show phantom in-flight work.
+Promise.all([reconcileInterruptedRuns(), reconcileStreamingMessages()])
+  .then(([runs, msgs]) => {
+    if (runs > 0 || msgs > 0) {
+      console.log(`[runs] reconciled ${runs} interrupted run(s), ${msgs} streaming message(s)`);
+    }
+  })
+  .catch((err) => console.error("[runs] reconcile failed:", err));
 
 app.use("/api/*", cors({ origin: "*" }));
 
@@ -47,12 +64,16 @@ app.route("/api", markers);
 app.route("/api", thumbnails);
 app.route("/api", overlayRoutes);
 app.route("/api", transitionRoutes);
+app.route("/api", clipZoomRoutes);
+app.route("/api", hotspotRoutes);
 app.route("/api", exportRoute);
 app.route("/api", comfyuiRoutes);
 app.route("/api", planRoutes);
 app.route("/api", folderRoutes);
 app.route("/api", assetRoutes);
 app.route("/api", customComponentRoutes);
+app.route("/api", styleguideRoutes);
+app.route("/api", runRoutes);
 
 // Init external MCP connections on startup
 mcpClientManager.initAll().catch((err) =>
@@ -69,6 +90,16 @@ if (!isBun && !isElectron) {
   const server = serve({ fetch: app.fetch, port });
   console.log(`[server] Listening on http://localhost:${port}`);
   (globalThis as Record<string, unknown>).__honoServer = server;
+  const { setApiPort } = await import("./lib/config");
+  setApiPort(port);
+}
+
+if (isBun) {
+  // Bun's `export default { port, fetch }` server is bound by the runtime
+  // before this module finishes evaluating, so by the time anything calls
+  // getApiOrigin() the port has already been claimed.
+  const { setApiPort } = await import("./lib/config");
+  setApiPort(port);
 }
 
 export { app, port };

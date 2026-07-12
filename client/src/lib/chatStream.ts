@@ -1,10 +1,349 @@
 import { useStore } from "../store";
 import { api } from "../api/client";
-import type { ChatMessage, ChatAttachment, MessageSegment, ToolCall, Plan } from "../types";
+import type { ChatMessage, ChatAttachment, MessageSegment, ToolCall, Plan, SubAgentActivity } from "../types";
 import { nanoid } from "nanoid";
 import { parseSSEStream } from "./sseParser";
+import { resolveChatSaveTarget } from "./chatScope";
 
+// Component/styleguide chats still stream directly off their POST response, so
+// they use `abortController`. Project chat runs are DETACHED on the backend: the
+// POST returns a runId and we subscribe to /api/runs/:runId/stream, tracked via
+// `runStreamAbort` + `focusedRunId`. Aborting the run stream (e.g. switching
+// project) leaves the run alive server-side; only stopStreaming() cancels it.
 let abortController: AbortController | null = null;
+let runStreamAbort: AbortController | null = null;
+let focusedRunId: string | null = null;
+
+type SaveTarget = "project" | "styleguide" | "component" | null;
+
+interface StreamCtx {
+  saveTarget: SaveTarget;
+  editingHash: string | null;
+  styleguideId: string | null;
+  pid: string | null;
+  assistantMsgId: string;
+}
+
+/**
+ * Build the SSE event handler that applies streamed run events to the store.
+ * Shared by the direct component/styleguide stream, the project run stream, and
+ * reattach. Project runs skip client-side message saves — the server owns
+ * persistence for detached runs — while component/styleguide chats still save on
+ * `done` as before.
+ */
+function makeEventHandler(ctx: StreamCtx) {
+  const { getState, setState } = useStore;
+  const { saveTarget, editingHash, styleguideId, pid } = ctx;
+  const isProject = saveTarget === "project";
+
+  let assistantContent = "";
+  let assistantThinking = "";
+  const toolCalls: ToolCall[] = [];
+  const segments: MessageSegment[] = [];
+  let currentSegmentType: "thinking" | "text" | null = null;
+  let assistantMsgId = ctx.assistantMsgId;
+  // Set when a tool writes a new custom.<hash> component. The client's registry
+  // is baked into the bundle, so we reload on done to pick up the import map.
+  let needsRegistryReload = false;
+  // Live sub-agent cards: delegateId -> index of its "subagent" segment in
+  // `segments`. Present only while a run streams; never persisted server-side.
+  const subagentIndex: Record<string, number> = {};
+
+  // Push the accumulated message state (content/thinking/toolCalls/segments) to
+  // the store, creating the assistant message if it doesn't exist yet.
+  const flushMessage = () => setState((state) => {
+    const existing = state.messages.find((m) => m.id === assistantMsgId);
+    const data = {
+      content: assistantContent,
+      thinking: assistantThinking || undefined,
+      toolCalls: [...toolCalls],
+      segments: [...segments],
+    };
+    if (existing) {
+      return { messages: state.messages.map((m) => m.id === assistantMsgId ? { ...m, ...data } : m) };
+    }
+    return { messages: [...state.messages, { id: assistantMsgId, role: "assistant" as const, ...data, timestamp: new Date().toISOString() }] };
+  });
+
+  // Immutably replace a live sub-agent segment via an updater (so React sees a
+  // new object). No-op if the card doesn't exist (e.g. a stray late event).
+  const updateSubagent = (delegateId: string, updater: (a: SubAgentActivity) => SubAgentActivity) => {
+    const idx = subagentIndex[delegateId];
+    if (idx == null) return;
+    const seg = segments[idx];
+    if (!seg?.subagent) return;
+    segments[idx] = { type: "subagent", subagent: updater(seg.subagent) };
+  };
+
+  // Append streamed text/thinking into a card's nested segments, coalescing
+  // consecutive chunks of the same kind (mirrors the top-level segment builder).
+  const appendNested = (delegateId: string, kind: "text" | "thinking", text: string) => {
+    updateSubagent(delegateId, (a) => {
+      const nested = [...a.segments];
+      const last = nested[nested.length - 1];
+      if (last && last.type === kind) nested[nested.length - 1] = { type: kind, content: (last.content || "") + text };
+      else nested.push({ type: kind, content: text });
+      return { ...a, segments: nested };
+    });
+  };
+
+  return async (parsed: Record<string, unknown>) => {
+    if (parsed.type === "assistant_msg_id") {
+      assistantMsgId = parsed.id as string;
+    }
+
+    if (parsed.type === "thinking") {
+      assistantThinking += (parsed.content || parsed.text || "") as string;
+      if (currentSegmentType === "thinking") {
+        segments[segments.length - 1] = { type: "thinking", content: (segments[segments.length - 1] as { content: string }).content + (parsed.content || parsed.text || "") };
+      } else {
+        segments.push({ type: "thinking", content: (parsed.content || parsed.text || "") as string });
+        currentSegmentType = "thinking";
+      }
+      setState((state) => {
+        const existing = state.messages.find((m) => m.id === assistantMsgId);
+        const msgData = { thinking: assistantThinking, segments: [...segments] };
+        if (existing) {
+          return { messages: state.messages.map((m) => m.id === assistantMsgId ? { ...m, ...msgData } : m) };
+        }
+        return {
+          messages: [...state.messages, { id: assistantMsgId, role: "assistant" as const, content: "", ...msgData, timestamp: new Date().toISOString() }],
+        };
+      });
+    }
+
+    if (parsed.type === "content") {
+      assistantContent += (parsed.content || parsed.text || "") as string;
+      if (currentSegmentType === "text") {
+        segments[segments.length - 1] = { type: "text", content: (segments[segments.length - 1] as { content: string }).content + (parsed.content || parsed.text || "") };
+      } else {
+        segments.push({ type: "text", content: (parsed.content || parsed.text || "") as string });
+        currentSegmentType = "text";
+      }
+      setState((state) => {
+        const existing = state.messages.find((m) => m.id === assistantMsgId);
+        const msgData = { content: assistantContent, thinking: assistantThinking || undefined, segments: [...segments] };
+        if (existing) {
+          return { messages: state.messages.map((m) => m.id === assistantMsgId ? { ...m, ...msgData } : m) };
+        }
+        return {
+          messages: [...state.messages, { id: assistantMsgId, role: "assistant" as const, ...msgData, timestamp: new Date().toISOString() }],
+        };
+      });
+    }
+
+    // A sub-agent (generation/analysis) streaming its work up through the parent
+    // run. Rendered as a nested, collapsible card keyed by the delegate call id.
+    if (parsed.type === "subagent_event") {
+      const delegateId = parsed.delegateId as string;
+      const kind = parsed.kind as string;
+      if (!delegateId) return;
+      if (kind === "start") {
+        const activity: SubAgentActivity = {
+          delegateId,
+          agent: (parsed.agent as string) || "sub-agent",
+          status: "running",
+          segments: [],
+          toolCount: 0,
+        };
+        segments.push({ type: "subagent", subagent: activity });
+        subagentIndex[delegateId] = segments.length - 1;
+        currentSegmentType = null; // don't coalesce later top-level text into the card
+      } else if (kind === "content") {
+        appendNested(delegateId, "text", (parsed.text as string) || "");
+      } else if (kind === "thinking") {
+        appendNested(delegateId, "thinking", (parsed.text as string) || "");
+      } else if (kind === "tool_call_result") {
+        const nestedTc: ToolCall = {
+          id: (parsed.toolCallId as string) || nanoid(),
+          name: parsed.name as string,
+          arguments: parsed.args as Record<string, unknown>,
+          result: parsed.result,
+          status: parsed.success ? "executed" : "rejected",
+        };
+        updateSubagent(delegateId, (a) => ({ ...a, segments: [...a.segments, { type: "tool_call", toolCall: nestedTc }], toolCount: a.toolCount + 1 }));
+      } else if (kind === "end") {
+        updateSubagent(delegateId, (a) => a.status === "running" ? { ...a, status: parsed.status === "error" ? "rejected" : "executed" } : a);
+      }
+      flushMessage();
+      return;
+    }
+
+    if (parsed.type === "tool_call_result") {
+      const tc = parsed;
+      const delegateId = tc.toolCallId as string;
+      const toolCall: ToolCall = {
+        id: delegateId,
+        name: tc.name as string,
+        arguments: tc.args as Record<string, unknown>,
+        result: tc.result,
+        status: tc.success ? "executed" : "rejected",
+      };
+      if (subagentIndex[delegateId] != null) {
+        // This delegate is already rendered as a live sub-agent card — finalize
+        // it in place with the returned summary instead of adding a duplicate
+        // tool chip. (After reload the persisted chip is what shows.)
+        const summary = (tc.result as { summary?: string } | undefined)?.summary;
+        updateSubagent(delegateId, (a) => ({ ...a, status: tc.success ? "executed" : "rejected", summary: summary ?? a.summary }));
+        flushMessage();
+      } else {
+        toolCalls.push(toolCall);
+        segments.push({ type: "tool_call", toolCall });
+        currentSegmentType = null;
+        setState((state) => ({
+          messages: state.messages.map((m) =>
+            m.id === assistantMsgId ? { ...m, toolCalls: [...toolCalls], segments: [...segments] } : m
+          ),
+        }));
+      }
+
+      if (tc.success) {
+        if (editingHash) {
+          // Component-scoped chat: re-pull source so CodeMirror reflects LLM edits.
+          const sourceTools = ["rewrite_component_source", "patch_component_source"];
+          if (sourceTools.includes(tc.name as string)) {
+            getState().cancelRemotionEditorPendingSave();
+            try {
+              const fresh = await api.getCustomComponentSource(editingHash);
+              setState({
+                remotionEditorDraft: fresh.source,
+                remotionEditorBaseline: fresh.source,
+                remotionEditorSaveStatus: "saved",
+                remotionEditorValidationErrors: [],
+              });
+              const smoke = (tc.result as { smoke?: { ok?: boolean; error?: string } } | undefined)?.smoke;
+              if (smoke && smoke.ok === false) {
+                setState({ remotionEditorSmokeError: smoke.error ?? "smoke render failed" });
+              } else if (smoke?.ok) {
+                setState({ remotionEditorSmokeError: null });
+                getState().reloadRemotionEditorPreview();
+              }
+            } catch (err) {
+              console.error("[chatStream] re-pull component source failed", err);
+            }
+          }
+        } else if (styleguideId) {
+          const mutatingTools = ["update_styleguide_markdown", "patch_styleguide_markdown", "tag_brand_asset", "save_animation_to_styleguide", "remove_styleguide_animation"];
+          if (mutatingTools.includes(tc.name as string)) {
+            await getState().loadStyleguide(styleguideId);
+          }
+        } else {
+          await getState().loadTracks();
+          const genTools = ["generate_video", "generate_image", "generate_tts", "generate_audio", "extract_last_frame", "run_fflf_workflow", "delegate_generation"];
+          if (genTools.includes(tc.name as string)) {
+            getState().loadAssets();
+          }
+          // Workspace-organization tools change the projects/folders panes,
+          // which live outside the timeline that loadTracks() refreshes.
+          const workspaceTools = ["move_project_to_folder", "create_folder", "rename_folder", "delete_folder"];
+          if (workspaceTools.includes(tc.name as string)) {
+            getState().loadProjects();
+            getState().loadFolders();
+          }
+          if (tc.name === "create_custom_infographic" || tc.name === "delegate_infographic") {
+            needsRegistryReload = true;
+          }
+          const sourceEditTools = ["patch_component_source", "rewrite_component_source"];
+          if (sourceEditTools.includes(tc.name as string)) {
+            const smoke = (tc.result as { smoke?: { ok?: boolean } } | undefined)?.smoke;
+            if (smoke?.ok) {
+              getState().reloadRemotionEditorPreview();
+            }
+          }
+        }
+      }
+    }
+
+    if (parsed.type === "plan_update") {
+      setState({ activePlan: parsed.plan as Plan });
+    }
+
+    if (parsed.type === "context_status") {
+      setState({ contextStatus: { used: parsed.used as number, total: parsed.total as number } });
+    }
+
+    if (parsed.type === "summarizing") {
+      setState({ isSummarizing: true });
+    }
+
+    if (parsed.type === "context_summarized") {
+      // The server already collapsed persisted history (summary + latest user
+      // turn) for project runs, so just mirror that in memory.
+      const summary = parsed.summary as string;
+      const summaryMsg: ChatMessage = { id: nanoid(), role: "system", content: summary, timestamp: new Date().toISOString() };
+      const currentMessages = getState().messages;
+      const latestUserMsg = [...currentMessages].reverse().find((m) => m.role === "user");
+      setState({ messages: latestUserMsg ? [summaryMsg, latestUserMsg] : [summaryMsg], isSummarizing: false });
+    }
+
+    if (parsed.type === "done") {
+      setState((state) => {
+        const existing = state.messages.find((m) => m.id === assistantMsgId);
+        if (!existing && (assistantContent || assistantThinking || toolCalls.length > 0)) {
+          return {
+            messages: [...state.messages, {
+              id: assistantMsgId, role: "assistant" as const, content: assistantContent,
+              thinking: assistantThinking || undefined,
+              toolCalls: toolCalls.length > 0 ? [...toolCalls] : undefined,
+              segments: segments.length > 0 ? [...segments] : undefined,
+              timestamp: new Date().toISOString(),
+            }],
+          };
+        }
+        return {};
+      });
+
+      // Component/styleguide chats persist client-side; project runs are
+      // persisted server-side by the run, so we don't double-write them here.
+      if (!isProject && (assistantContent || assistantThinking || toolCalls.length > 0)) {
+        const assistantMsg = getState().messages.find((m) => m.id === assistantMsgId);
+        if (assistantMsg) {
+          if (saveTarget === "component" && editingHash) {
+            api.saveCustomComponentMessage(editingHash, {
+              id: assistantMsg.id, role: assistantMsg.role, content: assistantMsg.content,
+              thinking: assistantMsg.thinking, toolCalls: assistantMsg.toolCalls,
+              segments: assistantMsg.segments, createdAt: assistantMsg.timestamp,
+            }).catch((e) => console.error("[chatStream] save component assistant message failed", e));
+          } else if (saveTarget === "styleguide" && styleguideId) {
+            api.saveStyleguideMessage(styleguideId, {
+              id: assistantMsg.id, role: assistantMsg.role, content: assistantMsg.content,
+              thinking: assistantMsg.thinking, toolCalls: assistantMsg.toolCalls,
+              segments: assistantMsg.segments, createdAt: assistantMsg.timestamp,
+            }).catch((e) => console.error("[chatStream] save styleguide assistant message failed", e));
+          }
+        }
+      }
+
+      if (toolCalls.length > 0 && saveTarget === "project") {
+        await getState().loadTracks();
+      }
+
+      if (needsRegistryReload) {
+        window.location.reload();
+      }
+    }
+
+    if (parsed.type === "error") {
+      console.error("[chat] Server error:", parsed.error || parsed.message);
+      setState({
+        messages: [...getState().messages, { id: nanoid(), role: "assistant", content: `Error: ${parsed.error || parsed.message}`, timestamp: new Date().toISOString() }],
+      });
+    }
+  };
+}
+
+/** Subscribe to a detached project run's SSE stream and apply its events. */
+async function streamProjectRun(runId: string, cursor: number, pid: string, assistantMsgId: string, signal: AbortSignal): Promise<void> {
+  const res = await fetch(`/api/runs/${runId}/stream?cursor=${cursor}`, { signal });
+  if (res.status === 404) {
+    // Run was disposed (finished + grace elapsed) — fall back to a DB reload.
+    await useStore.getState().loadMessages();
+    return;
+  }
+  if (!res.ok || !res.body) throw new Error(`Run stream error: ${res.statusText}`);
+  const onEvent = makeEventHandler({ saveTarget: "project", editingHash: null, styleguideId: null, pid, assistantMsgId });
+  await parseSSEStream(res.body.getReader(), { onEvent });
+}
 
 export async function sendChatMessage(content: string, attachments?: ChatAttachment[]) {
   const { getState, setState } = useStore;
@@ -25,11 +364,22 @@ export async function sendChatMessage(content: string, attachments?: ChatAttachm
   };
   setState({ messages: [...getState().messages, userMsg], isStreaming: true });
 
-  const pid = getState().project?.id;
-  if (pid) {
-    api.saveMessage(pid, {
+  // Snapshot scope so a mid-stream navigation doesn't redirect saves.
+  const editingHash = getState().editingComponentHash;
+  const pid = getState().project?.id ?? null;
+  const styleguideId = getState().activeStyleguideId ?? null;
+  const saveTarget = resolveChatSaveTarget({ editingHash, styleguideId, projectId: pid });
+
+  // User-message persistence: component/styleguide are client-owned; project is
+  // persisted server-side by the /api/chat route.
+  if (saveTarget === "component" && editingHash) {
+    api.saveCustomComponentMessage(editingHash, {
       id: userMsg.id, role: userMsg.role, content: userMsg.content, createdAt: userMsg.timestamp,
-    }).catch((e) => console.error("[chatStream] save user message failed", e));
+    }).catch((e) => console.error("[chatStream] save component user message failed", e));
+  } else if (saveTarget === "styleguide" && styleguideId) {
+    api.saveStyleguideMessage(styleguideId, {
+      id: userMsg.id, role: userMsg.role, content: userMsg.content, createdAt: userMsg.timestamp,
+    }).catch((e) => console.error("[chatStream] save styleguide user message failed", e));
   }
 
   const allMessages = [...getState().messages].map((m) => ({
@@ -38,197 +388,73 @@ export async function sendChatMessage(content: string, attachments?: ChatAttachm
     ...(m.attachments && m.attachments.length > 0 ? { attachments: m.attachments } : {}),
   }));
 
-  abortController = new AbortController();
+  // -------- Project chat: detached run --------
+  if (saveTarget === "project" && pid) {
+    runStreamAbort = new AbortController();
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          messages: allMessages,
+          projectId: pid,
+          selectedTrackId: getState().selectedTrackId,
+          selectedClipId: getState().selectedClipId,
+          selectedOverlayId: getState().selectedOverlayId,
+          selectedAssetId: getState().selectedAssetId,
+        }),
+      });
 
+      if (res.status === 409) {
+        // A run is already active for this project — attach to it instead.
+        const body = await res.json().catch(() => ({} as { runId?: string }));
+        if (body.runId) {
+          focusedRunId = body.runId;
+          await streamProjectRun(body.runId, 0, pid, nanoid(), runStreamAbort.signal);
+        }
+        return;
+      }
+      if (!res.ok) throw new Error(`Chat error: ${res.statusText}`);
+
+      const { runId, assistantMsgId } = await res.json() as { runId: string; assistantMsgId: string };
+      focusedRunId = runId;
+      await streamProjectRun(runId, 0, pid, assistantMsgId, runStreamAbort.signal);
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") {
+        // Detached — leave the run working in the background.
+      } else {
+        const err = e instanceof Error ? e : new Error(String(e));
+        setState({
+          messages: [...getState().messages, { id: nanoid(), role: "assistant", content: `Error: ${err.message}`, timestamp: new Date().toISOString() }],
+        });
+      }
+    } finally {
+      runStreamAbort = null;
+      focusedRunId = null;
+      setState({ isStreaming: false });
+    }
+    return;
+  }
+
+  // -------- Component / styleguide chat: direct stream (request-bound) --------
+  abortController = new AbortController();
   try {
-    const res = await fetch("/api/chat", {
+    const endpoint = editingHash
+      ? `/api/custom-components/${editingHash}/chat`
+      : styleguideId
+        ? `/api/styleguides/${styleguideId}/chat`
+        : "/api/chat";
+    const res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        messages: allMessages,
-        projectId: getState().project?.id ?? null,
-        selectedTrackId: getState().selectedTrackId,
-        selectedClipId: getState().selectedClipId,
-        selectedOverlayId: getState().selectedOverlayId,
-        selectedAssetId: getState().selectedAssetId,
-      }),
+      body: JSON.stringify({ messages: allMessages }),
       signal: abortController.signal,
     });
 
     if (!res.ok) throw new Error(`Chat error: ${res.statusText}`);
 
-    const reader = res.body!.getReader();
-    let assistantContent = "";
-    let assistantThinking = "";
-    const toolCalls: ToolCall[] = [];
-    const segments: MessageSegment[] = [];
-    let currentSegmentType: "thinking" | "text" | null = null;
-    let assistantMsgId = nanoid();
-    // Set when a tool call writes a new custom.<hash> component to
-    // infographics/customRegistry.generated.ts. The client's registry is
-    // baked into the bundle, so @remotion/player can't mount the new
-    // component without re-evaluating the module graph. We reload on done
-    // once every other piece of state (chat messages, overlays) is saved.
-    let needsRegistryReload = false;
-
-    await parseSSEStream(reader, {
-      onEvent: async (parsed) => {
-        if (parsed.type === "assistant_msg_id") {
-          assistantMsgId = parsed.id as string;
-        }
-
-        if (parsed.type === "thinking") {
-          assistantThinking += (parsed.content || parsed.text || "");
-          if (currentSegmentType === "thinking") {
-            segments[segments.length - 1] = { type: "thinking", content: (segments[segments.length - 1] as { content: string }).content + (parsed.content || parsed.text || "") };
-          } else {
-            segments.push({ type: "thinking", content: (parsed.content || parsed.text || "") as string });
-            currentSegmentType = "thinking";
-          }
-          setState((state) => {
-            const existing = state.messages.find((m) => m.id === assistantMsgId);
-            const msgData = { thinking: assistantThinking, segments: [...segments] };
-            if (existing) {
-              return { messages: state.messages.map((m) => m.id === assistantMsgId ? { ...m, ...msgData } : m) };
-            }
-            return {
-              messages: [...state.messages, { id: assistantMsgId, role: "assistant" as const, content: "", ...msgData, timestamp: new Date().toISOString() }],
-            };
-          });
-        }
-
-        if (parsed.type === "content") {
-          assistantContent += (parsed.content || parsed.text || "");
-          if (currentSegmentType === "text") {
-            segments[segments.length - 1] = { type: "text", content: (segments[segments.length - 1] as { content: string }).content + (parsed.content || parsed.text || "") };
-          } else {
-            segments.push({ type: "text", content: (parsed.content || parsed.text || "") as string });
-            currentSegmentType = "text";
-          }
-          setState((state) => {
-            const existing = state.messages.find((m) => m.id === assistantMsgId);
-            const msgData = { content: assistantContent, thinking: assistantThinking || undefined, segments: [...segments] };
-            if (existing) {
-              return { messages: state.messages.map((m) => m.id === assistantMsgId ? { ...m, ...msgData } : m) };
-            }
-            return {
-              messages: [...state.messages, { id: assistantMsgId, role: "assistant" as const, ...msgData, timestamp: new Date().toISOString() }],
-            };
-          });
-        }
-
-        if (parsed.type === "tool_call_result") {
-          const tc = parsed;
-          const toolCall: ToolCall = {
-            id: tc.toolCallId as string,
-            name: tc.name as string,
-            arguments: tc.args as Record<string, unknown>,
-            result: tc.result,
-            status: tc.success ? "executed" : "rejected",
-          };
-          toolCalls.push(toolCall);
-          segments.push({ type: "tool_call", toolCall });
-          currentSegmentType = null;
-          setState((state) => ({
-            messages: state.messages.map((m) =>
-              m.id === assistantMsgId ? { ...m, toolCalls: [...toolCalls], segments: [...segments] } : m
-            ),
-          }));
-
-          if (tc.success) {
-            await getState().loadTracks();
-            // Refresh assets if a generation tool was called
-            const genTools = ["generate_video", "generate_image", "generate_tts", "generate_audio", "extract_last_frame", "run_fflf_workflow"];
-            if (genTools.includes(tc.name as string)) {
-              getState().loadAssets();
-            }
-            if (tc.name === "create_custom_infographic") {
-              needsRegistryReload = true;
-            }
-          }
-        }
-
-        if (parsed.type === "plan_update") {
-          setState({ activePlan: parsed.plan as Plan });
-        }
-
-        if (parsed.type === "context_status") {
-          setState({ contextStatus: { used: parsed.used as number, total: parsed.total as number } });
-        }
-
-        if (parsed.type === "summarizing") {
-          setState({ isSummarizing: true });
-        }
-
-        if (parsed.type === "context_summarized") {
-          const summary = parsed.summary as string;
-          const pid2 = getState().project?.id;
-          const summaryMsg: ChatMessage = { id: nanoid(), role: "system", content: summary, timestamp: new Date().toISOString() };
-          const currentMessages = getState().messages;
-          const latestUserMsg = currentMessages[currentMessages.length - 1];
-          setState({ messages: [summaryMsg, latestUserMsg], isSummarizing: false });
-          if (pid2) {
-            api.clearMessages(pid2)
-              .then(() => Promise.all([
-                api.saveMessage(pid2, { id: summaryMsg.id, role: summaryMsg.role, content: summaryMsg.content, createdAt: summaryMsg.timestamp }),
-                api.saveMessage(pid2, { id: latestUserMsg.id, role: latestUserMsg.role, content: latestUserMsg.content, createdAt: latestUserMsg.timestamp }),
-              ]))
-              .catch((e) => console.error("[chatStream] save summary failed", e));
-          }
-        }
-
-        if (parsed.type === "done") {
-          setState((state) => {
-            const existing = state.messages.find((m) => m.id === assistantMsgId);
-            if (!existing && (assistantContent || assistantThinking || toolCalls.length > 0)) {
-              return {
-                messages: [...state.messages, {
-                  id: assistantMsgId, role: "assistant" as const, content: assistantContent,
-                  thinking: assistantThinking || undefined,
-                  toolCalls: toolCalls.length > 0 ? [...toolCalls] : undefined,
-                  segments: segments.length > 0 ? [...segments] : undefined,
-                  timestamp: new Date().toISOString(),
-                }],
-              };
-            }
-            return {};
-          });
-
-          const projId = getState().project?.id;
-          if (projId && (assistantContent || assistantThinking || toolCalls.length > 0)) {
-            const assistantMsg = getState().messages.find((m) => m.id === assistantMsgId);
-            if (assistantMsg) {
-              api.saveMessage(projId, {
-                id: assistantMsg.id, role: assistantMsg.role, content: assistantMsg.content,
-                thinking: assistantMsg.thinking, toolCalls: assistantMsg.toolCalls,
-                segments: assistantMsg.segments, createdAt: assistantMsg.timestamp,
-              }).catch((e) => console.error("[chatStream] save assistant message failed", e));
-            }
-          }
-
-          if (toolCalls.length > 0) {
-            await getState().loadTracks();
-          }
-
-          if (needsRegistryReload) {
-            // One or more custom.<hash> components were written to disk this
-            // turn. The client's REGISTRY was baked into the bundle, so the
-            // Player can't mount the new component — reload so Vite (dev) or
-            // the next boot (packaged) picks up the regenerated import map.
-            // Chat messages and overlays are already persisted above; a
-            // reload just rehydrates them from the DB.
-            window.location.reload();
-          }
-        }
-
-        if (parsed.type === "error") {
-          console.error("[chat] Server error:", parsed.error || parsed.message);
-          setState({
-            messages: [...getState().messages, { id: nanoid(), role: "assistant", content: `Error: ${parsed.error || parsed.message}`, timestamp: new Date().toISOString() }],
-          });
-        }
-      },
-    });
+    const onEvent = makeEventHandler({ saveTarget, editingHash, styleguideId, pid, assistantMsgId: nanoid() });
+    await parseSSEStream(res.body!.getReader(), { onEvent });
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") {
       // User stopped
@@ -244,11 +470,50 @@ export async function sendChatMessage(content: string, attachments?: ChatAttachm
   }
 }
 
-export function stopStreaming() {
-  if (abortController) {
-    abortController.abort();
-    abortController = null;
+/**
+ * On focusing a project, reattach to any background run so its output streams in
+ * (replayed from the run's buffer). No-op if already streaming or nothing runs.
+ */
+export async function reattachActiveRun() {
+  const { getState, setState } = useStore;
+  if (getState().isStreaming) return;
+  const pid = getState().project?.id;
+  if (!pid) return;
+  try {
+    const { runs } = await api.listActiveRuns(pid);
+    const active = runs.find((r) => r.status === "running");
+    if (!active) return;
+    runStreamAbort = new AbortController();
+    focusedRunId = active.runId;
+    setState({ isStreaming: true });
+    try {
+      await streamProjectRun(active.runId, 0, pid, active.assistantMsgId, runStreamAbort.signal);
+    } finally {
+      runStreamAbort = null;
+      focusedRunId = null;
+      setState({ isStreaming: false });
+    }
+  } catch {
+    setState({ isStreaming: false });
   }
+}
+
+/** Stop watching a project run WITHOUT cancelling it — used when switching away. */
+export function detachFocusedStream() {
+  if (runStreamAbort) { runStreamAbort.abort(); runStreamAbort = null; }
+  focusedRunId = null;
+  useStore.setState({ isStreaming: false });
+}
+
+export function stopStreaming() {
+  // For a detached project run, actually cancel it server-side; otherwise just
+  // abort the direct stream.
+  if (focusedRunId) {
+    api.cancelRun(focusedRunId).catch(() => {});
+  }
+  if (runStreamAbort) { runStreamAbort.abort(); runStreamAbort = null; }
+  if (abortController) { abortController.abort(); abortController = null; }
+  focusedRunId = null;
   useStore.setState({ isStreaming: false });
 }
 

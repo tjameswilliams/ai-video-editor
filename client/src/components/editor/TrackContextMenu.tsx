@@ -27,6 +27,8 @@ export function TrackContextMenu({
   onRequestDelete: () => void;
 }) {
   const updateTrack = useStore((s) => s.updateTrack);
+  const updateClip = useStore((s) => s.updateClip);
+  const project = useStore((s) => s.project);
   const ref = useRef<HTMLDivElement>(null);
   const [showBackdrop, setShowBackdrop] = useState(false);
 
@@ -54,6 +56,57 @@ export function TrackContextMenu({
   };
 
   const canHaveBackdrop = track.type === "video";
+
+  // Video clips that carry source dimensions can be auto-cropped to fill the
+  // project frame. (Audio clips and clips with unknown dimensions are skipped.)
+  const croppableClips = (track.clips || []).filter(
+    (c) => c.type === "video" && c.width && c.height
+  );
+  const canCrop = track.type === "video" && croppableClips.length > 0;
+
+  // "Crop to fill (center)" — scale each clip's source so it COVERS the project
+  // frame, centered, letting the overflow clip at the frame edges. This reuses
+  // the canvas position/size system: the preview and the FFmpeg export filter
+  // both already honor canvasX/Y/Width/Height, so the crop survives to render.
+  // For a wide (16:9) source in a portrait (9:16) frame, this yields a centered
+  // vertical slice at full source quality (a single resample, no double-scale).
+  const cropToFill = async () => {
+    const res = project?.resolution || "1920x1080";
+    const [fw, fh] = res.split("x").map(Number);
+    const frameAspect = (fw || 1920) / (fh || 1080);
+    for (const c of croppableClips) {
+      const videoAspect = (c.width as number) / (c.height as number);
+      let canvasWidth = 100;
+      let canvasHeight = 100;
+      if (videoAspect > frameAspect) {
+        // Source is wider than the frame → fill the height, crop left/right.
+        canvasWidth = (videoAspect / frameAspect) * 100;
+      } else {
+        // Source is taller/narrower than the frame → fill width, crop top/bottom.
+        canvasHeight = (frameAspect / videoAspect) * 100;
+      }
+      await updateClip(c.id, {
+        canvasX: 50,
+        canvasY: 50,
+        canvasWidth: Math.round(canvasWidth * 100) / 100,
+        canvasHeight: Math.round(canvasHeight * 100) / 100,
+      });
+    }
+    onClose();
+  };
+
+  // Restore every video clip on the track to fit-the-whole-frame defaults.
+  const resetCrop = async () => {
+    for (const c of (track.clips || []).filter((c) => c.type === "video")) {
+      await updateClip(c.id, {
+        canvasX: 50,
+        canvasY: 50,
+        canvasWidth: 100,
+        canvasHeight: 100,
+      });
+    }
+    onClose();
+  };
 
   return (
     <div
@@ -149,6 +202,14 @@ export function TrackContextMenu({
               )}
             </div>
           )}
+        </>
+      )}
+
+      {canCrop && (
+        <>
+          <Divider />
+          <MenuItem label="Crop to fill frame (center)" onClick={cropToFill} />
+          <MenuItem label="Reset crop & position" onClick={resetCrop} />
         </>
       )}
 

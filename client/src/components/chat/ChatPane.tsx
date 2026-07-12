@@ -3,9 +3,13 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useStore } from "../../store";
 import { api } from "../../api/client";
-import type { ChatMessage, ChatAttachment, MessageSegment, ToolCall } from "../../types";
+import type { ChatMessage, ChatAttachment, MessageSegment, ToolCall, SubAgentActivity } from "../../types";
 import { PlanChecklist } from "./PlanChecklist";
 import { WorkflowCheckboxDropdown } from "../comfy/WorkflowCheckboxDropdown";
+import { ToolChip } from "../ui/ToolChip";
+import { Button } from "../ui/Button";
+import { IconButton } from "../ui/IconButton";
+import { Icon } from "../ui/Icon";
 
 const mdComponents = {
   p: ({ children }: { children?: React.ReactNode }) => <p className="mb-2 last:mb-0">{children}</p>,
@@ -95,22 +99,116 @@ function ThinkingSegment({ content, isActive, defaultOpen }: { content: string; 
 }
 
 function ToolCallSegment({ toolCall }: { toolCall: ToolCall }) {
+  const customRef = extractCustomComponentRef(toolCall);
+  const status: "executed" | "rejected" | "pending" =
+    toolCall.status === "executed"
+      ? "executed"
+      : toolCall.status === "rejected"
+      ? "rejected"
+      : "pending";
+  const args = toolCall.arguments as Record<string, unknown> | undefined;
+  const labelRaw = args
+    ? (args.label ?? args.brief ?? args.text ?? args.track_id)
+    : undefined;
+  const label = labelRaw != null ? String(labelRaw).slice(0, 60) : undefined;
+
   return (
-    <div className={`my-1 text-[10px] px-2 py-1 rounded ${
-      toolCall.status === "executed"
-        ? "bg-emerald-900/50 text-emerald-300"
-        : toolCall.status === "rejected"
-        ? "bg-red-900/50 text-red-300"
-        : "bg-zinc-700 text-zinc-400"
-    }`}>
-      {toolCall.status === "executed" ? "Done" : toolCall.status === "rejected" ? "Failed" : "..."}: {toolCall.name}
-      {toolCall.arguments && ("label" in toolCall.arguments || "brief" in toolCall.arguments || "text" in toolCall.arguments || "track_id" in toolCall.arguments) && (
-        <span className="ml-1 text-zinc-400">
-          ({String(toolCall.arguments.label || toolCall.arguments.brief || toolCall.arguments.text || toolCall.arguments.track_id || "").slice(0, 60)})
-        </span>
+    <div className="my-1 flex items-center gap-2 flex-wrap">
+      <ToolChip status={status} name={toolCall.name} label={label} />
+      {customRef && (
+        <button
+          onClick={() =>
+            useStore.getState().openRemotionEditor(customRef.hash, {
+              scope: "overlay",
+              overlayId: customRef.overlayId,
+            })
+          }
+          className="text-[10px] text-blue-300 hover:text-blue-100 underline"
+        >
+          Edit code
+        </button>
       )}
     </div>
   );
+}
+
+/**
+ * Inline, collapsible card for a delegated sub-agent's live transcript. Streams
+ * the child's thinking + tool chips while it runs (auto-expanded), then collapses
+ * to a one-line summary when done. Reuses the same segment renderers as the main
+ * message, one level down.
+ */
+function SubAgentSegment({ activity }: { activity: SubAgentActivity }) {
+  const running = activity.status === "running";
+  const [manualToggle, setManualToggle] = useState<boolean | null>(null);
+  // Auto-open while running; auto-collapse to the summary once done — unless the
+  // user has manually toggled it.
+  const expanded = manualToggle !== null ? manualToggle : running;
+  const statusColor =
+    activity.status === "rejected" ? "text-red-400" : running ? "text-blue-300" : "text-emerald-400";
+
+  return (
+    <div className="my-1.5 border border-zinc-700/70 rounded-md bg-zinc-900/40 overflow-hidden">
+      <button
+        onClick={() => setManualToggle(expanded ? false : true)}
+        className="w-full flex items-center gap-1.5 px-2 py-1 text-[11px] text-zinc-400 hover:text-zinc-200 transition-colors"
+      >
+        <svg className={`w-3 h-3 shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`} fill="currentColor" viewBox="0 0 20 20">
+          <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
+        </svg>
+        <Icon name="users" size={11} />
+        <span className={`font-medium ${statusColor}`}>{activity.agent} sub-agent</span>
+        {running ? (
+          <span className="flex items-center gap-1">
+            running
+            <span className="inline-flex gap-0.5">
+              <span className="animate-bounce" style={{ animationDelay: "0ms" }}>.</span>
+              <span className="animate-bounce" style={{ animationDelay: "150ms" }}>.</span>
+              <span className="animate-bounce" style={{ animationDelay: "300ms" }}>.</span>
+            </span>
+          </span>
+        ) : (
+          <span className="text-zinc-500 truncate">
+            {activity.status === "rejected" ? "failed" : "done"}
+            {activity.toolCount > 0 ? ` · ${activity.toolCount} tool${activity.toolCount > 1 ? "s" : ""}` : ""}
+            {!expanded && activity.summary ? ` · ${activity.summary.slice(0, 48)}` : ""}
+          </span>
+        )}
+      </button>
+      {expanded && (
+        <div className="px-2 pb-1.5 ml-1 border-l-2 border-zinc-700 pl-2">
+          {activity.segments.length === 0 && running && (
+            <div className="text-[11px] text-zinc-600 italic py-0.5">working…</div>
+          )}
+          {activity.segments.map((seg, i) => {
+            if (seg.type === "thinking") return <ThinkingSegment key={i} content={seg.content || ""} isActive={false} defaultOpen={false} />;
+            if (seg.type === "text") return <TextSegment key={i} content={seg.content || ""} />;
+            if (seg.type === "tool_call" && seg.toolCall) return <ToolCallSegment key={i} toolCall={seg.toolCall} />;
+            return null;
+          })}
+          {activity.summary && !running && (
+            <div className="mt-1 text-[11px] text-zinc-400 italic whitespace-pre-wrap">{activity.summary}</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function extractCustomComponentRef(
+  toolCall: ToolCall,
+): { hash: string; overlayId: string } | null {
+  if (toolCall.status !== "executed") return null;
+  const result = toolCall.result;
+  if (!result || typeof result !== "object") return null;
+  // tool returns { success: true, result: { overlayId, component } }
+  const inner = (result as { result?: unknown }).result ?? result;
+  if (!inner || typeof inner !== "object") return null;
+  const component = (inner as { component?: unknown }).component;
+  const overlayId = (inner as { overlayId?: unknown }).overlayId;
+  if (typeof component !== "string" || !component.startsWith("custom.")) return null;
+  if (typeof overlayId !== "string" || !overlayId) return null;
+  return { hash: component.slice("custom.".length), overlayId };
 }
 
 function parseThinkTags(text: string): Array<{ type: "thinking" | "text"; content: string }> {
@@ -171,7 +269,10 @@ function AssistantMessage({ msg, isLast, isStreaming: streaming }: { msg: ChatMe
 
   if (segments && segments.length > 0) {
     return (
-      <div className="rounded-lg px-3 py-2 text-xs bg-zinc-800 text-zinc-200">
+      <div
+        className="px-3 py-2 text-xs text-fg-2 border border-border-subtle bg-gradient-to-b from-zinc-800 to-zinc-850 max-w-[92%]"
+        style={{ borderRadius: "12px 12px 12px 3px" }}
+      >
         {segments.map((seg: MessageSegment, i: number) => {
           const isLastSegment = i === segments.length - 1;
           if (seg.type === "thinking") {
@@ -184,6 +285,9 @@ function AssistantMessage({ msg, isLast, isStreaming: streaming }: { msg: ChatMe
           }
           if (seg.type === "tool_call" && seg.toolCall) {
             return <ToolCallSegment key={i} toolCall={seg.toolCall} />;
+          }
+          if (seg.type === "subagent" && seg.subagent) {
+            return <SubAgentSegment key={i} activity={seg.subagent} />;
           }
           return null;
         })}
@@ -270,8 +374,14 @@ export function ChatPane() {
   const clearMessages = useStore((s) => s.clearMessages);
   const retryLastMessage = useStore((s) => s.retryLastMessage);
   const project = useStore((s) => s.project);
+  const activeStyleguide = useStore((s) => s.activeStyleguide);
+  const projectStyleguides = useStore((s) => s.projectStyleguides);
   const activePlan = useStore((s) => s.activePlan);
   const dismissPlan = useStore((s) => s.cancelActivePlan);
+  const editingComponentHash = useStore((s) => s.editingComponentHash);
+  const remotionEditorMeta = useStore((s) => s.remotionEditorMeta);
+  // Configured LLM model, so the pill reflects what's actually running.
+  const chatModel = useStore((s) => s.settings.model) || "default model";
   const [input, setInput] = useState("");
   const workflows = useStore((s) => s.workflows);
   const loadingWorkflows = useStore((s) => s.loadingWorkflows);
@@ -312,6 +422,22 @@ export function ChatPane() {
         const result = await api.upload(file, project?.id);
         const type = file.type || (file.name.match(/\.(png|jpg|jpeg|gif|webp|svg)$/i) ? "image/" + file.name.split(".").pop() : "application/octet-stream");
         setAttachments((prev) => [...prev, { url: result.url, name: file.name, type }]);
+
+        // Kick off the vision describe immediately so the chat request can
+        // pick the cached result up instead of blocking on it. Fire-and-forget
+        // — chatHelpers falls back to inline describe if this hasn't completed.
+        if (type.startsWith("image/")) {
+          const storedFilename = result.url.replace(/^\/api\/uploads\//, "");
+          api.describeImage(storedFilename, file.name)
+            .then(() => {
+              // The describe writes to assets.description on the server; reload
+              // so the asset browser picks up the new text without a manual refresh.
+              if (project) useStore.getState().loadAssets();
+            })
+            .catch((err) => {
+              console.warn("Image describe pre-fetch failed:", err);
+            });
+        }
       }
       // Refresh asset browser
       if (project) useStore.getState().loadAssets();
@@ -352,37 +478,94 @@ export function ChatPane() {
     }
   }, [handleFiles]);
 
-  if (!project) {
+  if (!project && !activeStyleguide && !editingComponentHash) {
     return (
       <div className="h-full flex items-center justify-center text-zinc-500 text-sm p-4 text-center">
-        Select a project to start chatting with the AI editor
+        Select a project or styleguide to start chatting with the AI
       </div>
     );
   }
 
+  // Mode precedence: component (code-edit mode) > styleguide > project.
+  const inComponentMode = !!editingComponentHash;
+  const inStyleguideMode = !inComponentMode && !!activeStyleguide;
+
+  const componentBriefShort = remotionEditorMeta?.brief?.trim()
+    ? remotionEditorMeta.brief.trim().length > 22
+      ? remotionEditorMeta.brief.trim().slice(0, 22) + "…"
+      : remotionEditorMeta.brief.trim()
+    : editingComponentHash
+      ? `custom.${editingComponentHash.slice(0, 8)}`
+      : "";
+
   return (
     <div className="h-full flex flex-col">
       {/* Header */}
-      <div className="h-10 flex items-center justify-between px-3 border-b border-zinc-800 shrink-0">
-        <span className="text-xs text-zinc-400">AI Chat</span>
-        <div className="flex items-center gap-2">
-          <WorkflowCheckboxDropdown
-            workflows={workflows}
-            loading={loadingWorkflows}
-            onToggle={handleToggleWorkflow}
-            buttonClassName="flex items-center gap-1.5 rounded bg-zinc-800 px-2 py-1 text-[10px] text-zinc-300 hover:bg-zinc-700"
-          />
-          <button onClick={clearMessages} className="text-[10px] text-zinc-500 hover:text-zinc-300 px-1">
+      <div className="h-11 flex items-center justify-between px-3 border-b border-border-subtle shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <div
+            className="relative w-[22px] h-[22px] rounded-[5px] shrink-0 flex items-center justify-center"
+            style={{ background: "var(--brand-gradient)" }}
+            aria-hidden="true"
+          >
+            <div className="absolute inset-[2px] rounded-[3px] bg-white/5 border border-white/10" />
+            <Icon name="sparkle" size={11} className="relative text-white" />
+          </div>
+          <span className="text-[12px] font-medium text-fg-2 shrink-0">
+            {inComponentMode ? "Animation Chat" : inStyleguideMode ? "Styleguide Chat" : "AI Editor"}
+          </span>
+          <span
+            className="text-[9.5px] px-1.5 py-0.5 rounded-sm bg-bg-elevated border border-border-subtle text-fg-muted shrink-0"
+            style={{ fontFamily: "var(--font-mono)" }}
+            title={
+              inComponentMode
+                ? remotionEditorMeta?.brief?.trim() || `custom.${editingComponentHash}`
+                : inStyleguideMode && activeStyleguide
+                  ? activeStyleguide.name
+                  : chatModel
+            }
+          >
+            {inComponentMode
+              ? componentBriefShort
+              : inStyleguideMode && activeStyleguide
+                ? activeStyleguide.name.length > 18
+                  ? activeStyleguide.name.slice(0, 18) + "…"
+                  : activeStyleguide.name
+                : chatModel}
+          </span>
+        </div>
+        <div className="flex items-center gap-1">
+          {!inComponentMode && !inStyleguideMode && (
+            <WorkflowCheckboxDropdown
+              workflows={workflows}
+              loading={loadingWorkflows}
+              onToggle={handleToggleWorkflow}
+              buttonClassName="flex items-center gap-1.5 rounded-[5px] bg-bg-input px-2 py-1 text-[10px] text-fg-3 hover:bg-zinc-700"
+            />
+          )}
+          <Button variant="ghost" size="xs" onClick={clearMessages}>
             Clear
-          </button>
+          </Button>
         </div>
       </div>
 
-      {/* Context usage + manual summarize */}
-      <ContextUsageBar />
+      {/* Attached-styleguides chip row (project mode only) */}
+      {!inComponentMode && !inStyleguideMode && projectStyleguides.length > 0 && (
+        <div className="px-3 py-1 border-b border-zinc-800 shrink-0 flex flex-wrap items-center gap-1">
+          <span className="text-[10px] text-zinc-500">Styleguides in context:</span>
+          {projectStyleguides.map((sg) => (
+            <span key={sg.id} className="text-[10px] px-1.5 py-0.5 rounded bg-blue-900/30 text-blue-300">
+              {sg.name}
+            </span>
+          ))}
+        </div>
+      )}
 
-      {/* Active Plan */}
-      {activePlan && activePlan.status !== "completed" && activePlan.status !== "cancelled" && (
+      {/* Context usage + manual summarize (project chat only — no auto-summarization in scoped chats) */}
+      {!inComponentMode && !inStyleguideMode && <ContextUsageBar />}
+
+      {/* Active Plan (project mode only — no plans in scoped chats) */}
+      {!inComponentMode && !inStyleguideMode && activePlan && activePlan.status !== "completed" && activePlan.status !== "cancelled" && (
         <div className="px-3 pt-2 shrink-0">
           <PlanChecklist
             plan={activePlan}
@@ -422,7 +605,10 @@ export function ChatPane() {
             ) : msg.role === "assistant" ? (
               <AssistantMessage msg={msg} isLast={msgIndex === messages.length - 1} isStreaming={isStreaming} />
             ) : (
-              <div className="max-w-[85%] rounded-lg px-3 py-2 text-xs bg-blue-900/50 text-blue-100">
+              <div
+                className="max-w-[85%] px-3 py-2 text-xs text-blue-100 border border-blue-500/20 bg-gradient-to-b from-blue-500/[0.18] to-blue-600/[0.22]"
+                style={{ borderRadius: "12px 12px 3px 12px" }}
+              >
                 {msg.attachments && msg.attachments.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 mb-1.5">
                     {msg.attachments.map((att: ChatAttachment, i: number) =>
@@ -554,15 +740,13 @@ export function ChatPane() {
         </div>
 
         <div className="flex gap-1.5">
-          <button
+          <IconButton
+            icon="attach"
+            tooltip="Attach file"
+            size="md"
             onClick={() => fileInputRef.current?.click()}
-            className="shrink-0 w-7 h-7 flex items-center justify-center rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-400 hover:text-zinc-200 border border-zinc-700"
-            title="Attach file"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48" />
-            </svg>
-          </button>
+            className="shrink-0 border-border-subtle bg-bg-input"
+          />
           <input
             ref={fileInputRef}
             type="file"
@@ -609,21 +793,20 @@ export function ChatPane() {
         </div>
         <div className="flex justify-end mt-2 gap-2">
           {isStreaming ? (
-            <button onClick={stopStreaming} className="text-xs px-3 py-1 rounded bg-red-600 hover:bg-red-500 text-white">
+            <Button variant="destructive" size="sm" icon="stop" onClick={stopStreaming}>
               Stop
-            </button>
+            </Button>
           ) : (
-            <button
+            <Button
+              variant={planningMode ? "plan" : "primary"}
+              size="sm"
+              iconRight="send"
+              kbd="↵"
               onClick={handleSend}
               disabled={!input.trim() && attachments.length === 0}
-              className={`text-xs px-3 py-1 rounded text-white disabled:opacity-50 disabled:cursor-not-allowed ${
-                planningMode
-                  ? "bg-amber-700 hover:bg-amber-600"
-                  : "bg-blue-600 hover:bg-blue-500"
-              }`}
             >
               {planningMode ? "Create Plan" : "Send"}
-            </button>
+            </Button>
           )}
         </div>
       </div>

@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef } from "react";
 import { Player, type PlayerRef } from "@remotion/player";
-import { InfographicFrame } from "infographics/Composition";
-import { getComponent } from "infographics/registry";
 import { overlayDurationFrames } from "infographics/timing";
 import { api } from "../../api/client";
+import { ClientInfographicFrame } from "./ClientInfographicFrame";
 import type { Overlay } from "../../types";
 
 /**
@@ -12,24 +11,43 @@ import type { Overlay } from "../../types";
  * resolution, so font sizes defined at that resolution render correctly;
  * the outer div scales the Player into the preview container via CSS.
  *
- * Playback is controlled by the parent's currentTime — we pause the Player
- * and call seekTo() on every tick so scrubbing and play are both reactive
- * to the transport store instead of the Player's internal clock. Using
- * seekTo (rather than a remount via `key`) avoids component re-initialization
- * and lets enter/exit animations remain frame-accurate during scrubbing.
+ * Playback follows the transport: while playing, we let the Remotion Player
+ * advance on its own clock so animations run at the composition fps (rather
+ * than the 20Hz transport tick). While paused or scrubbing, we seek to the
+ * transport's currentTime on every tick. seekVersion detects scrubs during
+ * playback so we can resync without stopping the Player.
  */
 export function InfographicLayer({
   overlay,
   currentTime,
+  isPlaying,
+  seekVersion,
   outputWidth,
   outputHeight,
   fps,
+  cacheBust,
+  forceDynamic,
 }: {
   overlay: Overlay;
   currentTime: number;
+  isPlaying: boolean;
+  seekVersion: number;
   outputWidth: number;
   outputHeight: number;
   fps: number;
+  /**
+   * Increments to invalidate the dynamic-loader cache and the smoke-poster
+   * fallback. Bumped by the editor's Reload button and after LLM source
+   * patches so the freshly-compiled module is fetched.
+   */
+  cacheBust?: number;
+  /**
+   * Force the dynamic-import path for `custom.<hash>` components even when
+   * the bundled registry has the component. Used by the in-editor canvas
+   * because the JS bundle goes stale the moment the LLM patches the source
+   * on disk; the dynamic module is recompiled fresh from disk every reload.
+   */
+  forceDynamic?: boolean;
 }) {
   const playerRef = useRef<PlayerRef>(null);
 
@@ -44,53 +62,49 @@ export function InfographicLayer({
         : overlay.properties ?? {};
     return {
       component: overlay.component ?? "",
-      props: resolveClientProps(overlay.component ?? null, raw),
+      props: resolveClientProps(overlay.component ?? null, raw, overlay.updatedAt),
+      // Picked up by ClientInfographicFrame to drive cache-busting and to
+      // skip the bundled registry when the caller knows it's stale.
+      __cacheBust: cacheBust ?? 0,
+      __forceDynamic: !!forceDynamic,
     };
-  }, [overlay.component, overlay.properties]);
+  }, [overlay.component, overlay.properties, overlay.updatedAt, cacheBust, forceDynamic]);
 
-  // LLM-authored components may be missing from the client bundle — the
-  // server regenerates customRegistry.generated.ts at runtime, but a
-  // packaged Electron build's client was frozen before this component
-  // existed. Fall back to the server-rendered smoke PNG as a poster so
-  // the editor shows *something* instead of the red error frame.
-  const isCustom = (overlay.component ?? "").startsWith("custom.");
-  const hasBundledComponent = isCustom
-    ? Boolean(getComponent(overlay.component ?? ""))
-    : true;
-  if (isCustom && !hasBundledComponent) {
-    const hash = (overlay.component ?? "").slice("custom.".length);
-    return (
-      <img
-        src={`/api/custom-components/${hash}/preview`}
-        alt="custom component preview"
-        style={{
-          width: "100%",
-          height: "100%",
-          objectFit: "contain",
-          pointerEvents: "none",
-        }}
-      />
-    );
-  }
+  const targetFrame = Math.max(
+    0,
+    Math.min(
+      durationInFrames - 1,
+      Math.round((currentTime - overlay.startTime) * fps),
+    ),
+  );
 
+  // Sync play/pause edges and explicit scrubs. During play we only seek on
+  // the play edge and when seekVersion bumps — the Player's own clock drives
+  // frames in between so animation runs at composition fps, not transport fps.
   useEffect(() => {
     const p = playerRef.current;
     if (!p) return;
-    const target = Math.max(
-      0,
-      Math.min(
-        durationInFrames - 1,
-        Math.round((currentTime - overlay.startTime) * fps),
-      ),
-    );
-    p.pause();
-    p.seekTo(target);
-  }, [currentTime, overlay.startTime, durationInFrames, fps]);
+    p.seekTo(targetFrame);
+    if (isPlaying) p.play();
+    else p.pause();
+    // targetFrame is intentionally omitted — we don't want to re-seek every
+    // transport tick during playback.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPlaying, seekVersion]);
+
+  // While paused, follow currentTime so scrubbing and programmatic seeks
+  // stay frame-accurate. During playback the Player drives itself.
+  useEffect(() => {
+    if (isPlaying) return;
+    const p = playerRef.current;
+    if (!p) return;
+    p.seekTo(targetFrame);
+  }, [isPlaying, targetFrame]);
 
   return (
     <Player
       ref={playerRef}
-      component={InfographicFrame}
+      component={ClientInfographicFrame}
       compositionWidth={pxW}
       compositionHeight={pxH}
       durationInFrames={durationInFrames}
@@ -118,14 +132,21 @@ function safeJson(s: string): Record<string, unknown> {
  * Client-side prop transforms. Image overlays store filePath relative to the
  * uploads dir; the Remotion Player running in the browser needs a full HTTP
  * URL. Do the resolution here so component code stays pure.
+ *
+ * `version` (overlay.updatedAt) is appended as ?v= so that an in-place asset
+ * regeneration — which overwrites the same path — busts the browser cache.
  */
 function resolveClientProps(
   componentId: string | null,
   raw: Record<string, unknown>,
+  version?: string | null,
 ): Record<string, unknown> {
   if (componentId === "image.basic") {
     const src = (raw.src as string) || (raw.filePath as string) || "";
-    return { ...raw, src: src ? api.mediaUrl(src) : "" };
+    if (!src) return { ...raw, src: "" };
+    const base = api.mediaUrl(src);
+    const versioned = version ? `${base}${base.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}` : base;
+    return { ...raw, src: versioned };
   }
   return raw;
 }

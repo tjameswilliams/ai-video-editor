@@ -81,6 +81,7 @@ describe("buildAuthoringUserMessage", () => {
       brief: "brief",
       durationSeconds: 2,
     });
-    expect(msg.trim().endsWith("```tsx block, nothing else.")).toBe(true);
+    // Fresh attempts emit via the submit_component tool call, not a fenced block.
+    expect(msg.trim().endsWith("No fenced blocks, no prose around the call.")).toBe(true);
   });
 });

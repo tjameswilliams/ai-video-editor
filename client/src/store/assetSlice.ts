@@ -13,6 +13,8 @@ export interface AssetSlice {
   setAssetFilter: (filter: Partial<AssetSlice["assetFilter"]>) => void;
   selectAsset: (id: string | null) => void;
   toggleAssetFavorite: (id: string) => Promise<void>;
+  updateAssetMetadata: (id: string, data: { description?: string; fileName?: string; tags?: string[] }) => Promise<void>;
+  regenerateAssetDescription: (id: string, prompt?: string) => Promise<void>;
   deleteAsset: (id: string) => Promise<void>;
 }
 
@@ -59,6 +61,16 @@ export const createAssetSlice: StateCreator<AppState, [], [], AssetSlice> = (set
     if (!asset) return;
     await api.updateAsset(id, { favorite: asset.favorite !== 1 });
     await get().loadAssets();
+  },
+
+  updateAssetMetadata: async (id, data) => {
+    const updated = await api.updateAsset(id, data);
+    set({ assets: get().assets.map((a) => (a.id === id ? updated : a)) });
+  },
+
+  regenerateAssetDescription: async (id, prompt) => {
+    const updated = await api.regenerateAssetDescription(id, prompt);
+    set({ assets: get().assets.map((a) => (a.id === id ? updated : a)) });
   },
 
   deleteAsset: async (id: string) => {

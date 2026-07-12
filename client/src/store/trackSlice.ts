@@ -1,6 +1,6 @@
 import type { StateCreator } from "zustand";
 import { api } from "../api/client";
-import type { Track, Clip, Transcription, SceneDescription } from "../types";
+import type { Track, Clip, ClipZoom, Hotspot, HotspotKind, Transcription, SceneDescription } from "../types";
 import type { AppState } from "./index";
 
 export interface TrackSlice {
@@ -27,6 +27,21 @@ export interface TrackSlice {
   createTransition: (clipAId: string, clipBId: string, type?: string, duration?: number) => Promise<void>;
   updateTransition: (id: string, data: Record<string, unknown>) => Promise<void>;
   deleteTransition: (id: string) => Promise<void>;
+  // Zoom cuts
+  pendingZoomTargetId: string | null;
+  setPendingZoomTargetId: (id: string | null) => void;
+  addClipZoom: (clipId: string, data: Partial<ClipZoom>) => Promise<ClipZoom | null>;
+  updateClipZoom: (id: string, data: Partial<ClipZoom>) => Promise<void>;
+  deleteClipZoom: (id: string) => Promise<void>;
+  suggestClipZooms: (clipId: string) => Promise<Array<Omit<ClipZoom, "id" | "clipId" | "createdAt" | "updatedAt">> | null>;
+  // Hotspots
+  hotspotPlaceMode: { active: boolean; kind: HotspotKind } | null;
+  setHotspotPlaceMode: (m: { active: boolean; kind: HotspotKind } | null) => void;
+  selectedHotspotId: string | null;
+  setSelectedHotspotId: (id: string | null) => void;
+  addHotspot: (clipId: string, data: Partial<Hotspot>) => Promise<Hotspot | null>;
+  updateHotspot: (id: string, data: Partial<Hotspot>) => Promise<void>;
+  deleteHotspot: (id: string) => Promise<void>;
   sceneDescriptions: Record<string, SceneDescription[]>;
   analyzingSceneTrackIds: string[];
   analyzeScenes: (trackId: string) => Promise<void>;
@@ -175,6 +190,71 @@ export const createTrackSlice: StateCreator<AppState, [], [], TrackSlice> = (set
     await api.deleteTransition(id);
     await get().loadTracks();
   },
+
+  // Zoom cuts
+  pendingZoomTargetId: null,
+  setPendingZoomTargetId: (id) => set({ pendingZoomTargetId: id }),
+  addClipZoom: async (clipId, data) => {
+    try {
+      const created = await api.createClipZoom(clipId, data);
+      await get().loadTracks();
+      return created;
+    } catch (e) {
+      console.error("[store] addClipZoom failed", e);
+      return null;
+    }
+  },
+  updateClipZoom: async (id, data) => {
+    try {
+      await api.updateClipZoom(id, data);
+      await get().loadTracks();
+    } catch (e) {
+      console.error("[store] updateClipZoom failed", e);
+    }
+  },
+  deleteClipZoom: async (id) => {
+    await api.deleteClipZoom(id);
+    await get().loadTracks();
+  },
+  suggestClipZooms: async (clipId) => {
+    try {
+      const result = await api.suggestClipZooms(clipId);
+      return result.suggestions;
+    } catch (e) {
+      console.error("[store] suggestClipZooms failed", e);
+      return null;
+    }
+  },
+
+  // Hotspots
+  hotspotPlaceMode: null,
+  setHotspotPlaceMode: (m) => set({ hotspotPlaceMode: m }),
+  selectedHotspotId: null,
+  setSelectedHotspotId: (id) => set({ selectedHotspotId: id }),
+  addHotspot: async (clipId, data) => {
+    try {
+      const created = await api.createHotspot(clipId, data);
+      await get().loadTracks();
+      return created;
+    } catch (e) {
+      console.error("[store] addHotspot failed", e);
+      return null;
+    }
+  },
+  updateHotspot: async (id, data) => {
+    try {
+      await api.updateHotspot(id, data);
+      await get().loadTracks();
+    } catch (e) {
+      console.error("[store] updateHotspot failed", e);
+    }
+  },
+  deleteHotspot: async (id) => {
+    await api.deleteHotspot(id);
+    if (get().selectedHotspotId === id) set({ selectedHotspotId: null });
+    await get().loadTracks();
+  },
+
   sceneDescriptions: {},
   analyzingSceneTrackIds: [],
   analyzeScenes: async (trackId: string) => {
