@@ -43,6 +43,18 @@ const TTS_WORKFLOW = JSON.stringify({
   "45": { class_type: "SaveAudioMP3", inputs: { filename_prefix: "audio/ComfyUI", audio: ["44", 0] } },
 });
 
+// Fish Audio S2 voice-clone TTS: the prompt text is wired in from a separate
+// titled "Prompt" primitive (node 45) rather than sitting on the TTS node's own
+// `text` field, and the output is a PreviewAudio node. Regression guard: this
+// must classify as "tts" (not "t2m"), otherwise the TTS plugin's workflow_type
+// lookup never finds it and the agent can't run it.
+const FISH_S2_TTS_WORKFLOW = JSON.stringify({
+  "14": { class_type: "FishS2VoiceCloneTTS", _meta: { title: "Fish S2 Voice Clone TTS" }, inputs: { model_path: "s2-pro-fp8", text: ["45", 0], reference_audio: ["15", 0], seed: 42 } },
+  "15": { class_type: "LoadAudio", _meta: { title: "Load Audio" }, inputs: { audio: "tim2.mp3" } },
+  "16": { class_type: "PreviewAudio", _meta: { title: "Preview Audio" }, inputs: { audio: ["14", 0] } },
+  "45": { class_type: "PrimitiveStringMultiline", _meta: { title: "Prompt" }, inputs: { value: "Hello! [excited] This is my cloned voice." } },
+});
+
 // Workflow with positive AND negative prompt nodes + CFGGuider (like LTX 2.3)
 const POS_NEG_WORKFLOW = JSON.stringify({
   "34": { class_type: "LTXVConditioning", inputs: { frame_rate: ["65", 0], positive: ["36", 0], negative: ["35", 0] } },
@@ -110,6 +122,14 @@ describe("analyzeWorkflow", () => {
     expect(result.promptNodeId).toBe("44");
     expect(result.outputNodeId).toBe("16"); // PreviewAudio (node 16) comes first in numeric iteration order
     expect(result.voiceInputNodeId).toBe("15");
+  });
+
+  test("detects Fish S2 tts workflow with prompt wired from a titled primitive", () => {
+    const result = analyzeWorkflow(FISH_S2_TTS_WORKFLOW);
+    expect(result.suggestedType).toBe("tts");
+    expect(result.promptNodeId).toBe("45"); // the titled "Prompt" primitive, not the TTS node's own text field
+    expect(result.voiceInputNodeId).toBe("15");
+    expect(result.outputNodeId).toBe("16");
   });
 
   test("detects ia2v workflow", () => {

@@ -65,6 +65,7 @@ const AUDIO_DURATION_KEYS = new Set([
 
 const TTS_NODE_TYPES = new Set([
   "VibeVoiceSingleSpeakerNode", "VibeVoiceMultiSpeakerNode",
+  "FishS2VoiceCloneTTS", "FishS2TTS",
 ]);
 
 // String-primitive node types a workflow author may expose as the editable
@@ -323,11 +324,17 @@ export function analyzeWorkflow(workflowJson: string): WorkflowAnalysis {
       details.push(`Output: ${node.class_type} (node ${nodeId})`);
     }
 
-    // TTS nodes (VibeVoice etc.) — these have a text field, not a CLIP prompt
-    if (TTS_NODE_TYPES.has(node.class_type) && !promptNodeId) {
-      promptNodeId = nodeId;
+    // TTS nodes (VibeVoice, Fish S2, etc.) — these have a text field, not a CLIP
+    // prompt. Mark the workflow as TTS whenever such a node is present, even if
+    // the prompt slot was already resolved via a titled "Prompt" primitive
+    // (a common authoring pattern where the text is wired in from a separate
+    // node). Only claim the node itself as the prompt slot when none was found.
+    if (TTS_NODE_TYPES.has(node.class_type)) {
       hasTTSNode = true;
-      details.push(`TTS: ${node.class_type} (node ${nodeId})`);
+      if (!promptNodeId) {
+        promptNodeId = nodeId;
+        details.push(`TTS: ${node.class_type} (node ${nodeId})`);
+      }
     }
 
     // Voice input nodes (LoadAudio used as voice clone source)
