@@ -90,6 +90,16 @@ export const api = {
       method: "PUT", body: JSON.stringify({ trackIds }),
     }),
 
+  // Upload a reaction take + captured session → sliced Reaction/Source tracks.
+  reactionUpload: async (projectId: string, file: File, session: unknown, anchor = 0) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("session", JSON.stringify(session));
+    formData.append("anchor", String(anchor));
+    const res = await fetch(`/api/projects/${projectId}/tracks/reaction-upload`, { method: "POST", body: formData });
+    if (!res.ok) throw new Error(`Reaction upload failed: ${res.status}`);
+    return res.json() as Promise<{ success: boolean; reactionTrackId: string; sourceTrackId: string; reactionClips: number; sourceClips: number }>;
+  },
   // Upload clip to existing track (append at end)
   uploadClipToTrack: async (trackId: string, file: File) => {
     const formData = new FormData();
@@ -105,6 +115,11 @@ export const api = {
     }),
 
   // Clips
+  stitchClips: (projectId: string, clipIds: string[]) =>
+    request<{ clipId: string; mode: "merge" | "concat"; pieces: number; duration?: number }>(
+      `/projects/${projectId}/clips/stitch`,
+      { method: "POST", body: JSON.stringify({ clipIds }) },
+    ),
   duplicateClip: (clipId: string, offset: number) =>
     request<{ success: boolean; clipId: string }>(`/clips/${clipId}/duplicate`, {
       method: "POST", body: JSON.stringify({ offset }),

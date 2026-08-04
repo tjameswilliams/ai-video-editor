@@ -1,33 +1,11 @@
 import { resolve } from "path";
 import { readFileSync, existsSync } from "fs";
-import { execFileSync } from "child_process";
-import { getUploadsDir, getFfmpegPath } from "../lib/config";
+import { getUploadsDir } from "../lib/config";
 import { describeImageCached } from "../lib/vision";
+import { prepareImageForVision } from "../lib/imageForVision";
 import { estimateTokens } from "../lib/llm";
 import { db, schema } from "../db/client";
 import { eq } from "drizzle-orm";
-
-const MAX_IMAGE_DIMENSION = 1024;
-
-/** Resize image to fit within MAX_IMAGE_DIMENSION and return as JPEG buffer */
-export function resizeImageForVision(filePath: string): Buffer {
-  const raw = readFileSync(filePath);
-  try {
-    // Use ffmpeg to resize to max dimension and output JPEG to stdout
-    const result = execFileSync(getFfmpegPath(), [
-      "-i", filePath,
-      "-vf", `scale='min(${MAX_IMAGE_DIMENSION},iw)':'min(${MAX_IMAGE_DIMENSION},ih)':force_original_aspect_ratio=decrease`,
-      "-q:v", "6",
-      "-f", "image2",
-      "-vcodec", "mjpeg",
-      "pipe:1",
-    ], { maxBuffer: 10 * 1024 * 1024, stdio: ["pipe", "pipe", "pipe"] });
-    return result;
-  } catch {
-    // If ffmpeg fails, return the original buffer
-    return raw;
-  }
-}
 
 /** Process message attachments into LLM-compatible content parts */
 export async function processAttachments(
@@ -52,15 +30,27 @@ export async function processAttachments(
       // Include resized base64 image for vision-capable LLMs (OpenAI, etc.)
       if (existsSync(filePath)) {
         try {
-          const resized = resizeImageForVision(filePath);
-          const base64 = resized.toString("base64");
-          console.log(`[chat] Attaching image "${att.name}" (${(resized.length / 1024).toFixed(0)}KB resized) as vision content`);
-          contentParts.push({
-            type: "image_url",
-            image_url: { url: `data:image/jpeg;base64,${base64}` },
-          });
+          const prepared = await prepareImageForVision(filePath, att.type);
+          if (prepared) {
+            const base64 = prepared.data.toString("base64");
+            console.log(`[chat] Attaching image "${att.name}" (${(prepared.data.length / 1024).toFixed(0)}KB, ${prepared.mediaType}) as vision content`);
+            contentParts.push({
+              type: "image_url",
+              image_url: { url: `data:${prepared.mediaType};base64,${base64}` },
+            });
+          } else {
+            console.warn(`[chat] Skipping "${att.name}" (${att.type}) — not a format the vision API accepts and it could not be converted`);
+            contentParts.push({
+              type: "text",
+              text: `[Attached image "${att.name}" (${att.type}) could not be converted to a format the model can see. Supported formats: PNG, JPEG, GIF, WebP, SVG.]`,
+            });
+          }
         } catch (err) {
-          console.error(`[chat] Failed to read image "${att.name}":`, (err as Error).message);
+          console.error(`[chat] Failed to prepare image "${att.name}":`, (err as Error).message);
+          contentParts.push({
+            type: "text",
+            text: `[Attached image "${att.name}" could not be read: ${(err as Error).message}]`,
+          });
         }
       } else {
         console.warn(`[chat] Image file not found: ${filePath}`);

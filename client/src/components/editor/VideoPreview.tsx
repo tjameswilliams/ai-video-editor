@@ -398,6 +398,11 @@ function VideoTrackLayer({
   const posRef = useRef<HTMLDivElement>(null);
   const chromaProcessorRef = useRef<ReturnType<typeof createChromaKeyProcessor> | null>(null);
   const loadedClipIdRef = useRef<string | null>(null);
+  // The <video> src actually loaded. Keyed on file URL (not clip id) so that a
+  // single file sliced into several contiguous clips — a reaction take split
+  // into commentary/PiP segments, or silence-removed pieces — plays straight
+  // through instead of reloading (and stalling) at every clip boundary.
+  const loadedSrcRef = useRef<string | null>(null);
   const lastSeekVersionRef = useRef(seekVersion);
   const updateClip = useStore((s) => s.updateClip);
   const selectClip = useStore((s) => s.selectClip);
@@ -620,17 +625,20 @@ function VideoTrackLayer({
         video.removeAttribute("src");
         video.load();
         loadedClipIdRef.current = null;
+        loadedSrcRef.current = null;
       }
       lastSeekVersionRef.current = seekVersion;
       return;
     }
 
-    const needsNewSource = loadedClipIdRef.current !== result.clip.id;
+    // Append updatedAt so the regenerate-in-place flow forces a fresh fetch
+    // (the file was overwritten on disk; URL alone wouldn't change).
+    const newSrc = withVersion(api.mediaUrl(result.clip.filePath), result.clip.updatedAt);
+    const needsNewSource = loadedSrcRef.current !== newSrc;
 
     if (needsNewSource) {
-      // Append updatedAt so the regenerate-in-place flow forces a fresh fetch
-      // (the file was overwritten on disk; URL alone wouldn't change).
-      video.src = withVersion(api.mediaUrl(result.clip.filePath), result.clip.updatedAt);
+      video.src = newSrc;
+      loadedSrcRef.current = newSrc;
       loadedClipIdRef.current = result.clip.id;
       video.load();
 
@@ -648,8 +656,23 @@ function VideoTrackLayer({
           video.play().catch(() => {});
         }
       }, { once: true });
-    } else if (seekVersion !== lastSeekVersionRef.current) {
-      if (video.readyState >= 1) {
+    } else {
+      // Same underlying file — a contiguous slice of an already-loaded clip
+      // (reaction commentary↔PiP, or silence-removed pieces). Don't reload; that
+      // stalls playback. Just adopt the new clip, refresh its playback rate, and
+      // correct the position only on an explicit scrub or a real (non-contiguous)
+      // jump — smooth continuous playback needs no seek.
+      loadedClipIdRef.current = result.clip.id;
+      const c = result.clip;
+      const ri = c.speedRampIn || 0;
+      const ro = c.speedRampOut || 0;
+      const rawDur = (c.trimEnd || c.duration || 0) - (c.trimStart || 0);
+      const outT = useStore.getState().currentTime - (c.offset || 0);
+      video.playbackRate = (ri > 0 || ro > 0)
+        ? getInstantaneousSpeed(outT, rawDur, c.speed || 1, ri, ro)
+        : (c.speed || 1);
+      const scrubbed = seekVersion !== lastSeekVersionRef.current;
+      if (video.readyState >= 1 && (scrubbed || Math.abs(video.currentTime - result.localTime) > 0.35)) {
         video.currentTime = result.localTime;
       }
     }

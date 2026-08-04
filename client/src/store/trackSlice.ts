@@ -1,12 +1,13 @@
 import type { StateCreator } from "zustand";
 import { api } from "../api/client";
-import type { Track, Clip, ClipZoom, Hotspot, HotspotKind, Transcription, SceneDescription } from "../types";
+import type { Track, Clip, ClipZoom, Hotspot, HotspotKind, Transcription, SceneDescription, ReactionSession } from "../types";
 import type { AppState } from "./index";
 
 export interface TrackSlice {
   tracks: Track[];
   loadTracks: () => Promise<void>;
   uploadTrack: (file: File) => Promise<Track>;
+  uploadReaction: (file: File, session: ReactionSession) => Promise<void>;
   updateTrack: (id: string, data: Partial<Track>) => Promise<void>;
   deleteTrack: (id: string) => Promise<void>;
   reorderTracks: (trackIds: string[]) => Promise<void>;
@@ -17,6 +18,7 @@ export interface TrackSlice {
   pendingEmptyTrackId: string | null;
   dismissEmptyTrack: () => void;
   splitClip: (trackId: string, clipId: string, time: number) => Promise<void>;
+  stitchClips: (clipIds: string[]) => Promise<void>;
   extractAudio: (clipId: string) => Promise<void>;
   freezeFrame: (clipId: string, time: number, duration?: number) => Promise<void>;
   toggleClipLock: (clipId: string) => Promise<void>;
@@ -90,6 +92,13 @@ export const createTrackSlice: StateCreator<AppState, [], [], TrackSlice> = (set
     get().loadAssets();
     return track;
   },
+  uploadReaction: async (file: File, session: ReactionSession) => {
+    const project = get().project;
+    if (!project) throw new Error("No project selected");
+    await api.reactionUpload(project.id, file, session);
+    await get().loadTracks();
+    get().loadAssets();
+  },
   updateTrack: async (id: string, data: Partial<Track>) => {
     await api.updateTrack(id, data);
     await get().loadTracks();
@@ -144,6 +153,14 @@ export const createTrackSlice: StateCreator<AppState, [], [], TrackSlice> = (set
   dismissEmptyTrack: () => set({ pendingEmptyTrackId: null }),
   splitClip: async (trackId: string, clipId: string, time: number) => {
     await api.splitClip(trackId, clipId, time);
+    await get().loadTracks();
+  },
+  stitchClips: async (clipIds: string[]) => {
+    const project = get().project;
+    if (!project || clipIds.length < 2) return;
+    const result = await api.stitchClips(project.id, clipIds);
+    // Select the resulting clip, clear the multi-selection.
+    set({ selectedClipId: result.clipId, selectedClipIds: [result.clipId] });
     await get().loadTracks();
   },
   extractAudio: async (clipId: string) => {

@@ -1,6 +1,7 @@
-import { resolve } from "path";
+import { resolve, dirname, join } from "path";
 import { existsSync, mkdirSync, statSync } from "fs";
 import { rename, unlink } from "fs/promises";
+import { newId } from "./nanoid";
 import { spawnProcess } from "./compat";
 import { debugExport } from "./debugLog";
 import { getUploadsDir, getFfmpegPath, getFfprobePath } from "./config";
@@ -54,6 +55,7 @@ export interface MediaInfo {
   height?: number;
   frameRate?: number;
   videoCodec?: string;
+  pixFmt?: string;
   hasVideo: boolean;
   // Audio
   sampleRate?: number;
@@ -86,6 +88,7 @@ export async function getMediaInfo(filePath: string): Promise<MediaInfo> {
     height: videoStream ? parseInt(videoStream.height) : undefined,
     frameRate,
     videoCodec: videoStream?.codec_name,
+    pixFmt: videoStream?.pix_fmt,
     hasVideo: !!videoStream,
     sampleRate: audioStream ? parseInt(audioStream.sample_rate) : undefined,
     channels: audioStream ? parseInt(audioStream.channels) : undefined,
@@ -137,6 +140,74 @@ export async function getMediaInfoForUpload(filePath: string): Promise<MediaInfo
     if (fixed) info = await getMediaInfo(filePath);
   }
   return info;
+}
+
+/**
+ * Normalize a MediaRecorder capture into a clean, seekable H.264 MP4 at
+ * `destPath`. Browser recordings (VP8/VP9 WebM, or fragmented MP4) have sparse
+ * keyframes and streaming containers that make frame-accurate seeking and
+ * multi-input compositing unreliable — which matters a lot for a reaction take
+ * that gets sliced into many clips and overlaid. Re-encoding once on ingest
+ * fixes both the preview (seek) and the export (per-clip trim + PiP overlay).
+ * Returns false if ffmpeg fails (caller should fall back to the original file).
+ */
+export async function transcodeToH264Mp4(srcPath: string, destPath: string): Promise<boolean> {
+  const res = await runFFmpeg([
+    "-i", srcPath,
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+    // Dense-ish keyframes so trims/seeks land accurately without bloating size.
+    "-g", "60",
+    "-c:a", "aac", "-b:a", "192k",
+    "-movflags", "+faststart",
+    "-y", destPath,
+  ]);
+  return res.success;
+}
+
+/** Codecs the browser preview (Chromium) and our export both handle cleanly. */
+function isExportFriendly(info: MediaInfo): boolean {
+  const codec = (info.videoCodec || "").toLowerCase();
+  const codecOk = codec === "h264" || codec === "avc1";
+  // High-bit-depth (10/12-bit) formats break Chromium decode ("Unsupported
+  // pixel format") and complicate the filter graph; require 8-bit yuv420p-ish.
+  const pf = (info.pixFmt || "").toLowerCase();
+  const pixOk = pf === "" || (!/(10|12)(le|be)?$/.test(pf) && !/p010|p012|yuv44|yuv42[20]p1/.test(pf));
+  return codecOk && pixOk;
+}
+
+/**
+ * Make a video file safe for both the preview and the export by re-encoding it
+ * to H.264 8-bit in place when its codec/pixel-format isn't universally
+ * decodable (e.g. YouTube's VP9/AV1, often 10-bit — which Chromium renders black
+ * with "Unsupported pixel format"). No-op and cheap for already-friendly files,
+ * so it self-caches: the first export normalizes a clip, later ones skip it.
+ * Replaces the file atomically (temp + rename). Returns true if it transcoded.
+ */
+export async function ensureExportFriendlyVideo(absPath: string): Promise<boolean> {
+  if (!existsSync(absPath)) return false;
+  let info: MediaInfo;
+  try { info = await getMediaInfo(absPath); } catch { return false; }
+  if (!info.hasVideo || isExportFriendly(info)) return false;
+
+  const dir = dirname(absPath);
+  const tmp = join(dir, `.norm_${newId()}.mp4`);
+  const res = await runFFmpeg([
+    "-i", absPath,
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-g", "60",
+    // Keep audio as-is when already AAC, else re-encode; -c:a aac is safe either way.
+    "-c:a", "aac", "-b:a", "192k",
+    "-movflags", "+faststart",
+    "-y", tmp,
+  ]);
+  if (!res.success || !existsSync(tmp)) {
+    await unlink(tmp).catch(() => {});
+    return false;
+  }
+  await rename(tmp, absPath).catch(async (e) => {
+    await unlink(tmp).catch(() => {});
+    throw e;
+  });
+  return true;
 }
 
 export async function generateWaveformData(filePath: string, numPeaks: number = 800): Promise<number[]> {
@@ -972,8 +1043,24 @@ async function buildTrackFilters(
     filterParts.push(`${concatParts.join("")}concat=n=${concatParts.length}:v=1:a=0[${outputLabel}]`);
     trackDuration = concatPos;
   } else if (videoOutputs.length === 1) {
-    filterParts.push(`${videoOutputs[0]}copy[${outputLabel}]`);
-    trackDuration = effectiveDurs[0];
+    // A lone clip must still honor its offset — otherwise a sparse track with a
+    // single clip (e.g. a reaction Source track covering one source span) renders
+    // the clip at t=0 and shows black during its actual span. Prepend a gap to
+    // place it at its offset, mirroring the multi-clip concat path above.
+    const off = clips[0].offset;
+    if (off > 0.01) {
+      const fmt = hasAlpha ? "yuva420p" : "yuv420p";
+      const gapColor = hasAlpha ? "black@0" : "black";
+      const gapLabel = `${trackPrefix}gap0`;
+      filterParts.push(
+        `color=c=${gapColor}:s=${resolution.width}x${resolution.height}:r=${frameRate}:d=${off.toFixed(4)},format=${fmt}[${gapLabel}]`
+      );
+      filterParts.push(`[${gapLabel}]${videoOutputs[0]}concat=n=2:v=1:a=0[${outputLabel}]`);
+      trackDuration = off + effectiveDurs[0];
+    } else {
+      filterParts.push(`${videoOutputs[0]}copy[${outputLabel}]`);
+      trackDuration = effectiveDurs[0];
+    }
   }
 
   return { inputCount: clips.length, effectiveDurs, trackDuration };
@@ -1150,7 +1237,11 @@ export async function composeTimeline(
     // (the same mapping audio placement uses). Recomputing video ends from raw
     // `offset + effectiveDuration` here — the old behavior — overshot the real
     // video by the cumulative xfade overlap and left a black, audio-only tail.
-    let maxDuration = 10;
+    // Base canvas = the longest element on the rendered timeline. Start at 0 and
+    // fall back to a small floor only when nothing is placed — a hardcoded 10s
+    // floor here padded every sub-10s render (short stitches/reactions) with a
+    // black tail.
+    let maxDuration = 0;
     for (const d of trackDurations) {
       if (d > maxDuration) maxDuration = d;
     }
@@ -1170,6 +1261,7 @@ export async function composeTimeline(
       const end = toRendered(a.offset || 0) + effDur;
       if (end > maxDuration) maxDuration = end;
     }
+    if (maxDuration <= 0) maxDuration = 10; // nothing placed — avoid a zero-length canvas
 
     let currentLabel = "";
     let compositeIdx = 0;
@@ -1185,13 +1277,16 @@ export async function composeTimeline(
       currentLabel = baseLabel;
     }
 
-    // When graphics layers exist, force a maxDuration base canvas first so
-    // every video track composites on top via overlay (eof_action=pass).
-    // Without this the first video layer becomes the base directly, and the
-    // overlay filter follows the main input's duration — so a motion graphic
-    // extending past the last video frame gets truncated to the video's EOF.
-    const hasGraphicsLayers = layers.some(l => l.type === "graphics" && l.overlays.length > 0);
-    if (hasGraphicsLayers) ensureBaseCanvas();
+    // Always composite onto a full-length (maxDuration) black base canvas. If we
+    // instead let the first (background) video track BE the base, the overlay
+    // chain inherits that track's duration (overlay output follows its main
+    // input) — so when a foreground track outlasts the background one the export
+    // is truncated to the background track's end. That's exactly the reaction PiP
+    // case: the full-span webcam/commentary track sits ABOVE a Source track that
+    // only appears while a clip plays, so using Source as the base would stop the
+    // export when the source ends (and drop the foreground PiP). A full-length
+    // base also lets graphics/overlays extend past the last video frame.
+    ensureBaseCanvas();
 
     for (let l = 0; l < layers.length; l++) {
       const layer = layers[l];

@@ -69,6 +69,7 @@ const exposedTools = [
   "set_clip_lock",
   "set_clip_speed",
   "set_clip_fade",
+  "set_clip_canvas_transform",
   "set_clip_chroma_key",
   "detect_silence",
   "remove_silence",
@@ -156,6 +157,22 @@ const toolSchemas: Record<string, { description: string; inputSchema: Record<str
     inputSchema: {
       type: "object",
       properties: { clip_id: { type: "string" }, ...projectIdProp },
+      required: ["clip_id"],
+    },
+  },
+  set_clip_canvas_transform: {
+    description:
+      "Position/size a video clip within the output frame (picture-in-picture, split-screen, quadrants). x/y are the clip CENTER as % of output (0-100); width/height are size as % of output. Higher tracks render on top. Only affects the rendered frame, not the timeline position.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clip_id: { type: "string" },
+        x: { type: "number", description: "Center x, % of output width (0-100)" },
+        y: { type: "number", description: "Center y, % of output height (0-100)" },
+        width: { type: "number", description: "Width, % of output (100 = full)" },
+        height: { type: "number", description: "Height, % of output (100 = full)" },
+        ...projectIdProp,
+      },
       required: ["clip_id"],
     },
   },

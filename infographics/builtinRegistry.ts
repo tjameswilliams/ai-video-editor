@@ -23,6 +23,7 @@ import { TitleCardFullscreen } from "./components/titleCard/Fullscreen";
 import { TitleCardMinimal } from "./components/titleCard/Minimal";
 import { DataVizBarChart } from "./components/dataViz/BarChart";
 import { DataVizCounter } from "./components/dataViz/Counter";
+import { DataVizTimer } from "./components/dataViz/Timer";
 import { DataVizProgressBar } from "./components/dataViz/ProgressBar";
 import { ListChecklist } from "./components/list/Checklist";
 import { ListTimeline } from "./components/list/Timeline";
@@ -45,6 +46,7 @@ export const BUILTIN_REGISTRY: Record<string, ComponentType<any>> = {
   "titleCard.minimal": TitleCardMinimal,
   "dataViz.barChart": DataVizBarChart,
   "dataViz.counter": DataVizCounter,
+  "dataViz.timer": DataVizTimer,
   "dataViz.progressBar": DataVizProgressBar,
   "list.checklist": ListChecklist,
   "list.timeline": ListTimeline,

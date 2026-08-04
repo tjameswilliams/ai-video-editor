@@ -89,8 +89,17 @@ export function getSystemPrompt(context: {
   selectedAssetId?: string | null;
   selectedAssetDetails?: Record<string, unknown> | null;
   subAgentsEnabled?: boolean;
+  /**
+   * User-supplied system prompt (settings key `systemPrompt`). When set it
+   * REPLACES the built-in instruction block below; the dynamic project context
+   * (tracks, selection, plan, styleguides, …) is still appended after it so the
+   * agent keeps the ids it needs to operate.
+   */
+  customInstructions?: string;
 }): string {
-  let prompt = `You are an AI video editor assistant. You help users edit, compose, and manage video projects.
+  let prompt = context.customInstructions?.trim()
+    ? context.customInstructions.trim()
+    : `You are an AI video editor assistant. You help users edit, compose, and manage video projects.
 
 You have access to tools for:
 - Project queries: get project status, clip info, timeline overview

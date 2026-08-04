@@ -19,7 +19,12 @@ import { StyleguideBuilderPane } from "../styleguide/StyleguideBuilderPane";
 import { RemotionEditorPane } from "./remotion/RemotionEditorPane";
 import { RegenerateAssetPopover } from "./RegenerateAssetPopover";
 import { RecordModal } from "./RecordModal";
-import type { Track, Clip, ClipZoom, Hotspot, HotspotKind, Overlay, Transition, AssetProvenance } from "../../types";
+import { Icon } from "../ui/Icon";
+import type { Track, Clip, ClipZoom, Hotspot, HotspotKind, Overlay, Transition, AssetProvenance, ReactionSource, ReactionSession } from "../../types";
+
+/** Track that clip-hunt drops candidates on; its clips seed the reaction queue.
+ *  Mirrors REVIEW_TRACK_NAME in server/lib/subAgent.ts. */
+const REVIEW_TRACK_NAME = "🔎 Clip Review";
 
 /**
  * Auto-scroll helper for timeline dragging.
@@ -116,19 +121,55 @@ export function EditorPane() {
 function ProjectEditorPane() {
   const project = useStore((s) => s.project);
   const tracks = useStore((s) => s.tracks);
+  const assets = useStore((s) => s.assets);
   const uploadTrack = useStore((s) => s.uploadTrack);
+  const uploadReaction = useStore((s) => s.uploadReaction);
   const currentTime = useStore((s) => s.currentTime);
   const isPlaying = useStore((s) => s.isPlaying);
   const setIsPlaying = useStore((s) => s.setIsPlaying);
   const setCurrentTime = useStore((s) => s.setCurrentTime);
   const selectedTrackId = useStore((s) => s.selectedTrackId);
   const selectedClipId = useStore((s) => s.selectedClipId);
+  const selectedClipIds = useStore((s) => s.selectedClipIds);
+  const stitchClips = useStore((s) => s.stitchClips);
   const selectTrack = useStore((s) => s.selectTrack);
   const selectClip = useStore((s) => s.selectClip);
   const deleteClip = useStore((s) => s.deleteClip);
   const selectedOverlayId = useStore((s) => s.selectedOverlayId);
   const selectOverlay = useStore((s) => s.selectOverlay);
   const createOverlay = useStore((s) => s.createOverlay);
+
+  // Reaction queue: video clips from tracks marked as reaction sources — either
+  // the AI clip-hunt review track OR any track the user flags via its context
+  // menu. Ordered top-to-bottom by track, then left-to-right by offset. When
+  // non-empty, the recorder opens in reaction mode (play each while recording).
+  const reactionSources = useMemo<ReactionSource[]>(() => {
+    const sourceTracks = tracks
+      .filter((t) => t.reactionSource === 1 || t.name === REVIEW_TRACK_NAME)
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    if (sourceTracks.length === 0) return [];
+    const byPath = new Map(assets.map((a) => [a.filePath, a] as const));
+    return sourceTracks.flatMap((t) =>
+      [...t.clips]
+        .filter((c) => c.type === "video")
+        .sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0))
+        .map((c) => {
+          const asset = byPath.get(c.filePath);
+          const trimStart = c.trimStart ?? 0;
+          const trimEnd = c.trimEnd ?? c.duration ?? 0;
+          const label = String(asset?.description || asset?.prompt || c.fileName || "clip").slice(0, 80);
+          return {
+            sourceClipId: c.id,
+            label,
+            filePath: c.filePath,
+            trimStart,
+            trimEnd,
+            duration: Math.max(0, trimEnd - trimStart),
+            thumbnailUrl: c.thumbnailsPath ? thumbUrl(c.id, 0) : undefined,
+          };
+        }),
+    );
+  }, [tracks, assets]);
   const deleteOverlay = useStore((s) => s.deleteOverlay);
   const splitClip = useStore((s) => s.splitClip);
   const extractAudio = useStore((s) => s.extractAudio);
@@ -148,6 +189,8 @@ function ProjectEditorPane() {
   const [pxPerSec, setPxPerSec] = useState(50);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [showRecord, setShowRecord] = useState(false);
+  const [clipMenu, setClipMenu] = useState<{ x: number; y: number; clipIds: string[] } | null>(null);
+  const [stitching, setStitching] = useState(false);
   const timelineRef = useRef<HTMLDivElement>(null);
   const [selectedTransition, setSelectedTransition] = useState<Transition | null>(null);
   const [confirmDeleteTrackId, setConfirmDeleteTrackId] = useState<string | null>(null);
@@ -505,6 +548,7 @@ function ProjectEditorPane() {
                     currentTime={currentTime}
                     selectedTrackId={selectedTrackId}
                     selectedClipId={selectedClipId}
+                    selectedClipIds={selectedClipIds}
                     selectedOverlayId={selectedOverlayId}
                     onSelectTrack={selectTrack}
                     onSelectClip={selectClip}
@@ -512,6 +556,7 @@ function ProjectEditorPane() {
                     onSeek={setCurrentTime}
                     onSelectTransition={setSelectedTransition}
                     onDeleteTrack={handleDeleteTrack}
+                    onOpenClipMenu={(x, y, ids) => setClipMenu({ x, y, clipIds: ids })}
                   />
                 </div>
               ))}
@@ -596,10 +641,86 @@ function ProjectEditorPane() {
       {showRecord && (
         <RecordModal
           targetResolution={project?.resolution ?? undefined}
+          reactionSources={reactionSources.length ? reactionSources : undefined}
           onClose={() => setShowRecord(false)}
-          onSave={async (file) => { await uploadTrack(file); }}
+          onSave={async (file: File, session?: ReactionSession) => {
+            // With captured segments, slice the take into synced Reaction (PiP) +
+            // Source tracks; otherwise it's a plain recording.
+            if (session && session.segments.length) {
+              await uploadReaction(file, session);
+            } else {
+              await uploadTrack(file);
+            }
+          }}
         />
       )}
+      {clipMenu && (
+        <ClipContextMenu
+          x={clipMenu.x}
+          y={clipMenu.y}
+          clipIds={clipMenu.clipIds}
+          busy={stitching}
+          onClose={() => setClipMenu(null)}
+          onStitch={async () => {
+            setStitching(true);
+            try { await stitchClips(clipMenu.clipIds); }
+            finally { setStitching(false); setClipMenu(null); }
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Right-click menu for one or more selected clips. Its headline action is
+ * "Stitch" — combine the selected clips into one (lossless when they're
+ * contiguous pieces of the same source, otherwise a re-encoded concat). Only
+ * enabled for 2+ video clips on the same track.
+ */
+function ClipContextMenu({
+  x, y, clipIds, busy, onStitch, onClose,
+}: {
+  x: number; y: number; clipIds: string[]; busy: boolean;
+  onStitch: () => void; onClose: () => void;
+}) {
+  const tracks = useStore((s) => s.tracks);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("mousedown", onDown); window.removeEventListener("keydown", onKey); };
+  }, [onClose]);
+
+  const picked = clipIds
+    .map((id) => tracks.flatMap((t) => t.clips.map((c) => ({ c, trackId: t.id }))).find((a) => a.c.id === id))
+    .filter(Boolean) as { c: Clip; trackId: string }[];
+  const sameTrack = picked.length >= 2 && picked.every((p) => p.trackId === picked[0].trackId);
+  const allVideo = picked.every((p) => p.c.type === "video");
+  const canStitch = sameTrack && allVideo && !busy;
+  const reason = picked.length < 2 ? "Shift-click to select 2+ clips"
+    : !sameTrack ? "Clips must be on the same track"
+    : !allVideo ? "Only video clips can be stitched" : "";
+
+  return (
+    <div
+      ref={ref}
+      className="fixed z-[60] min-w-[190px] bg-zinc-900 border border-zinc-700 rounded shadow-xl py-1 text-xs text-zinc-200"
+      style={{ left: x, top: y }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button
+        type="button"
+        disabled={!canStitch}
+        onClick={() => { if (canStitch) onStitch(); }}
+        className="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-zinc-800 disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-default"
+      >
+        <Icon name="layers" size={12} />
+        {busy ? "Stitching…" : `Stitch ${picked.length || clipIds.length} clips`}
+      </button>
+      {reason && <div className="px-3 py-1 text-[10px] text-zinc-500 leading-snug">{reason}</div>}
     </div>
   );
 }
@@ -611,6 +732,7 @@ function TrackRow({
   currentTime,
   selectedTrackId,
   selectedClipId,
+  selectedClipIds,
   selectedOverlayId,
   onSelectTrack,
   onSelectClip,
@@ -618,6 +740,7 @@ function TrackRow({
   onSeek,
   onSelectTransition,
   onDeleteTrack,
+  onOpenClipMenu,
 }: {
   track: Track;
   trackIndex: number;
@@ -625,13 +748,15 @@ function TrackRow({
   currentTime: number;
   selectedTrackId: string | null;
   selectedClipId: string | null;
+  selectedClipIds: string[];
   selectedOverlayId: string | null;
   onSelectTrack: (id: string) => void;
-  onSelectClip: (id: string) => void;
+  onSelectClip: (id: string | null, additive?: boolean) => void;
   onSelectOverlay: (id: string | null) => void;
   onSeek: (t: number) => void;
   onSelectTransition: (t: Transition | null) => void;
   onDeleteTrack: (id: string) => void;
+  onOpenClipMenu: (x: number, y: number, clipIds: string[]) => void;
 }) {
   const updateOverlay = useStore((s) => s.updateOverlay);
   const updateClip = useStore((s) => s.updateClip);
@@ -820,7 +945,7 @@ function TrackRow({
           const ts = clip.trimStart || 0;
           const te = clip.trimEnd || clip.duration || 0;
           const effectiveDur = clipEffectiveDur(clip);
-          const isClipSelected = selectedClipId === clip.id;
+          const isClipSelected = selectedClipIds.includes(clip.id);
           const isClipVideo = clip.type === "video";
 
           return (
@@ -834,7 +959,16 @@ function TrackRow({
               transcriptions={trackTranscriptions}
               lane={laneMap.get(clip.id) || 0}
               laneHeight={LANE_HEIGHT}
-              onSelect={() => { onSelectOverlay(null); onSelectClip(clip.id); }}
+              onSelect={(additive) => { onSelectOverlay(null); onSelectClip(clip.id, additive); }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                // Right-clicking a clip outside the current multi-selection makes
+                // it the selection; inside it keeps the group so you can stitch.
+                const ids = selectedClipIds.includes(clip.id) ? selectedClipIds : [clip.id];
+                if (!selectedClipIds.includes(clip.id)) { onSelectOverlay(null); onSelectClip(clip.id); }
+                onOpenClipMenu(e.clientX, e.clientY, ids);
+              }}
               onMove={(newOffset) => updateClip(clip.id, { offset: newOffset })}
               onTrimStart={(ts) => updateClip(clip.id, { trimStart: ts })}
               onTrimEnd={(te) => updateClip(clip.id, { trimEnd: te })}
@@ -1069,15 +1203,46 @@ function OverlayActionBar({ overlayId }: { overlayId: string }) {
   );
 }
 
+// Custom-speed field bounds. The slider/presets cover the common 0.25–4× range;
+// the numeric field can go beyond for e.g. heavily sped-up long recordings. The
+// render pipeline handles arbitrary speeds (setpts for video, chained atempo for
+// audio — see server/lib/video.ts), so these are just sane UI guardrails.
+const MIN_SPEED_INPUT = 0.1;
+const MAX_SPEED_INPUT = 20;
+
+/** Trim float noise for display, e.g. 1.7500001 → "1.75", 2 → "2". */
+function formatSpeed(s: number): string {
+  return String(Math.round(s * 100) / 100);
+}
+
 function ClipPropertiesPanel({ clipId }: { clipId: string }) {
   const tracks = useStore((s) => s.tracks);
   const updateClip = useStore((s) => s.updateClip);
   const currentTime = useStore((s) => s.currentTime);
 
   const clip = tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
+  const speed = clip?.speed || 1;
+
+  // Editable custom-speed field. Buffer keystrokes locally and only persist on
+  // commit (blur/Enter) so a server write + timeline ripple doesn't fire on
+  // every character. Re-sync when the speed changes elsewhere (slider, presets,
+  // or switching clips).
+  const [speedDraft, setSpeedDraft] = useState(() => formatSpeed(speed));
+  useEffect(() => { setSpeedDraft(formatSpeed(speed)); }, [speed, clipId]);
+
   if (!clip) return null;
 
-  const speed = clip.speed || 1;
+  const commitSpeed = (raw: string) => {
+    const v = parseFloat(raw);
+    if (!Number.isFinite(v) || v <= 0) {
+      setSpeedDraft(formatSpeed(speed)); // reject invalid, restore last good value
+      return;
+    }
+    const clamped = Math.min(MAX_SPEED_INPUT, Math.max(MIN_SPEED_INPUT, v));
+    updateClip(clipId, { speed: clamped });
+    setSpeedDraft(formatSpeed(clamped));
+  };
+
   const fadeIn = clip.fadeIn || 0;
   const fadeOut = clip.fadeOut || 0;
   const volume = clip.volume ?? 1;
@@ -1120,11 +1285,25 @@ function ClipPropertiesPanel({ clipId }: { clipId: string }) {
               min={0.25}
               max={4}
               step={0.05}
-              value={speed}
+              value={Math.min(4, speed)}
               onChange={(e) => updateClip(clipId, { speed: Number(e.target.value) })}
               className="flex-1 h-1 accent-cyan-500"
             />
-            <span className="text-zinc-300 w-8 text-right">{speed.toFixed(2)}x</span>
+            <input
+              type="number"
+              min={MIN_SPEED_INPUT}
+              max={MAX_SPEED_INPUT}
+              step={0.05}
+              value={speedDraft}
+              onChange={(e) => setSpeedDraft(e.target.value)}
+              onBlur={(e) => commitSpeed(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") { commitSpeed((e.target as HTMLInputElement).value); (e.target as HTMLInputElement).blur(); }
+              }}
+              title="Custom speed — type any value"
+              className="w-11 text-right tabular-nums bg-zinc-800 text-zinc-200 rounded px-1 py-0.5 outline-none focus:ring-1 focus:ring-cyan-500"
+            />
+            <span className="text-zinc-400">x</span>
           </div>
           <div className="flex gap-1 mt-1">
             {[0.25, 0.5, 1, 1.5, 2, 4].map((s) => (
@@ -1862,6 +2041,7 @@ function ClipBlock({
   lane,
   laneHeight,
   onSelect,
+  onContextMenu,
   onMove,
   onTrimStart,
   onTrimEnd,
@@ -1874,7 +2054,8 @@ function ClipBlock({
   transcriptions: import("../../types").Transcription[];
   lane: number;
   laneHeight: number;
-  onSelect: () => void;
+  onSelect: (additive: boolean) => void;
+  onContextMenu?: (e: React.MouseEvent) => void;
   onMove: (offset: number) => void;
   onTrimStart: (trimStart: number) => void;
   onTrimEnd: (trimEnd: number) => void;
@@ -2016,7 +2197,8 @@ function ClipBlock({
         top: `${lane * laneHeight + 2}px`,
         height: `${laneHeight - 4}px`,
       }}
-      onClick={(e) => { e.stopPropagation(); onSelect(); }}
+      onClick={(e) => { e.stopPropagation(); onSelect(e.shiftKey); }}
+      onContextMenu={onContextMenu}
     >
       {/* Filmstrip (video only) */}
       {isClipVideo && clip.thumbnailsPath && totalDuration > 0 && (

@@ -8,6 +8,7 @@ import { snapshotAllClips, withUndo } from "../trackHelpers";
 import { getLockedLinkedClips, cleanupClipZooms } from "../linkedClipCascade";
 
 type ClipRow = typeof schema.clips.$inferSelect;
+type TrackRow = typeof schema.tracks.$inferSelect;
 
 const DEFAULT_NOISE_DB = -30;
 const DEFAULT_MIN_SILENCE = 0.5;
@@ -203,6 +204,33 @@ async function rippleTrack(
   }
 }
 
+/**
+ * Ripple EVERY track in the project after `afterOffset` by `delta`. Used by
+ * track-level silence removal on a reaction track: closing dead air in the
+ * commentary must shift the paired Source-track clips (and everything else) by
+ * the same amount so the sync captured at record time is preserved.
+ */
+async function rippleAllTracks(
+  projectId: string,
+  afterOffset: number,
+  delta: number,
+  excludeIds: Set<string>,
+  now: string,
+): Promise<void> {
+  if (delta === 0) return;
+  const tracks = await db.select().from(schema.tracks).where(eq(schema.tracks.projectId, projectId));
+  for (const t of tracks) {
+    await rippleTrack(t.id, afterOffset, delta, excludeIds, now);
+  }
+}
+
+/** A sync-locked reaction segment (source-playing PiP span) — protected from
+ *  silence cuts. Distinct from an extracted-audio clip, which is also `locked`
+ *  but carries a `linkedClipId`. */
+function isProtectedReactionClip(clip: ClipRow): boolean {
+  return !!clip.locked && !clip.linkedClipId && clip.type === "video";
+}
+
 const remove_silence: ToolHandler = async (args, projectId, undoContext) => {
   const clipId = args.clip_id as string;
   const action = (args.action as "remove" | "speed_up") || "remove";
@@ -221,6 +249,18 @@ const remove_silence: ToolHandler = async (args, projectId, undoContext) => {
 
   const [clip] = await db.select().from(schema.clips).where(eq(schema.clips.id, clipId));
   if (!clip) return { success: false, result: "Clip not found" };
+
+  // Reaction-aware guard: this single-clip tool ripples only the clip's own
+  // track, which would slide a reaction take out of sync with its paired Source
+  // track. Route reaction tracks to remove_track_silence (skips locked spans,
+  // ripples all tracks together).
+  if (isProtectedReactionClip(clip)) {
+    return { success: false, result: "This is a sync-locked reaction segment (a source is playing under your PiP). Don't cut inside it — call remove_track_silence on the whole reaction track so the Source clips stay aligned." };
+  }
+  const siblings = await db.select().from(schema.clips).where(eq(schema.clips.trackId, clip.trackId));
+  if (siblings.some(isProtectedReactionClip)) {
+    return { success: false, result: `This clip is on a reaction track that has sync-locked source segments. Use remove_track_silence(track_id="${clip.trackId}") instead, so cutting your commentary keeps the Source clips lined up.` };
+  }
 
   // Keep the math exact: this tool assumes the clip plays at 1x with no ramps.
   if ((clip.speed || 1) !== 1 || (clip.speedRampIn || 0) !== 0 || (clip.speedRampOut || 0) !== 0) {
@@ -304,7 +344,126 @@ const remove_silence: ToolHandler = async (args, projectId, undoContext) => {
   });
 };
 
+/**
+ * Remove (or speed up) dead air across a WHOLE track, honoring reaction sync:
+ * sync-locked source-playing spans are never cut, only the commentary between
+ * them is tightened, and every track ripples together so the paired Source
+ * clips stay lined up with the reaction. This is the tool for "cut the silence
+ * out of my reaction recording".
+ */
+const remove_track_silence: ToolHandler = async (args, projectId, undoContext) => {
+  const trackId = args.track_id as string;
+  const action = (args.action as "remove" | "speed_up") || "remove";
+  const speed = (args.speed as number) ?? 4;
+  const preservePitch = args.preserve_pitch !== false;
+  const noiseDb = (args.noise_db as number) ?? DEFAULT_NOISE_DB;
+  const minSilence = (args.min_silence as number) ?? DEFAULT_MIN_SILENCE;
+  const padding = (args.padding as number) ?? DEFAULT_PADDING;
+
+  if (action !== "remove" && action !== "speed_up") {
+    return { success: false, result: "action must be 'remove' or 'speed_up'" };
+  }
+  if (action === "speed_up" && (speed < 1.25 || speed > 8)) {
+    return { success: false, result: "speed must be between 1.25 and 8 for speed_up" };
+  }
+
+  const [track] = await db.select().from(schema.tracks).where(eq(schema.tracks.id, trackId));
+  if (!track) return { success: false, result: "Track not found" };
+
+  const clipsAtStart = (await db.select().from(schema.clips).where(eq(schema.clips.trackId, trackId)))
+    .sort((a: ClipRow, b: ClipRow) => (a.offset || 0) - (b.offset || 0));
+  // Cuttable = not a protected reaction span, at 1x with no ramps.
+  const targetIds = clipsAtStart
+    .filter((c: ClipRow) => !isProtectedReactionClip(c) && !c.locked
+      && (c.speed || 1) === 1 && (c.speedRampIn || 0) === 0 && (c.speedRampOut || 0) === 0)
+    .map((c: ClipRow) => c.id);
+  const protectedCount = clipsAtStart.filter(isProtectedReactionClip).length;
+
+  if (targetIds.length === 0) {
+    return { success: true, result: { message: "No cuttable clips on this track (all locked or already sped).", regionsCut: 0 } };
+  }
+
+  const allTracks = await db.select().from(schema.tracks).where(eq(schema.tracks.projectId, projectId));
+  const snapshotAll = async () => (await Promise.all(allTracks.map((t: TrackRow) => snapshotAllClips(t.id)))).flat();
+
+  return withUndo({
+    undoContext,
+    projectId,
+    toolName: "remove_track_silence",
+    label: action === "remove" ? "Remove dead air (track)" : "Speed up dead air (track)",
+    snapshotBefore: async () => ({ snapshots: await snapshotAll() }),
+    execute: async () => {
+      const now = new Date().toISOString();
+      let totalDelta = 0, regionsCut = 0, clipsChanged = 0;
+
+      // Process left→right. Each cut ripples everything downstream (all tracks),
+      // so re-fetch each clip to read its now-shifted offset before cutting.
+      for (const id of targetIds) {
+        const [clip] = await db.select().from(schema.clips).where(eq(schema.clips.id, id));
+        if (!clip) continue;
+
+        const trimStart = clip.trimStart || 0;
+        const trimEnd = clip.trimEnd || clip.duration || 0;
+        const offset = clip.offset || 0;
+        const originalEffective = trimEnd - trimStart;
+
+        const { filePath } = await resolveAudioSource(clip);
+        const silences = await videoLib.detectSilences(filePath, { noiseDb, minDurationSec: minSilence });
+        const cuts = computeCuts(silences, trimStart, trimEnd, padding);
+        if (cuts.length === 0) continue;
+
+        const segs = buildSegments(cuts, trimStart, trimEnd);
+        const linked = clip.type === "video" ? await getLockedLinkedClips(clip.id) : [];
+
+        const { pieces, totalEffective } = await rebuildClip(clip, segs, action, speed, preservePitch, offset, now);
+        const delta = totalEffective - originalEffective;
+        const newIds = new Set<string>(pieces.map((p) => p.id));
+
+        // Cascade any locked linked audio (rare for a webcam reaction clip).
+        for (const audio of linked) {
+          const { pieces: audioPieces } = await rebuildClip(
+            audio, segs, action, speed, preservePitch, audio.offset || 0, now, (i) => pieces[i]?.id ?? null,
+          );
+          audioPieces.forEach((p) => newIds.add(p.id));
+        }
+
+        // Global ripple: shift the rest of the project left so sources stay synced.
+        await rippleAllTracks(projectId, offset + originalEffective, delta, newIds, now);
+
+        const firstSeg = segs.find((s) => !(action === "remove" && s.kind === "silence"));
+        if (firstSeg) {
+          const firstSpeed = action === "speed_up" && firstSeg.kind === "silence" ? speed : 1;
+          await cleanupClipZooms(clip.id, (firstSeg.end - firstSeg.start) / firstSpeed).catch(() => {});
+        }
+
+        totalDelta += delta;
+        regionsCut += segs.filter((s) => s.kind === "silence").length;
+        clipsChanged++;
+      }
+
+      if (clipsChanged === 0) {
+        return { result: { message: "No dead air detected on this track — nothing changed.", regionsCut: 0 } };
+      }
+      const verb = action === "remove" ? "Removed" : `Sped up (${speed}x)`;
+      return {
+        result: {
+          message: `${verb} dead air in ${clipsChanged} clip(s) on "${track.name}"` +
+            (protectedCount > 0 ? `, protecting ${protectedCount} sync-locked source span(s)` : "") +
+            `. Timeline tightened by ${Math.abs(totalDelta).toFixed(1)}s; all tracks rippled together so sources stay aligned.`,
+          action,
+          regionsCut,
+          deltaSeconds: Math.round(totalDelta * 1000) / 1000,
+          clipsChanged,
+          protectedSpans: protectedCount,
+        },
+      };
+    },
+    snapshotAfter: snapshotAll,
+  });
+};
+
 export const silenceOpsTools: Record<string, ToolHandler> = {
   detect_silence,
   remove_silence,
+  remove_track_silence,
 };

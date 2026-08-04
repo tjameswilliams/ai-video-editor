@@ -140,6 +140,20 @@ export async function getSubAgentConfigOverride(prefix: string): Promise<Partial
   return override;
 }
 
+/**
+ * Optional user-supplied system prompt. `systemPrompt` for the main agent;
+ * `<prefix>SystemPrompt` (e.g. `genPromptSystemPrompt`, `analysisSystemPrompt`,
+ * `clipHuntSystemPrompt`) for sub-agents. Returns null when unset/blank so
+ * callers fall back to their built-in prompt.
+ */
+export async function getCustomSystemPrompt(prefix?: string): Promise<string | null> {
+  const rows = await db.select().from(schema.settings);
+  const map: Record<string, string> = {};
+  for (const row of rows) map[row.key] = row.value;
+  const value = (map[prefix ? `${prefix}SystemPrompt` : "systemPrompt"] || "").trim();
+  return value.length > 0 ? value : null;
+}
+
 export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
@@ -796,6 +810,26 @@ export function getToolDefinitions() {
     {
       type: "function" as const,
       function: {
+        name: "remove_track_silence",
+        description: "Remove or speed up dead air across a WHOLE track at once, keeping reaction videos in sync. Unlike remove_silence (single clip, ripples one track), this skips sync-locked source-playing spans (never cuts your reaction while a source plays), tightens only the commentary, and ripples ALL tracks together so the paired Source clips stay lined up. This is the correct tool for 'cut the silence out of my reaction recording/track'. Point it at the '🎬 Reaction' track.",
+        parameters: {
+          type: "object",
+          properties: {
+            track_id: { type: "string", description: "The track to de-silence (e.g. the 🎬 Reaction track)." },
+            action: { type: "string", enum: ["remove", "speed_up"], description: "'remove' cuts silent sections and closes the gap; 'speed_up' plays them faster. Default 'remove'." },
+            speed: { type: "number", description: "Playback speed for silent sections when action='speed_up' (1.25 to 8). Default 4." },
+            preserve_pitch: { type: "boolean", description: "Keep audio pitch when speeding up silence (default true)." },
+            noise_db: { type: "number", description: "Silence threshold in dBFS (negative). Default -30." },
+            min_silence: { type: "number", description: "Minimum silent-region length to act on, in seconds. Default 0.5." },
+            padding: { type: "number", description: "Seconds of silence kept on each side of speech so words aren't clipped. Default 0.1." },
+          },
+          required: ["track_id"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
         name: "set_clip_fade",
         description: "Add fade in and/or fade out effects to a clip. Applies to both audio and video.",
         parameters: {
@@ -804,6 +838,25 @@ export function getToolDefinitions() {
             clip_id: { type: "string" },
             fade_in: { type: "number", description: "Fade in duration in seconds (0 = no fade)" },
             fade_out: { type: "number", description: "Fade out duration in seconds (0 = no fade)" },
+          },
+          required: ["clip_id"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "set_clip_canvas_transform",
+        description:
+          "Position and size a video clip within the output frame (picture-in-picture, split-screen, quadrant layouts, etc.). Coordinates are percentages of the output frame: x/y are the CENTER of the clip (0-100), width/height are its size as a percent of the output (100 = full frame). Clips on higher tracks render on top. Example quadrant layout (each clip 50%×50%): top-left x:25 y:25, top-right x:75 y:25, bottom-left x:25 y:75, bottom-right x:75 y:75. Only affects the rendered export/preview; it does not move the clip on the timeline.",
+        parameters: {
+          type: "object",
+          properties: {
+            clip_id: { type: "string", description: "The video clip ID" },
+            x: { type: "number", description: "Horizontal center of the clip, as % of output width (0-100). Values outside 0-100 place it partly offscreen." },
+            y: { type: "number", description: "Vertical center of the clip, as % of output height (0-100)." },
+            width: { type: "number", description: "Clip width as % of output width (100 = full width)." },
+            height: { type: "number", description: "Clip height as % of output height (100 = full height)." },
           },
           required: ["clip_id"],
         },
@@ -1684,6 +1737,57 @@ export function getToolDefinitions() {
             source_page_url: { type: "string", description: "Optional: the page the image was found on (for provenance)" },
           },
           required: ["url"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "fetch_video_subtitles",
+        description:
+          "Read a video's subtitles/captions from a URL (YouTube, X/Twitter, Vimeo, news embeds, etc.) WITHOUT downloading the video. Returns a timestamped transcript so you can locate exactly when a quote is said, then pass that span to download_video. Cheap first step — always try this before downloading. If the video has no captions, it says so and you fall back to download_video (full) + transcribe_media_file.",
+        parameters: {
+          type: "object",
+          properties: {
+            url: { type: "string", description: "The video page URL." },
+            langs: { type: "string", description: "Optional yt-dlp subtitle language filter (default 'en.*,en')." },
+          },
+          required: ["url"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "download_video",
+        description:
+          "Download a video (or just a time span of it) from a URL into the asset library. Prefer downloading only the span you need: pass start_time/end_time (seconds, from the subtitle transcript) to fetch just that moment. Registers a video asset and returns its assetId + filePath; place it with add_clip(file_path=...). Works on any yt-dlp-supported site.",
+        parameters: {
+          type: "object",
+          properties: {
+            url: { type: "string", description: "The video page URL." },
+            start_time: { type: "number", description: "Span start in seconds. Omit to download the whole video." },
+            end_time: { type: "number", description: "Span end in seconds. Omit to download the whole video." },
+            description: { type: "string", description: "What the clip shows / the quote said — stored as the asset's description for search and review." },
+            source_page_url: { type: "string", description: "Optional provenance URL (if different from url)." },
+          },
+          required: ["url"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "transcribe_media_file",
+        description:
+          "Transcribe a downloaded media file that is NOT on a track yet (e.g. the filePath returned by download_video). Use this for the fallback lane when a source has no subtitles: download the full video, transcribe it here, find the quote's timestamps, then trim to the span. Returns a timestamped transcript.",
+        parameters: {
+          type: "object",
+          properties: {
+            file_path: { type: "string", description: "Path relative to uploads/ (the filePath from download_video)." },
+            language: { type: "string", description: "Optional language hint (e.g. 'en')." },
+          },
+          required: ["file_path"],
         },
       },
     },

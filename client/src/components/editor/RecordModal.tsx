@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Icon } from "../ui/Icon";
+import { api } from "../../api/client";
+import type { ReactionSource, ReactionSession, ReactionLayout } from "../../types";
+import { foldSession, type RecEvent } from "../../lib/reactionSession";
 
 /**
  * Webcam/microphone recorder. Captures from a user-selected camera (including
@@ -18,12 +21,17 @@ export function RecordModal({
   onClose,
   onSave,
   targetResolution,
+  reactionSources,
 }: {
   onClose: () => void;
-  onSave: (file: File) => Promise<void>;
+  onSave: (file: File, session?: ReactionSession) => Promise<void>;
   /** Project resolution (e.g. "1080x1920"); the recorder matches its orientation by default. */
   targetResolution?: string;
+  /** When provided, the recorder runs in "reaction" mode: play these source
+   *  clips while recording and capture their timing for later timeline sync. */
+  reactionSources?: ReactionSource[];
 }) {
+  const isReaction = !!reactionSources && reactionSources.length > 0;
   const [phase, setPhase] = useState<"setup" | "recording" | "review">("setup");
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
@@ -66,6 +74,89 @@ export function RecordModal({
   // Mirror of recordedUrl so the []-dep unmount cleanup revokes the CURRENT
   // blob URL rather than the null it captured at mount time.
   const recordedUrlRef = useRef<string | null>(null);
+
+  // ── Reaction mode: source playback + segment capture ──
+  const [curIndex, setCurIndex] = useState(0);          // which queue item is loaded
+  const [sourcePlaying, setSourcePlaying] = useState(false);
+  const [sourceActive, setSourceActive] = useState(false); // a source is on-screen (playing or held)
+  const [doneIds, setDoneIds] = useState<Set<string>>(new Set());
+  const sourceVideoRef = useRef<HTMLVideoElement>(null);
+  const recStartMsRef = useRef<number>(0);              // performance.now() at recorder start
+  const eventsRef = useRef<RecEvent[]>([]);
+  const sessionRef = useRef<ReactionSession | null>(null);
+  const [segmentCount, setSegmentCount] = useState(0);  // shown in review
+  const [layout, setLayout] = useState<ReactionLayout>("overlay-fill");
+  const isSplit = layout === "split-screen-top";
+  const curSource = isReaction ? reactionSources![curIndex] : undefined;
+
+  const recRel = useCallback(() => (performance.now() - recStartMsRef.current) / 1000, []);
+  const logEvent = useCallback((kind: RecEvent["kind"]) => {
+    const src = reactionSources?.[curIndex];
+    const sv = sourceVideoRef.current;
+    if (!src || !sv) return;
+    eventsRef.current.push({ t: recRel(), kind, sourceClipId: src.sourceClipId, sourceFilePath: src.filePath, sourceTime: sv.currentTime });
+  }, [reactionSources, curIndex, recRel]);
+
+  // Load the current source clip into the hidden/PiP source <video>, seeked to
+  // its in-point, whenever the queue selection changes.
+  useEffect(() => {
+    if (!isReaction || !curSource) return;
+    const sv = sourceVideoRef.current;
+    if (!sv) return;
+    const url = api.mediaUrl(curSource.filePath);
+    if (sv.src !== url && !sv.src.endsWith(url)) sv.src = url;
+    const seek = () => { try { sv.currentTime = curSource.trimStart || 0; } catch {} };
+    if (sv.readyState >= 1) seek(); else sv.addEventListener("loadedmetadata", seek, { once: true });
+  }, [isReaction, curSource]);
+
+  const playCurrent = () => {
+    const sv = sourceVideoRef.current;
+    if (!sv || !curSource) return;
+    if (sv.currentTime < (curSource.trimStart || 0) || sv.currentTime >= (curSource.trimEnd || sv.duration)) {
+      try { sv.currentTime = curSource.trimStart || 0; } catch {}
+    }
+    sv.play().catch(() => {});
+    setSourceActive(true);
+    setSourcePlaying(true);
+    logEvent("play");
+  };
+
+  const togglePauseSource = () => {
+    const sv = sourceVideoRef.current;
+    if (!sv || !curSource) return;
+    if (sourcePlaying) {
+      sv.pause();            // frozen source, you stay in PiP
+      setSourcePlaying(false);
+      logEvent("pause");
+    } else {
+      sv.play().catch(() => {});
+      setSourcePlaying(true);
+      logEvent("resume");
+    }
+  };
+
+  // End the current source: it leaves the screen (commentary), mark it done and
+  // advance the queue. Called by Next and by reaching the clip's out-point.
+  const endCurrent = (advance: boolean) => {
+    const sv = sourceVideoRef.current;
+    if (sv) sv.pause();
+    if (sourceActive) logEvent("end");
+    setSourcePlaying(false);
+    setSourceActive(false);
+    if (curSource) setDoneIds((prev) => new Set(prev).add(curSource.sourceClipId));
+    if (advance && reactionSources && curIndex < reactionSources.length - 1) {
+      setCurIndex((i) => i + 1);
+    }
+  };
+
+  // Auto-end when the source plays past its out-point.
+  const onSourceTimeUpdate = () => {
+    const sv = sourceVideoRef.current;
+    if (!sv || !curSource || !sourcePlaying) return;
+    if (sv.currentTime >= (curSource.trimEnd || sv.duration || Infinity)) {
+      endCurrent(true);
+    }
+  };
 
   const stopStream = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -249,9 +340,25 @@ export function RecordModal({
         blobRef.current = blob;
         const url = URL.createObjectURL(blob);
         setRecordedUrl(url);
+        // In reaction mode, fold the transport events into synced segments.
+        if (isReaction) {
+          const sv = sourceVideoRef.current;
+          if (sv) sv.pause();
+          const session = foldSession(eventsRef.current, recRel());
+          sessionRef.current = session;
+          setSegmentCount(session.segments.length);
+        }
         setPhase("review");
       };
+      // Reset the reaction capture state so recStart aligns with the take's t=0.
+      if (isReaction) {
+        eventsRef.current = [];
+        sessionRef.current = null;
+        setSourcePlaying(false);
+        setSourceActive(false);
+      }
       recorder.start();
+      recStartMsRef.current = performance.now();
       recorderRef.current = recorder;
       setElapsed(0);
       setPhase("recording");
@@ -262,6 +369,9 @@ export function RecordModal({
   };
 
   const stopRecording = () => {
+    // Close any source that's still on screen so its out-point is captured
+    // before the take ends (foldSession would otherwise guess at the trim end).
+    if (isReaction && sourceActive) { logEvent("end"); sourceVideoRef.current?.pause(); }
     if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
     try { recorderRef.current?.stop(); } catch {}
   };
@@ -270,6 +380,15 @@ export function RecordModal({
     if (recordedUrl) { URL.revokeObjectURL(recordedUrl); setRecordedUrl(null); }
     blobRef.current = null;
     setElapsed(0);
+    if (isReaction) {
+      eventsRef.current = [];
+      sessionRef.current = null;
+      setSegmentCount(0);
+      setDoneIds(new Set());
+      setCurIndex(0);
+      setSourcePlaying(false);
+      setSourceActive(false);
+    }
     setPhase("setup");
     // Preview stream is still live; nothing to re-open.
   };
@@ -282,7 +401,8 @@ export function RecordModal({
       const ext = mimeRef.current.includes("mp4") ? "mp4" : "webm";
       const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
       const file = new File([blob], `recording-${stamp}.${ext}`, { type: blob.type });
-      await onSave(file);
+      if (sessionRef.current) sessionRef.current.layout = layout;
+      await onSave(file, sessionRef.current ?? undefined);
       onClose();
     } catch (e) {
       setError(`Could not add recording: ${e instanceof Error ? e.message : String(e)}`);
@@ -356,7 +476,7 @@ export function RecordModal({
         <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800">
           <div className="flex items-center gap-2 text-sm font-medium">
             <Icon name="film" size={14} />
-            Record from camera
+            {isReaction ? "Reaction recording" : "Record from camera"}
           </div>
           <button onClick={onClose} className="text-zinc-500 hover:text-zinc-200" title="Close">
             <Icon name="x" size={14} />
@@ -370,19 +490,40 @@ export function RecordModal({
               <video ref={reviewVideoRef} controls className="w-full h-full object-contain" />
             ) : (
               <>
-                {/* Source video. Kept decoding (opacity-0, not display:none) so
-                    the canvas has live frames to draw when rotated. */}
-                <video
-                  ref={liveVideoRef}
-                  autoPlay
-                  muted
-                  playsInline
-                  className="w-full h-full object-contain"
-                  style={rotation !== 0 ? { opacity: 0 } : undefined}
-                />
-                {rotation !== 0 && (
-                  <canvas ref={canvasRef} className="absolute inset-0 w-full h-full object-contain" />
-                )}
+                {/* Reaction source video (behind the webcam). Plays with audio so
+                    you can hear what you're reacting to; shown only while active.
+                    Always mounted in reaction mode so it can preload/seek. */}
+                {isReaction && (() => { const sp = reactionSourcePreview(sourceActive, isSplit); return (
+                  <video
+                    ref={sourceVideoRef}
+                    playsInline
+                    onTimeUpdate={onSourceTimeUpdate}
+                    onEnded={() => { if (sourceActive) endCurrent(true); }}
+                    className={sp.className}
+                    style={sp.style}
+                  />
+                ); })()}
+                {/* Webcam feed. When rotated, the raw <video> is only a decode
+                    source for the rotation canvas below and is hidden; when
+                    upright it's shown directly. The VISIBLE webcam (video upright,
+                    canvas when rotated) is repositioned per the reaction layout
+                    while a source is on screen (corner PiP, or bottom split). */}
+                {(() => { const wp = reactionWebcamPreview(isReaction && sourceActive, isSplit); return (
+                  <video
+                    ref={liveVideoRef}
+                    autoPlay
+                    muted
+                    playsInline
+                    className={rotation !== 0 ? "w-full h-full object-contain" : wp.className}
+                    style={rotation !== 0 ? { opacity: 0, pointerEvents: "none" } : wp.style}
+                  />
+                ); })()}
+                {/* Rotation canvas stays mounted for the whole take (unmounting it
+                    mid-recording would break the captureStream feeding the
+                    recorder). It IS the visible webcam when rotated. */}
+                {rotation !== 0 && (() => { const wp = reactionWebcamPreview(isReaction && sourceActive, isSplit); return (
+                  <canvas ref={canvasRef} className={wp.className} style={wp.style} />
+                ); })()}
               </>
             )}
             {phase === "recording" && (
@@ -405,6 +546,114 @@ export function RecordModal({
           {error && (
             <div className="text-[12px] text-red-400 bg-red-500/10 border border-red-500/30 rounded px-3 py-2">
               {error}
+            </div>
+          )}
+
+          {isReaction && phase === "review" && (
+            <div className="text-[12px] text-zinc-300 bg-zinc-800/60 border border-zinc-700 rounded px-3 py-2">
+              Captured <b>{segmentCount}</b> reaction {segmentCount === 1 ? "segment" : "segments"}. Adding places your take as a corner PiP over the source clips on synced <b>Reaction</b> + <b>Source</b> tracks — your commentary between clips stays full-frame.
+            </div>
+          )}
+
+          {/* Reaction: source transport + queue */}
+          {isReaction && phase !== "review" && (
+            <div className="space-y-2">
+              {phase === "recording" && (
+                <div className="flex items-center gap-2">
+                  {!sourceActive ? (
+                    <button
+                      onClick={playCurrent}
+                      disabled={!curSource}
+                      className="text-xs px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white flex items-center gap-1.5"
+                      title="Play the selected source clip on camera"
+                    >
+                      <Icon name="play" size={12} /> Play clip {curIndex + 1}
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        onClick={togglePauseSource}
+                        className="text-xs px-3 py-1.5 rounded bg-zinc-700 hover:bg-zinc-600 text-white flex items-center gap-1.5"
+                        title={sourcePlaying ? "Pause (freeze source, stay in PiP)" : "Resume source"}
+                      >
+                        <Icon name={sourcePlaying ? "pause" : "play"} size={12} /> {sourcePlaying ? "Pause" : "Resume"}
+                      </button>
+                      <button
+                        onClick={() => endCurrent(true)}
+                        className="text-xs px-3 py-1.5 rounded bg-zinc-700 hover:bg-zinc-600 text-white"
+                        title="End this clip and move to commentary / next"
+                      >
+                        Next ›
+                      </button>
+                    </>
+                  )}
+                  <span className="ml-auto text-[10px] text-zinc-500 font-mono">{doneIds.size}/{reactionSources!.length} played</span>
+                </div>
+              )}
+
+              {/* Source queue (order matches the Clip Review track) */}
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
+                {reactionSources!.map((s, i) => {
+                  const done = doneIds.has(s.sourceClipId);
+                  const current = i === curIndex;
+                  const selectable = phase === "recording" && !sourceActive;
+                  return (
+                    <button
+                      key={s.sourceClipId}
+                      onClick={() => { if (selectable) setCurIndex(i); }}
+                      disabled={!selectable}
+                      title={s.label}
+                      className={`shrink-0 w-28 text-left rounded border px-1.5 py-1 transition-colors ${
+                        current
+                          ? "border-blue-500 bg-blue-600/20"
+                          : done
+                            ? "border-emerald-700/60 bg-emerald-600/10"
+                            : "border-zinc-700 bg-zinc-800"
+                      } ${selectable ? "hover:border-zinc-500 cursor-pointer" : "cursor-default"}`}
+                    >
+                      <div className="relative aspect-video w-full rounded-sm overflow-hidden bg-black mb-1">
+                        {s.thumbnailUrl && <img src={s.thumbnailUrl} alt="" className="w-full h-full object-cover" />}
+                        <span className="absolute top-0.5 left-0.5 px-1 rounded bg-black/70 text-[9px] font-mono text-zinc-200">{i + 1}</span>
+                        {done && (
+                          <span className="absolute top-0.5 right-0.5 text-emerald-400"><Icon name="check" size={11} /></span>
+                        )}
+                      </div>
+                      <div className="text-[9px] leading-tight text-zinc-300 truncate">{s.label}</div>
+                    </button>
+                  );
+                })}
+              </div>
+              {phase === "setup" && (
+                <div className="space-y-1.5">
+                  <span className="text-[11px] text-zinc-400 flex items-center gap-1"><Icon name="layers" size={11} /> Layout</span>
+                  <div className="flex items-center gap-1">
+                    {([
+                      ["overlay-fill", "Overlay (you in corner)", "Source fills the frame; you in a corner. For reacting to a person."],
+                      ["split-screen-top", "Split (screen top / you bottom)", "Whole source uncropped up top; you fill the bottom. For screencaps."],
+                    ] as const).map(([val, label, hint]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => setLayout(val)}
+                        title={hint}
+                        className={`px-2.5 py-1 rounded text-[10px] border transition-colors ${
+                          layout === val
+                            ? "bg-blue-600 border-blue-500 text-white"
+                            : "bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-700"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[10px] text-zinc-500 leading-relaxed">
+                    {isSplit
+                      ? "Screencap layout: the whole screen shows uncropped on top, you fill the bottom."
+                      : "Overlay layout: the source fills the frame and you sit in the corner."}{" "}
+                    Wear headphones so the source audio doesn’t bleed into your mic. Start recording, hit <b>Play clip</b> to react, <b>Pause</b> to freeze, <b>Next</b> to move on.
+                  </p>
+                </div>
+              )}
             </div>
           )}
 
@@ -591,6 +840,24 @@ export function RecordModal({
  * a portrait mode (e.g. an iPhone held upright via Continuity Camera) to
  * deliver its full portrait feed instead of defaulting to 16:9 landscape.
  */
+/** Preview geometry for the reaction SOURCE video (behind the webcam), matching
+ *  the server placement: fill (cover) in overlay mode, whole-source in the top
+ *  region in split mode. Approximate (the export computes exact split ratios). */
+function reactionSourcePreview(active: boolean, split: boolean): { className: string; style?: CSSProperties } {
+  if (!active) return { className: "absolute inset-0 w-full h-full object-contain bg-black z-0", style: { opacity: 0, pointerEvents: "none" } };
+  if (split) return { className: "absolute left-0 top-0 w-full object-contain bg-black z-0", style: { height: "45%" } };
+  return { className: "absolute inset-0 w-full h-full object-cover bg-black z-0" };
+}
+
+/** Preview geometry for the webcam element (the <video> upright, the rotation
+ *  <canvas> when rotated): full-frame during commentary, corner PiP in overlay
+ *  mode, bottom region in split mode. */
+function reactionWebcamPreview(active: boolean, split: boolean): { className: string; style?: CSSProperties } {
+  if (!active) return { className: "absolute inset-0 w-full h-full object-contain" };
+  if (split) return { className: "absolute left-0 w-full object-contain z-10", style: { top: "45%", height: "55%" } };
+  return { className: "absolute bottom-3 right-3 w-1/4 aspect-video object-cover rounded-md border-2 border-white/70 shadow-lg z-10" };
+}
+
 function buildVideoConstraints(
   vId: string,
   mode: CaptureMode,

@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { db, schema } from "../db/client";
 import { eq } from "drizzle-orm";
 import { newId } from "../lib/nanoid";
-import { composeTimeline, getFilePath, resolveOverlayImagePath, type TimelineComposition, type VideoTrackSpec, type OverlaySpec } from "../lib/video";
+import { composeTimeline, getFilePath, resolveOverlayImagePath, ensureExportFriendlyVideo, getMediaInfo, type TimelineComposition, type VideoTrackSpec, type OverlaySpec } from "../lib/video";
 
 const app = new Hono();
 
@@ -25,7 +25,8 @@ app.post("/projects/:projectId/export", async (c) => {
   const videoTrackSpecs: VideoTrackSpec[] = [];
 
   for (const track of tracks) {
-    // `muted` only suppresses audio; video still renders when `visible`.
+    // Hiding a VIDEO track (`visible=0`) drops its whole layer — picture AND its
+    // embedded audio — to match the preview. `muted` suppresses audio only.
     // (`set_track_enabled` flips both flags together for "fully off".)
 
     if (track.type === "graphics" && track.visible) {
@@ -108,8 +109,28 @@ app.post("/projects/:projectId/export", async (c) => {
         videoClips.push(clipSpec);
         trackVideoClips.push(clipSpec);
       }
-      const hasAudio = clip.type === "audio" || (clip.type === "video" && clip.sampleRate);
-      if (hasAudio && !clip.audioMuted && !track.muted) {
+      // A hidden VIDEO track contributes neither picture (excluded above) nor
+      // sound — matching the preview, where hiding removes the track's whole
+      // layer (video + its embedded audio). Audio-type tracks stay governed by
+      // `muted`, not visibility.
+      const hiddenVideoTrack = track.type === "video" && !track.visible;
+      let clipHasAudio = clip.type === "audio" || (clip.type === "video" && !!clip.sampleRate);
+      // Older reaction/imported clips can be missing probed audio metadata, which
+      // would silently drop their sound (the amix gate keys on sampleRate). Probe
+      // on demand and backfill so the audio is included now and cached for next
+      // time. Only runs for clips that lack the metadata, so it's a rare cost.
+      if (clip.type === "video" && !clip.sampleRate) {
+        const probed = await getMediaInfo(getFilePath(clip.filePath)).catch(() => null);
+        if (probed?.hasAudio) {
+          clipHasAudio = true;
+          await db.update(schema.clips).set({
+            sampleRate: probed.sampleRate ?? null,
+            channels: probed.channels ?? null,
+            audioCodec: probed.audioCodec ?? null,
+          }).where(eq(schema.clips.id, clip.id)).catch(() => {});
+        }
+      }
+      if (clipHasAudio && !clip.audioMuted && !track.muted && !hiddenVideoTrack) {
         audioClips.push({
           filePath: getFilePath(clip.filePath),
           offset: clip.offset || 0,
@@ -186,12 +207,51 @@ app.post("/projects/:projectId/export", async (c) => {
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
+      // A long export can outlive the client's EventSource connection. When the
+      // client disconnects the runtime closes `controller`, but composeTimeline
+      // keeps running and its ffmpeg progress callback fires from a socket-data
+      // event tick — OUTSIDE the try/catch below — so an unguarded enqueue()
+      // throws ERR_INVALID_STATE ("Controller is already closed") as an uncaught
+      // exception and takes down the Electron main process. Guard every send.
+      let closed = false;
+      const close = () => {
+        if (closed) return;
+        closed = true;
+        try { controller.close(); } catch { /* already closed */ }
+      };
       function sendEvent(eventType: string, data: unknown) {
-        controller.enqueue(encoder.encode(`event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`));
+        if (closed) return;
+        try {
+          controller.enqueue(encoder.encode(`event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`));
+        } catch {
+          // Client vanished between the `closed` check and here — stop emitting.
+          closed = true;
+        }
       }
+
+      // Client navigated away / cancelled: stop forwarding progress. The export
+      // itself continues in the background so its render cache still warms.
+      c.req.raw.signal.addEventListener("abort", close, { once: true });
 
       try {
         sendEvent("progress", { percent: 0, stage: "Preparing export..." });
+
+        // Normalize any browser/export-unfriendly source clips (e.g. YouTube
+        // VP9/AV1, often 10-bit) to H.264 8-bit in place so they composite (and
+        // preview) correctly. No-op for already-friendly files, and cached: only
+        // the first export of a given clip pays the transcode.
+        const uniqueVideoFiles = [...new Set(videoClips.map((cl) => cl.filePath))];
+        let normalized = 0;
+        for (const f of uniqueVideoFiles) {
+          try {
+            if (await ensureExportFriendlyVideo(f)) {
+              normalized++;
+              sendEvent("progress", { percent: 0, stage: `Converting clip ${normalized}…` });
+            }
+          } catch (e) {
+            console.warn("[export] clip normalization failed:", f, e);
+          }
+        }
 
         const result = await composeTimeline(composition, outputPath, (timeSeconds) => {
           const percent = totalDuration > 0 ? Math.min(99, Math.round((timeSeconds / totalDuration) * 100)) : 50;
@@ -213,7 +273,7 @@ app.post("/projects/:projectId/export", async (c) => {
         console.error("[export] threw:", err);
         sendEvent("error", { error: err instanceof Error ? err.message : String(err) });
       } finally {
-        controller.close();
+        close();
       }
     },
   });

@@ -9,7 +9,29 @@ import {
   resolveNodeIds,
   parseWorkflowIdList,
   prepareWorkflow,
+  normalizeBaseUrl,
 } from "../comfyuiClient";
+
+describe("normalizeBaseUrl", () => {
+  test("strips trailing slashes that would build a 405-triggering //prompt", () => {
+    expect(normalizeBaseUrl("http://192.168.1.50:8188/")).toBe("http://192.168.1.50:8188");
+    expect(normalizeBaseUrl("http://host:8188///")).toBe("http://host:8188");
+  });
+
+  test("strips a pasted /prompt or /api/prompt endpoint path", () => {
+    expect(normalizeBaseUrl("http://host:8188/prompt")).toBe("http://host:8188");
+    expect(normalizeBaseUrl("http://host:8188/api/prompt/")).toBe("http://host:8188");
+  });
+
+  test("trims surrounding whitespace", () => {
+    expect(normalizeBaseUrl("  http://host:8188 ")).toBe("http://host:8188");
+  });
+
+  test("leaves a clean URL and a path-prefixed reverse proxy untouched", () => {
+    expect(normalizeBaseUrl("http://192.168.1.50:8188")).toBe("http://192.168.1.50:8188");
+    expect(normalizeBaseUrl("https://gpu.example.com/comfy")).toBe("https://gpu.example.com/comfy");
+  });
+});
 
 // --- Sample workflows ---
 
@@ -253,6 +275,40 @@ describe("analyzeWorkflow", () => {
     expect(result.promptNodeId).toBe("2");
   });
 
+  test("resolves an inline `prompt` input when the graph has no text-encode node", () => {
+    // MiniMax H3 shape: the prompt is a literal string on the generating node
+    // and there is no CLIPTextEncode anywhere. Before the inline fallback this
+    // returned null, so prepareWorkflow skipped injection and every render
+    // reused the prompt baked in at export time.
+    const wf = JSON.stringify({
+      "105:104": {
+        class_type: "MiniMaxH3ImageToVideo",
+        inputs: {
+          prompt: "baked-in prompt from export",
+          width: ["115", 0],
+          height: ["115", 1],
+          clip: ["105:13", 0],
+          first_frame: ["114", 0],
+        },
+      },
+      "114": { class_type: "LoadImage", inputs: { image: "frame.png" } },
+      "92": { class_type: "SaveVideo", inputs: { filename_prefix: "video/MiniMax_H3", video: ["105:91", 0] } },
+    });
+    const result = analyzeWorkflow(wf);
+    expect(result.promptNodeId).toBe("105:104");
+    expect(result.suggestedType).toBe("i2v");
+  });
+
+  test("prefers a text-encode node over an inline prompt input", () => {
+    const wf = JSON.stringify({
+      "1": { class_type: "SomeSampler", inputs: { prompt: "inline scaffolding" } },
+      "2": { class_type: "CLIPTextEncode", inputs: { text: "real prompt", clip: ["3", 0] } },
+      "3": { class_type: "CLIPLoader", inputs: {} },
+      "4": { class_type: "SaveImage", inputs: { images: ["2", 0] } },
+    });
+    expect(analyzeWorkflow(wf).promptNodeId).toBe("2");
+  });
+
   test("resolves frames through a Duration × FrameRate math chain (LTX-style)", () => {
     // Latent length is a math expression `a * b + 1` where a=Duration (20s)
     // and b=Frame Rate (25). The analyzer should report 20*25+1 = 501.
@@ -328,6 +384,18 @@ describe("injectPrompt", () => {
     const wf = JSON.parse(T2I_WORKFLOW);
     injectPrompt(wf, "1", "a dog", "cinematic lighting", false);
     expect(wf["1"].inputs.text).toBe("a dog, cinematic lighting");
+  });
+
+  test("injects into an inline `prompt` input, leaving negative_prompt alone", () => {
+    const wf = {
+      "105:104": {
+        class_type: "MiniMaxH3ImageToVideo",
+        inputs: { negative_prompt: "blurry", prompt: "baked-in", first_frame: ["114", 0] },
+      },
+    };
+    injectPrompt(wf, "105:104", "a cat in a spaceship", "", false);
+    expect(wf["105:104"].inputs.prompt).toBe("a cat in a spaceship");
+    expect(wf["105:104"].inputs.negative_prompt).toBe("blurry");
   });
 
   test("injects into TTS node text field", () => {

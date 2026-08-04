@@ -35,6 +35,10 @@ export const tracks = sqliteTable("tracks", {
   locked: integer("locked").default(0),
   visible: integer("visible").default(1),
   color: text("color").default("#3b82f6"),
+  // When 1, this track's video clips are offered as source material in the
+  // reaction recorder's queue (in addition to the AI clip-hunt review track).
+  // Toggled manually from the track context menu.
+  reactionSource: integer("reaction_source").default(0),
   // Per-track color/look treatment applied to every visible video clip on
   // the track. Intended to tone down busy footage so infographics placed on
   // a higher track pop. Clips can override via the same-named columns.

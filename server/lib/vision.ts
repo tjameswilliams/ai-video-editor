@@ -1,5 +1,6 @@
 import { readFileSync } from "fs";
 import { chatCompletion } from "./llm";
+import { prepareImageForVision } from "./imageForVision";
 import { db, schema } from "../db/client";
 import { eq } from "drizzle-orm";
 
@@ -250,11 +251,14 @@ export async function describeImage(
   customPrompt?: string,
 ): Promise<string> {
   const visionConfig = await getVisionConfig();
-  const imageBuffer = readFileSync(filePath);
-  const base64 = imageBuffer.toString("base64");
-  const ext = filePath.split(".").pop()?.toLowerCase() || "png";
-  const mimeType = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
-  const dataUrl = `data:${mimeType};base64,${base64}`;
+  // Rasterizes SVG and verifies the bytes really are a format the vision API
+  // accepts — guessing the media type from the extension sends e.g. SVG markup
+  // labelled as JPEG, which the API rejects with "Could not process image".
+  const prepared = await prepareImageForVision(filePath);
+  if (!prepared) {
+    return `Could not describe image ("${fileName}") — unsupported image format`;
+  }
+  const dataUrl = `data:${prepared.mediaType};base64,${prepared.data.toString("base64")}`;
 
   const trimmedPrompt = customPrompt?.trim();
   const systemContent = trimmedPrompt

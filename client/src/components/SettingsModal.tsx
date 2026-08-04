@@ -27,6 +27,7 @@ export function SettingsModal() {
   const [model, setModel] = useState(settings.model || "llama3.2");
   const [temperature, setTemperature] = useState(settings.temperature || "0.7");
   const [contextWindow, setContextWindow] = useState(settings.contextWindow || "128000");
+  const [systemPrompt, setSystemPrompt] = useState(settings.systemPrompt || "");
   const [sttApiBaseUrl, setSttApiBaseUrl] = useState(settings.sttApiBaseUrl || "https://api.openai.com/v1");
   const [sttApiKey, setSttApiKey] = useState(settings.sttApiKey || "");
   const [sttModel, setSttModel] = useState(settings.sttModel || "whisper-1");
@@ -51,9 +52,12 @@ export function SettingsModal() {
   const [genPromptApiBaseUrl, setGenPromptApiBaseUrl] = useState(settings.genPromptApiBaseUrl || "");
   const [genPromptApiKey, setGenPromptApiKey] = useState(settings.genPromptApiKey || "");
   const [genPromptModel, setGenPromptModel] = useState(settings.genPromptModel || "");
+  const [genPromptSystemPrompt, setGenPromptSystemPrompt] = useState(settings.genPromptSystemPrompt || "");
   const [analysisApiBaseUrl, setAnalysisApiBaseUrl] = useState(settings.analysisApiBaseUrl || "");
   const [analysisApiKey, setAnalysisApiKey] = useState(settings.analysisApiKey || "");
   const [analysisModel, setAnalysisModel] = useState(settings.analysisModel || "");
+  const [analysisSystemPrompt, setAnalysisSystemPrompt] = useState(settings.analysisSystemPrompt || "");
+  const [clipHuntSystemPrompt, setClipHuntSystemPrompt] = useState(settings.clipHuntSystemPrompt || "");
 
   useEffect(() => {
     setApiBaseUrl(settings.apiBaseUrl || "http://localhost:11434/v1");
@@ -61,6 +65,7 @@ export function SettingsModal() {
     setModel(settings.model || "llama3.2");
     setTemperature(settings.temperature || "0.7");
     setContextWindow(settings.contextWindow || "128000");
+    setSystemPrompt(settings.systemPrompt || "");
     setSttApiBaseUrl(settings.sttApiBaseUrl || "https://api.openai.com/v1");
     setSttApiKey(settings.sttApiKey || "");
     setSttModel(settings.sttModel || "whisper-1");
@@ -85,13 +90,16 @@ export function SettingsModal() {
     setGenPromptApiBaseUrl(settings.genPromptApiBaseUrl || "");
     setGenPromptApiKey(settings.genPromptApiKey || "");
     setGenPromptModel(settings.genPromptModel || "");
+    setGenPromptSystemPrompt(settings.genPromptSystemPrompt || "");
     setAnalysisApiBaseUrl(settings.analysisApiBaseUrl || "");
     setAnalysisApiKey(settings.analysisApiKey || "");
     setAnalysisModel(settings.analysisModel || "");
+    setAnalysisSystemPrompt(settings.analysisSystemPrompt || "");
+    setClipHuntSystemPrompt(settings.clipHuntSystemPrompt || "");
   }, [settings]);
 
   const handleSave = async () => {
-    await updateSettings({ apiBaseUrl, apiKey, model, temperature, contextWindow, visionApiBaseUrl, visionApiKey, visionModel, authoringApiBaseUrl, authoringApiKey, authoringModel, customToolApiBaseUrl, customToolApiKey, customToolModel, customToolName, customToolDescription, sttApiBaseUrl, sttApiKey, sttModel, embeddingApiBaseUrl, embeddingApiKey, embeddingModel, braveSearchApiKey, googleSearchApiKey, googleSearchCx, subAgentsEnabled: subAgentsEnabled ? "true" : "false", genPromptApiBaseUrl, genPromptApiKey, genPromptModel, analysisApiBaseUrl, analysisApiKey, analysisModel });
+    await updateSettings({ apiBaseUrl, apiKey, model, temperature, contextWindow, systemPrompt, visionApiBaseUrl, visionApiKey, visionModel, authoringApiBaseUrl, authoringApiKey, authoringModel, customToolApiBaseUrl, customToolApiKey, customToolModel, customToolName, customToolDescription, sttApiBaseUrl, sttApiKey, sttModel, embeddingApiBaseUrl, embeddingApiKey, embeddingModel, braveSearchApiKey, googleSearchApiKey, googleSearchCx, subAgentsEnabled: subAgentsEnabled ? "true" : "false", genPromptApiBaseUrl, genPromptApiKey, genPromptModel, genPromptSystemPrompt, analysisApiBaseUrl, analysisApiKey, analysisModel, analysisSystemPrompt, clipHuntSystemPrompt });
     setShowSettings(false);
   };
 
@@ -129,6 +137,13 @@ export function SettingsModal() {
               <Field label="Model" value={model} onChange={setModel} />
               <Field label="Temperature" value={temperature} onChange={setTemperature} />
               <Field label="Context Window" value={contextWindow} onChange={setContextWindow} />
+              <TextAreaField
+                label="System Prompt (optional)"
+                value={systemPrompt}
+                onChange={setSystemPrompt}
+                placeholder="Leave blank to use the built-in instructions."
+                hint="Replaces the built-in agent instructions. Live project context (tracks, clips, selection, plans) is still appended so tools keep working."
+              />
             </div>
           )}
 
@@ -225,6 +240,13 @@ export function SettingsModal() {
                   <Field label="Gen-prompt API URL" value={genPromptApiBaseUrl} onChange={setGenPromptApiBaseUrl} />
                   <Field label="Gen-prompt API Key" value={genPromptApiKey} onChange={setGenPromptApiKey} type="password" />
                   <Field label="Gen-prompt Model" value={genPromptModel} onChange={setGenPromptModel} />
+                  <TextAreaField
+                    label="Gen-prompt System Prompt (optional)"
+                    value={genPromptSystemPrompt}
+                    onChange={setGenPromptSystemPrompt}
+                    placeholder="Leave blank for the built-in prompt."
+                    hint="Replaces the built-in sub-agent prompt. Attached styleguide context is still appended."
+                  />
                 </div>
               </div>
 
@@ -234,7 +256,25 @@ export function SettingsModal() {
                   <Field label="Analysis API URL" value={analysisApiBaseUrl} onChange={setAnalysisApiBaseUrl} />
                   <Field label="Analysis API Key" value={analysisApiKey} onChange={setAnalysisApiKey} type="password" />
                   <Field label="Analysis Model" value={analysisModel} onChange={setAnalysisModel} />
+                  <TextAreaField
+                    label="Analysis System Prompt (optional)"
+                    value={analysisSystemPrompt}
+                    onChange={setAnalysisSystemPrompt}
+                    placeholder="Leave blank for the built-in prompt."
+                    hint="Replaces the built-in sub-agent prompt."
+                  />
                 </div>
+              </div>
+
+              <div className="pt-2 border-t border-zinc-800">
+                <p className="text-[10px] text-zinc-400 font-medium mb-2">Clip-hunt sub-agent — finds web footage of someone saying something and places candidates for review.</p>
+                <TextAreaField
+                  label="Clip-hunt System Prompt (optional)"
+                  value={clipHuntSystemPrompt}
+                  onChange={setClipHuntSystemPrompt}
+                  placeholder="Leave blank for the built-in prompt."
+                  hint={'Replaces the built-in sub-agent prompt. Use the placeholders {SUBJECT}, {QUOTE}, {MAX}, and {REVIEW_TRACK_ID} — they are substituted per hunt, and clips must be placed on {REVIEW_TRACK_ID}.'}
+                />
               </div>
             </div>
           )}
@@ -272,6 +312,28 @@ function Field({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         className="w-full bg-zinc-800 text-zinc-200 text-xs px-2 py-1.5 rounded border border-zinc-700 focus:outline-none focus:border-blue-500"
+      />
+    </div>
+  );
+}
+
+function TextAreaField({
+  label, value, onChange, placeholder, hint,
+}: {
+  label: string; value: string;
+  onChange: (v: string) => void;
+  placeholder?: string; hint?: string;
+}) {
+  return (
+    <div>
+      <label className="block text-xs text-zinc-400 mb-1">{label}</label>
+      {hint && <p className="text-[10px] text-zinc-500 mb-1">{hint}</p>}
+      <textarea
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        rows={5}
+        placeholder={placeholder}
+        className="w-full bg-zinc-800 text-zinc-200 text-xs px-2 py-1.5 rounded border border-zinc-700 focus:outline-none focus:border-blue-500 resize-y"
       />
     </div>
   );

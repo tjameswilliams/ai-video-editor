@@ -2,12 +2,15 @@ import { Hono } from "hono";
 import { db, schema } from "../db/client";
 import { eq, asc } from "drizzle-orm";
 import { newId } from "../lib/nanoid";
-import { getMediaInfoForUpload, getFilePath, generateWaveformData, computeEffectiveDuration } from "../lib/video";
+import { getMediaInfoForUpload, getFilePath, generateWaveformData, computeEffectiveDuration, transcodeToH264Mp4 } from "../lib/video";
 import { generateThumbnails } from "../lib/thumbnails";
 import { resolve } from "path";
 import { getUploadsDir } from "../lib/config";
-import { existsSync, mkdirSync } from "fs";
-import { writeFile } from "fs/promises";
+import { existsSync, mkdirSync, statSync } from "fs";
+import { writeFile, rm } from "fs/promises";
+import { planReactionClips, type MediaInfo, type ClipSpec } from "../lib/reactionPlacement";
+import type { ReactionSession } from "../lib/reactionTypes";
+import { stitchClips } from "../lib/stitch";
 
 const app = new Hono();
 
@@ -146,6 +149,125 @@ app.post("/projects/:projectId/tracks/upload", async (c) => {
   const clips = await db.select().from(schema.clips).where(eq(schema.clips.trackId, trackId));
   const [track] = await db.select().from(schema.tracks).where(eq(schema.tracks.id, trackId));
   return c.json({ ...track, clips }, 201);
+});
+
+// Upload a reaction take + its captured session, sliced into a synced
+// Reaction (webcam, PiP over sources) track and a Source track. See
+// server/lib/reactionPlacement.ts for the layout math.
+app.post("/projects/:projectId/tracks/reaction-upload", async (c) => {
+  const projectId = c.req.param("projectId");
+  const formData = await c.req.formData();
+  const file = formData.get("file") as File;
+  const sessionRaw = formData.get("session");
+  const anchor = Number(formData.get("anchor") ?? 0) || 0;
+  if (!file) return c.json({ error: "No file provided" }, 400);
+  if (typeof sessionRaw !== "string") return c.json({ error: "No session provided" }, 400);
+
+  let session: ReactionSession;
+  try { session = JSON.parse(sessionRaw); } catch { return c.json({ error: "Invalid session JSON" }, 400); }
+  if (!session?.segments?.length) return c.json({ error: "Session has no segments" }, 400);
+
+  // 1. Persist the take, then NORMALIZE it to a clean, seekable H.264 MP4. The
+  //    take gets sliced into many clips and overlaid as a PiP, which browser
+  //    WebM/fragmented-MP4 captures handle unreliably (sparse keyframes, no seek
+  //    index) — so re-encode once here before slicing.
+  const takeKey = newId();
+  const uploadsDir = getUploadsDir();
+  if (!existsSync(uploadsDir)) mkdirSync(uploadsDir, { recursive: true });
+  const rawExt = file.name.split(".").pop() || "webm";
+  const rawPath = resolve(uploadsDir, `${takeKey}_raw.${rawExt}`);
+  const arrayBuffer = await file.arrayBuffer();
+  await writeFile(rawPath, Buffer.from(arrayBuffer));
+
+  const storedName = `${takeKey}.mp4`;
+  const filePath = resolve(uploadsDir, storedName);
+  const normalized = await transcodeToH264Mp4(rawPath, filePath);
+  await rm(rawPath, { force: true }).catch(() => {});
+  if (!normalized) return c.json({ error: "Failed to process the recording (transcode)." }, 500);
+
+  const info = await getMediaInfoForUpload(filePath);
+  const now = new Date().toISOString();
+  const takeThumbs = info.hasVideo ? await generateThumbnails(takeKey, filePath, info.duration) : null;
+
+  await db.insert(schema.assets).values({
+    id: newId(), projectId, type: "video", filePath: storedName, fileName: file.name,
+    generationTool: "reaction_recording",
+    width: info.hasVideo ? info.width : undefined, height: info.hasVideo ? info.height : undefined,
+    duration: info.duration, fileSize: statSync(filePath).size, onTimeline: 1,
+    createdAt: now, updatedAt: now,
+  });
+
+  // 2. Resolve the reacted-to source clips (they already exist on the review track).
+  const sources = new Map<string, MediaInfo>();
+  for (const id of new Set(session.segments.map((s) => s.sourceClipId))) {
+    const [clip] = await db.select().from(schema.clips).where(eq(schema.clips.id, id));
+    if (clip) sources.set(id, {
+      filePath: clip.filePath, fileName: clip.fileName, duration: clip.duration ?? 0,
+      width: clip.width, height: clip.height, frameRate: clip.frameRate, codec: clip.codec,
+      thumbnailsPath: clip.thumbnailsPath,
+      sampleRate: clip.sampleRate, channels: clip.channels, audioCodec: clip.audioCodec,
+    });
+  }
+
+  const take: MediaInfo = {
+    filePath: storedName, fileName: file.name, duration: info.duration,
+    width: info.width, height: info.height, frameRate: info.frameRate,
+    codec: info.videoCodec, thumbnailsPath: takeThumbs,
+    sampleRate: info.sampleRate, channels: info.channels, audioCodec: info.audioCodec,
+  };
+  // Project frame dimensions → cover-crop the source clips so a landscape source
+  // fills a vertical project rather than letterboxing.
+  const [proj] = await db.select().from(schema.projects).where(eq(schema.projects.id, projectId));
+  const [fw, fh] = (proj?.resolution || "1920x1080").split("x").map(Number);
+  const frame = fw && fh ? { width: fw, height: fh } : undefined;
+  const layout = session.layout === "split-screen-top" ? "split-screen-top" : "overlay-fill";
+  const plan = planReactionClips(session, take, sources, anchor, layout, frame);
+
+  // 3. Reaction/Source go on top (lower order = foreground in the preview), so
+  //    push existing tracks down by two slots.
+  const existing = await db.select().from(schema.tracks).where(eq(schema.tracks.projectId, projectId));
+  for (const t of existing) {
+    await db.update(schema.tracks).set({ order: (t.order ?? 0) + 2, updatedAt: now }).where(eq(schema.tracks.id, t.id));
+  }
+  const reactionTrackId = newId();
+  const sourceTrackId = newId();
+  await db.insert(schema.tracks).values([
+    { id: reactionTrackId, projectId, name: "🎬 Reaction", type: "video", order: 0, color: "#a855f7", createdAt: now, updatedAt: now },
+    { id: sourceTrackId, projectId, name: "🎬 Source", type: "video", order: 1, color: "#0ea5e9", createdAt: now, updatedAt: now },
+  ]);
+
+  // 4. Materialize the planned clips.
+  const toRow = (s: ClipSpec, trackId: string) => ({
+    id: newId(), trackId, type: "video" as const,
+    filePath: s.filePath, fileName: s.fileName, duration: s.duration,
+    trimStart: s.trimStart, trimEnd: s.trimEnd, offset: s.offset, order: s.order,
+    width: s.width ?? undefined, height: s.height ?? undefined,
+    frameRate: s.frameRate ?? undefined, codec: s.codec ?? undefined,
+    thumbnailsPath: s.thumbnailsPath ?? undefined,
+    sampleRate: s.sampleRate ?? undefined, channels: s.channels ?? undefined, audioCodec: s.audioCodec ?? undefined,
+    canvasX: s.canvasX, canvasY: s.canvasY, canvasWidth: s.canvasWidth, canvasHeight: s.canvasHeight,
+    locked: s.locked ?? 0,
+    createdAt: now, updatedAt: now,
+  });
+  const reactionRows = plan.reactionClips.map((s) => toRow(s, reactionTrackId));
+  const sourceRows = plan.sourceClips.map((s) => toRow(s, sourceTrackId));
+  if (reactionRows.length) await db.insert(schema.clips).values(reactionRows);
+  if (sourceRows.length) await db.insert(schema.clips).values(sourceRows);
+
+  return c.json({
+    success: true, reactionTrackId, sourceTrackId,
+    reactionClips: reactionRows.length, sourceClips: sourceRows.length,
+  }, 201);
+});
+
+// Stitch adjacent clips into one (lossless merge when possible, else re-encode).
+app.post("/projects/:projectId/clips/stitch", async (c) => {
+  const projectId = c.req.param("projectId");
+  const body = await c.req.json().catch(() => ({}));
+  const clipIds = Array.isArray(body.clipIds) ? (body.clipIds as string[]) : [];
+  const result = await stitchClips(projectId, clipIds);
+  if (!result.success) return c.json({ error: result.error }, 400);
+  return c.json(result.result);
 });
 
 // Update a track

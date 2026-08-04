@@ -182,6 +182,37 @@ export const dataVizCounterSchema = z.object({
 });
 export type DataVizCounterProps = z.infer<typeof dataVizCounterSchema>;
 
+export const dataVizTimerSchema = z.object({
+  // "down" = countdown from startSeconds to 0; "up" = stopwatch from startSeconds.
+  mode: z.enum(["up", "down"]).default("down"),
+  startSeconds: z.number().min(0).default(60),
+  // How the clock is rendered. "s" = raw seconds (e.g. 90), "mm:ss" = 01:30, etc.
+  format: z.enum(["s", "m:ss", "mm:ss", "h:mm:ss"]).default("mm:ss"),
+  decimals: z.number().min(0).max(3).default(0),
+  // Countdown only: hold at 0 once it hits zero instead of going negative.
+  freezeAtZero: z.boolean().default(true),
+  prefix: z.string().default(""),
+  suffix: z.string().default(""),
+  color: z.string().describe("color").default("#ffffff"),
+  fontSize: z.number().min(1).default(140),
+  fontWeight: z.string().default("bold"),
+  fontFamily: z.string().default("sans-serif"),
+  backgroundColor: z.string().describe("color").default("transparent"),
+  padding: z.number().min(0).default(0),
+  borderRadius: z.number().min(0).default(0),
+  textAlign: z.enum(["left", "center", "right"]).default("center"),
+  shadow: z.string().default(""),
+  label: z.string().default(""),
+  labelColor: z.string().describe("color").default("#9ca3af"),
+  labelSize: z.number().min(1).default(32),
+  // Countdown urgency: when remaining <= warnThreshold seconds, switch to warnColor
+  // (and optionally pulse). 0 disables. Ignored when counting up.
+  warnThreshold: z.number().min(0).default(0),
+  warnColor: z.string().describe("color").default("#ef4444"),
+  pulseOnWarn: z.boolean().default(true),
+});
+export type DataVizTimerProps = z.infer<typeof dataVizTimerSchema>;
+
 export const dataVizProgressBarSchema = z.object({
   percent: z.number().min(0).max(100).default(75),
   label: z.string().default(""),
@@ -321,6 +352,7 @@ export const SCHEMAS = {
   "titleCard.minimal": titleCardMinimalSchema,
   "dataViz.barChart": dataVizBarChartSchema,
   "dataViz.counter": dataVizCounterSchema,
+  "dataViz.timer": dataVizTimerSchema,
   "dataViz.progressBar": dataVizProgressBarSchema,
   "list.checklist": listChecklistSchema,
   "list.timeline": listTimelineSchema,

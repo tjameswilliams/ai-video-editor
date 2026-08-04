@@ -136,6 +136,14 @@ export function TrackContextMenu({
         onClick={() => { toggle("locked", track.locked); onClose(); }}
       />
 
+      {track.type === "video" && (
+        <MenuItem
+          label={track.reactionSource ? "Remove from reaction sources" : "Use as reaction source"}
+          trailing={track.reactionSource ? <span className="text-blue-400">✓</span> : undefined}
+          onClick={() => { toggle("reactionSource", track.reactionSource); onClose(); }}
+        />
+      )}
+
       <Divider />
 
       <VolumeRow track={track} />

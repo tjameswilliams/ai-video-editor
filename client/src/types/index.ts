@@ -82,6 +82,8 @@ export interface Track {
   locked: number | null;
   visible: number | null;
   color: string | null;
+  /** 1 = this track's video clips are offered as reaction-recording sources. */
+  reactionSource?: number | null;
   /** Per-track look treatment applied to every video clip. Clip-level override wins if set. */
   backdropEffect?: string | null;   // "none" | "mute" | "mono" | "dim" | "blur" | "tint"
   backdropIntensity?: number | null; // 0..1
@@ -195,6 +197,50 @@ export interface Hotspot {
   order: number | null;
   createdAt: string;
   updatedAt: string;
+}
+
+// ── Reaction recording ──────────────────────────────────────────────────────
+// A "reaction session" is one continuous webcam take during which the user plays
+// a queue of source clips (e.g. the 🔎 Clip Review candidates) and comments
+// between them. We capture WHEN each source played relative to the recording so
+// the take can later be sliced into synced source/reaction clip pairs.
+
+/** One playable source clip offered to the recorder, in review-track order. */
+export interface ReactionSource {
+  sourceClipId: string;   // the review-track clip being reacted to
+  label: string;          // shown in the queue (quote / filename)
+  filePath: string;       // for playback via api.mediaUrl
+  trimStart: number;      // where in the source file playback should start
+  trimEnd: number;        // where it should stop
+  duration: number;       // trimEnd - trimStart (convenience)
+  thumbnailUrl?: string;
+}
+
+/** A span within a source segment where the source was paused/frozen (PiP holds). */
+export interface ReactionHold {
+  recStart: number;
+  recEnd: number;
+}
+
+/** A stretch of the take where one source clip was on screen. Gaps between
+ *  segments are commentary (webcam full-frame, no source). */
+export interface ReactionSegment {
+  sourceClipId: string;
+  sourceFilePath: string;
+  sourceTrimStart: number; // source file time when it started playing
+  sourceTrimEnd: number;   // source file time when it stopped
+  recStart: number;        // record-relative seconds this source appeared
+  recEnd: number;          // record-relative seconds it left the screen
+  holds: ReactionHold[];   // frozen-source pauses within the segment
+}
+
+/** How the source clip and the webcam are arranged in the frame (chosen at record time). */
+export type ReactionLayout = "overlay-fill" | "split-screen-top";
+
+export interface ReactionSession {
+  recordedDuration: number;
+  segments: ReactionSegment[];
+  layout?: ReactionLayout;
 }
 
 export interface Overlay {

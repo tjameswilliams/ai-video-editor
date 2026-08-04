@@ -556,4 +556,49 @@ export const clipOpsTools: Record<string, ToolHandler> = {
       snapshotAfter: async () => [await snapshotClip(clipId)],
     });
   },
+
+  set_clip_canvas_transform: async (args, projectId, undoContext) => {
+    const clipId = args.clip_id as string;
+    // All positions/sizes are percentages of the output frame (0-100).
+    // x/y are the CENTER of the clip; width/height are its size as a % of output.
+    const x = args.x as number | undefined;
+    const y = args.y as number | undefined;
+    const width = args.width as number | undefined;
+    const height = args.height as number | undefined;
+
+    const [clip] = await db.select().from(schema.clips).where(eq(schema.clips.id, clipId));
+    if (!clip) return { success: false, result: "Clip not found" };
+    if (clip.type !== "video") return { success: false, result: "Canvas transform only applies to video clips" };
+
+    if (x === undefined && y === undefined && width === undefined && height === undefined) {
+      return { success: false, result: "Provide at least one of x, y, width, height" };
+    }
+    // Guard against nonsensical sizes; positions may go negative/over 100 for partial offscreen placement.
+    if ((width !== undefined && width <= 0) || (height !== undefined && height <= 0)) {
+      return { success: false, result: "width and height must be greater than 0" };
+    }
+
+    return withUndo({
+      undoContext, projectId, toolName: "set_clip_canvas_transform",
+      label: "Set clip canvas transform",
+      snapshotBefore: async () => ({ snapshots: [await snapshotClip(clipId)] }),
+      execute: async () => {
+        const updates: Record<string, unknown> = { updatedAt: new Date().toISOString() };
+        if (x !== undefined) updates.canvasX = x;
+        if (y !== undefined) updates.canvasY = y;
+        if (width !== undefined) updates.canvasWidth = width;
+        if (height !== undefined) updates.canvasHeight = height;
+        await db.update(schema.clips).set(updates).where(eq(schema.clips.id, clipId));
+        const parts = [];
+        if (x !== undefined || y !== undefined) {
+          parts.push(`position (${x ?? clip.canvasX ?? 50}%, ${y ?? clip.canvasY ?? 50}%)`);
+        }
+        if (width !== undefined || height !== undefined) {
+          parts.push(`size ${width ?? clip.canvasWidth ?? 100}%×${height ?? clip.canvasHeight ?? 100}%`);
+        }
+        return { result: `Canvas transform set: ${parts.join(", ")}` };
+      },
+      snapshotAfter: async () => [await snapshotClip(clipId)],
+    });
+  },
 };

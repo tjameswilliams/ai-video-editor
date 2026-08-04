@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { getToolDefinitions, getContextWindowSize, summarizeConversation, getSubAgentsEnabled } from "../lib/llm";
+import { getToolDefinitions, getContextWindowSize, summarizeConversation, getSubAgentsEnabled, getCustomSystemPrompt } from "../lib/llm";
 import { db, schema } from "../db/client";
 import { eq, and, notInArray } from "drizzle-orm";
 import { newId } from "../lib/nanoid";
@@ -170,6 +170,7 @@ app.post("/chat", async (c) => {
   const attachedStyleguides = project?.id ? await loadAttachedStyleguides(project.id) : [];
 
   const subAgentsEnabled = await getSubAgentsEnabled();
+  const customInstructions = await getCustomSystemPrompt();
 
   const systemPrompt = getSystemPrompt({
     projectName: project?.name,
@@ -192,6 +193,7 @@ app.post("/chat", async (c) => {
     selectedAssetDetails,
     attachedStyleguides: attachedStyleguides.length > 0 ? attachedStyleguides : undefined,
     subAgentsEnabled,
+    customInstructions: customInstructions ?? undefined,
   });
 
   const baseTools = getToolDefinitions();

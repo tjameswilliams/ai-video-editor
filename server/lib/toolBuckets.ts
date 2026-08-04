@@ -45,7 +45,7 @@ export const TOOL_BUCKETS: readonly ToolBucket[] = [
       "add_clip", "split_clip", "trim_clip", "move_clip", "delete_clip",
       "duplicate_clip", "freeze_frame",
       "set_clip_speed", "set_clip_fade", "set_clip_chroma_key", "set_clip_lock",
-      "detect_silence", "remove_silence",
+      "detect_silence", "remove_silence", "remove_track_silence",
       "add_track", "delete_track", "rename_track", "reorder_tracks",
       "set_track_volume", "set_track_enabled", "set_track_mute",
       "set_track_visibility", "set_track_backdrop",
@@ -128,9 +128,12 @@ export const TOOL_BUCKETS: readonly ToolBucket[] = [
   {
     id: "web",
     label: "Web",
-    description: "Web search, fetch a page, and download images into the asset library.",
+    description: "Web search, fetch a page, download images, and source video clips (subtitles, download spans, transcribe) into the asset library.",
     alwaysOn: false,
-    toolNames: ["web_search", "fetch_webpage", "download_image"],
+    toolNames: [
+      "web_search", "fetch_webpage", "download_image",
+      "fetch_video_subtitles", "download_video", "transcribe_media_file",
+    ],
   },
   {
     id: "export",

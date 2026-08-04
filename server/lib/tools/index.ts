@@ -20,6 +20,7 @@ import { sceneAnalysisTools } from "./sceneAnalysis";
 import { planningTools } from "./planning";
 import { assetTools } from "./assets";
 import { webTools } from "./web";
+import { videoWebTools } from "./videoWeb";
 import { viewImageTools } from "./viewImage";
 import { folderTools } from "./folderOps";
 
@@ -45,6 +46,7 @@ const toolRegistry: Record<string, ToolHandler> = {
   ...planningTools,
   ...assetTools,
   ...webTools,
+  ...videoWebTools,
   ...viewImageTools,
   ...folderTools,
 };

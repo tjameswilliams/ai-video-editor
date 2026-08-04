@@ -82,6 +82,13 @@ const USER_PROMPT_PRIMITIVE_TYPES = new Set([
 // not "Negative Prompt", which we never want to overwrite.
 const USER_PROMPT_TITLE_RE = /^\s*(?:user|positive|main)?\s*prompt\s*$/i;
 
+// Input names that carry the prompt as a literal string ON the generating node
+// itself, instead of routing it through a separate text-encode node. The newer
+// all-in-one video nodes work this way (MiniMaxH3ImageToVideo, WAN/LTX combined
+// nodes), so such a graph can contain no CLIPTextEncode at all and still take a
+// prompt. Ordered by preference — never include a `negative_*` key here.
+const INLINE_PROMPT_INPUT_KEYS = ["prompt", "positive_prompt", "text_prompt"];
+
 // Titles workflow authors give to the duration / frame-rate primitives that
 // feed a ComfyMathExpression producing the latent frame count. Compared
 // case-insensitively after trimming.
@@ -162,11 +169,22 @@ const DISABLED_WORKFLOWS_KEY = "disabledWorkflowIds";
 
 // --- Config helpers ---
 
+/**
+ * Trim a user-entered ComfyUI base URL down to a bare origin. A trailing slash
+ * is the failure this exists for: `${baseUrl}/prompt` then builds `//prompt`,
+ * which aiohttp answers with a bare "405: Method Not Allowed" — no hint that
+ * the URL is at fault. Also tolerates a pasted endpoint path (".../prompt").
+ */
+export function normalizeBaseUrl(url: string): string {
+  return url.trim().replace(/\/+(?:api\/)?prompt\/*$/i, "").replace(/\/+$/, "");
+}
+
 export async function getComfyConfig(): Promise<Record<string, string>> {
   const rows = await db.select().from(schema.pluginConfigs)
     .where(eq(schema.pluginConfigs.pluginId, "comfyui"));
   const map: Record<string, string> = {};
   for (const row of rows) map[row.key] = row.value;
+  if (map.baseUrl) map.baseUrl = normalizeBaseUrl(map.baseUrl);
   return map;
 }
 
@@ -445,6 +463,23 @@ export function analyzeWorkflow(workflowJson: string): WorkflowAnalysis {
     }
   }
 
+  // Prompt fallback: all-in-one nodes take the prompt as a literal string input
+  // on the generating node itself, so a graph can reach here with no prompt slot
+  // resolved despite clearly accepting one. Without this, prepareWorkflow's
+  // `if (promptNodeId)` guard silently skips injection and every render reuses
+  // whatever prompt was baked into the workflow when it was exported.
+  if (!promptNodeId) {
+    for (const [nodeId, node] of Object.entries(workflow)) {
+      if (!node.inputs) continue;
+      const inputs = node.inputs;
+      const key = INLINE_PROMPT_INPUT_KEYS.find((k) => typeof inputs[k] === "string");
+      if (!key) continue;
+      promptNodeId = nodeId;
+      details.push(`Prompt (inline "${key}" input): ${node.class_type} (node ${nodeId})`);
+      break;
+    }
+  }
+
   // FFLF heuristic: a video workflow with two distinct image-input nodes is
   // almost always a first-frame/last-frame setup. We treat the second
   // image-input as the end-frame slot. Users can still override the type in
@@ -529,10 +564,19 @@ export function injectPrompt(
   } else if ("text" in nodeInputs) {
     nodeInputs.text = fullPrompt;
   } else {
-    for (const key of Object.keys(nodeInputs)) {
-      if (typeof nodeInputs[key] === "string") {
-        nodeInputs[key] = fullPrompt;
-        break;
+    // All-in-one generating nodes name the slot `prompt` (etc.) and often carry
+    // a sibling `negative_prompt`. Match the known keys by name first — falling
+    // straight through to "first string input" can clobber the negative slot,
+    // since JSON key order is the author's, not ours.
+    const inlineKey = INLINE_PROMPT_INPUT_KEYS.find((k) => typeof nodeInputs[k] === "string");
+    if (inlineKey) {
+      nodeInputs[inlineKey] = fullPrompt;
+    } else {
+      for (const key of Object.keys(nodeInputs)) {
+        if (typeof nodeInputs[key] === "string") {
+          nodeInputs[key] = fullPrompt;
+          break;
+        }
       }
     }
   }
@@ -714,6 +758,8 @@ export async function prepareWorkflow(
       lyrics: params.lyrics,
       duration: params.duration,
     });
+  } else {
+    console.warn(`[comfyui] No prompt node resolved — the caller's prompt was NOT injected; this render will use the prompt baked into the workflow JSON. Set the workflow's promptNodeId in Settings.`);
   }
 
   // Inject negative prompt into all negative-connected CLIPTextEncode nodes
@@ -847,7 +893,8 @@ export async function uploadAudio(baseUrl: string, audioPath: string): Promise<s
 
 export async function queueWorkflow(baseUrl: string, workflow: Record<string, any>): Promise<string> {
   const clientId = `videditor-${newId().slice(0, 8)}`;
-  const res = await fetch(`${baseUrl}/prompt`, {
+  const url = `${normalizeBaseUrl(baseUrl)}/prompt`;
+  const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ prompt: workflow, client_id: clientId }),
@@ -855,7 +902,9 @@ export async function queueWorkflow(baseUrl: string, workflow: Record<string, an
 
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(`ComfyUI queue failed: ${errText}`);
+    // Name the URL: ComfyUI's 405/404 bodies are bare status lines that say
+    // nothing about which host was called or how the path was built.
+    throw new Error(`ComfyUI queue failed (POST ${url} -> ${res.status}): ${errText}`);
   }
 
   const result = await res.json();
@@ -955,11 +1004,16 @@ export async function downloadResult(
 // --- Full pipeline ---
 
 export async function executeWorkflow(
-  baseUrl: string,
+  rawBaseUrl: string,
   workflowJson: string,
   params: GenerationParams,
   workflowRow: { promptNodeId?: string | null; outputNodeId?: string | null; imageInputNodeId?: string | null; endImageInputNodeId?: string | null; audioInputNodeId?: string | null; voiceInputNodeId?: string | null; defaultVoiceFile?: string | null; postfix?: string | null; defaultCfg?: number | null },
 ): Promise<{ success: boolean; filePath?: string; error?: string; executedWorkflow?: Record<string, any> }> {
+  // Normalize here rather than at each call site: this is the single choke
+  // point every generation path (image/video/tts/audio) funnels through, and a
+  // per-workflow overrideBaseUrl is just as likely to carry a stray slash as
+  // the global setting is.
+  const baseUrl = normalizeBaseUrl(rawBaseUrl);
   let prepared: Record<string, any> | undefined;
   try {
     prepared = await prepareWorkflow(workflowJson, params, workflowRow, baseUrl);
@@ -1003,7 +1057,7 @@ export async function resolveWorkflow(
 
 export async function testConnection(baseUrl: string): Promise<boolean> {
   try {
-    const res = await fetch(`${baseUrl}/system_stats`, { signal: AbortSignal.timeout(5000) });
+    const res = await fetch(`${normalizeBaseUrl(baseUrl)}/system_stats`, { signal: AbortSignal.timeout(5000) });
     return res.ok;
   } catch {
     return false;

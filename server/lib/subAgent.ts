@@ -6,7 +6,7 @@
  * id) are available inline. Parallelism across projects comes for free from the
  * detached run registry, not from within a single turn.
  *
- * Three sub-agents, gated as a group by `subAgentsEnabled` (see llm.ts):
+ * Four sub-agents, gated as a group by `subAgentsEnabled` (see llm.ts):
  *   - delegate_infographic → the existing create_custom_infographic authoring
  *     loop (already runs server-side under the authoring LLM config, so it never
  *     pollutes the orchestrator's context).
@@ -14,12 +14,46 @@
  *     runs the ComfyUI generation tools under the gen-prompt sub-agent config.
  *   - delegate_analysis    → read-only scene/transcript analysis under the
  *     analysis sub-agent config, reporting a concise summary back.
+ *   - delegate_clip_hunt   → web-searches for footage of someone saying X, reads
+ *     subtitles to locate the moment, downloads just that span, and drops
+ *     candidates on a "🔎 Clip Review" track for the user to triage.
  */
 
-import { getToolDefinitions, streamChat, getSubAgentConfigOverride } from "./llm";
+import { getToolDefinitions, streamChat, getSubAgentConfigOverride, getCustomSystemPrompt } from "./llm";
 import { runAgenticLoop, type SSEController } from "./agenticSSE";
 import { executeToolCall } from "./toolExecutor";
 import { loadAttachedStyleguides, renderStyleguidesForSubAgent } from "./styleguideContext";
+import { db, schema } from "../db/client";
+import { eq, and } from "drizzle-orm";
+import { newId } from "./nanoid";
+
+const REVIEW_TRACK_NAME = "🔎 Clip Review";
+
+/**
+ * Find-or-create the shared track that clip-hunt candidates land on for the user
+ * to triage. Kept as a normal video track so survivors can be dragged/arranged
+ * (e.g. into a quadrant) afterward. Returns the track id.
+ */
+async function ensureReviewTrack(projectId: string): Promise<string> {
+  const existing = await db.select().from(schema.tracks).where(
+    and(eq(schema.tracks.projectId, projectId), eq(schema.tracks.name, REVIEW_TRACK_NAME)),
+  );
+  if (existing.length > 0) return existing[0].id;
+  const id = newId();
+  const now = new Date().toISOString();
+  await db.insert(schema.tracks).values({
+    id,
+    projectId,
+    name: REVIEW_TRACK_NAME,
+    type: "video",
+    order: 0,
+    color: "#f59e0b",
+    reactionSource: 1,
+    createdAt: now,
+    updatedAt: now,
+  });
+  return id;
+}
 
 type UndoCtx = { groupId: string; seq: number };
 interface ToolResult { success: boolean; result: unknown }
@@ -37,6 +71,7 @@ const DELEGATE_TOOL_NAMES = new Set([
   "delegate_infographic",
   "delegate_generation",
   "delegate_analysis",
+  "delegate_clip_hunt",
 ]);
 
 export function isDelegateTool(name: string): boolean {
@@ -96,6 +131,24 @@ export function getDelegateToolDefinitions() {
         },
       },
     },
+    {
+      type: "function" as const,
+      function: {
+        name: "delegate_clip_hunt",
+        description:
+          "Delegate 'find real footage of someone saying something' to the clip-hunt sub-agent. It web-searches for videos, reads their subtitles to locate the exact moment, downloads just that span, and places the candidates on a '🔎 Clip Review' track for the user to keep or discard — reporting back what it placed. It downloads whole transcripts and video, so this keeps that churn out of your context. Call it ONCE PER SUBJECT (e.g. one call for Elon Musk, one for Dario Amodei) so each hunt stays focused.",
+        parameters: {
+          type: "object",
+          properties: {
+            subject: { type: "string", description: "The person or source to find on camera (e.g. 'Elon Musk')." },
+            quote: { type: "string", description: "What they should be saying — the claim/topic to match (e.g. 'AI will end the need for software engineers'). Paraphrase is fine." },
+            max_candidates: { type: "number", description: "How many clips to place for this subject (default 2)." },
+            notes: { type: "string", description: "Optional extra guidance (preferred sources, recency, context to avoid, etc.)." },
+          },
+          required: ["subject", "quote"],
+        },
+      },
+    },
   ];
 }
 
@@ -118,6 +171,16 @@ const ANALYSIS_SUBAGENT_TOOLS = [
   "analyze_scenes", "get_scene_descriptions", "search_scenes",
   "describe_frame_at", "describe_asset_frame", "describe_last_frame", "view_image",
   "search_transcription", "search_transcript_semantic",
+];
+
+// Clip hunt: research the web, read subtitles, download the needed span, and
+// place candidates on the review track. Timeline reach is intentionally narrow —
+// add_clip (onto the review track) + add_marker to annotate. It does NOT touch
+// the user's existing tracks or arrange layouts; that's the orchestrator's job.
+const CLIP_HUNT_SUBAGENT_TOOLS = [
+  "web_search", "fetch_webpage",
+  "fetch_video_subtitles", "download_video", "transcribe_media_file",
+  "get_timeline_overview", "add_clip", "trim_clip", "add_marker",
 ];
 
 function pickTools(names: string[]) {
@@ -198,6 +261,28 @@ const ANALYSIS_SYSTEM = `You are a READ-ONLY ANALYSIS sub-agent for a video edit
 - Be efficient: gather only what the brief needs.
 - When done, reply with a CONCISE summary of your findings (timestamps, scene descriptions, or transcript matches as relevant). Do not ask the orchestrator questions.`;
 
+const CLIP_HUNT_SYSTEM = `You are a CLIP HUNT sub-agent for a video editor. An orchestrating agent asked you to find REAL footage of a specific person saying a specific thing, cut to the exact moment, and place candidates on the review track for the user to triage.
+
+TARGET: put "{SUBJECT}" on screen saying (in substance): "{QUOTE}". Place up to {MAX} candidate clip(s).
+REVIEW TRACK: place every clip on track id "{REVIEW_TRACK_ID}" (the "🔎 Clip Review" track). Never add to any other track.
+
+WORKFLOW — download the least, in this order:
+1. web_search for the specific moment (try quotes, "interview", "podcast", event names). Collect a few promising VIDEO page URLs (YouTube, X/Twitter, Vimeo, news, etc.).
+2. For each candidate, call fetch_video_subtitles FIRST. This reads the captions WITHOUT downloading the video. Scan the timestamped transcript for the target quote.
+   - If the quote is there: note the start/end seconds of the moment (add ~1s of padding before and ~1.5s after so the sentence isn't clipped).
+   - If the video has NO subtitles and it looks very promising: fall back to download_video (full), then transcribe_media_file on the returned filePath, then find the span. Use this lane sparingly — it is slow.
+3. download_video(url, start_time, end_time, description) to fetch JUST that span. Set description to the subject + the exact words said. (In the no-subtitle lane you already have the full file; instead add_clip it, then trim_clip to the located span.)
+4. add_clip(file_path=<the filePath from download_video>, track_id="{REVIEW_TRACK_ID}", offset=<append after existing review clips>). Call get_timeline_overview once up front to see where the review track already ends, and append each new clip after the previous one with a ~1s gap so they don't overlap.
+5. add_marker at that clip's offset labeled: "{SUBJECT} — "<short quote>" (<source domain>)" so the user can scan and keep/kill fast.
+
+RULES:
+- You are placing CANDIDATES for a human to review — do NOT silently discard borderline matches. If the words clearly match, place it and note your confidence. Do not verify the face on screen; the user does that.
+- Reject only clear mismatches: someone ELSE quoting the subject, satire/impersonation, or the wrong claim. Prefer the subject speaking in first person.
+- Respect max_candidates; stop once you've placed that many good clips. If you cannot find any, that's a valid outcome — say so.
+- Do not ask the orchestrator questions. Make sensible choices.
+
+When done, reply with a SHORT summary: for each clip placed — the subject, the quote, the source URL, the span, its offset on the review track, and your confidence. If you found nothing, say what you tried.`;
+
 /**
  * Execute a delegate_* tool. Called from the project loop's tool dispatch when
  * subAgentsEnabled. Blocking: returns the sub-agent's result to the orchestrator.
@@ -239,8 +324,9 @@ export async function runDelegateTool(
     // Append the brand styleguides so generated media stays on-style — the
     // sub-agent can't see the orchestrator's system prompt where they live.
     const styleContext = renderStyleguidesForSubAgent(await loadAttachedStyleguides(projectId));
+    const customSystem = await getCustomSystemPrompt("genPrompt");
     return runScopedSubAgent({
-      systemPrompt: GENERATION_SYSTEM + styleContext,
+      systemPrompt: (customSystem ?? GENERATION_SYSTEM) + styleContext,
       brief: brief + kindHint,
       toolNames: GENERATION_SUBAGENT_TOOLS,
       projectId,
@@ -255,13 +341,46 @@ export async function runDelegateTool(
     const brief = (args.brief as string | undefined)?.trim();
     if (!brief) return { success: false, result: "delegate_analysis requires a 'brief'." };
     return runScopedSubAgent({
-      systemPrompt: ANALYSIS_SYSTEM,
+      systemPrompt: (await getCustomSystemPrompt("analysis")) ?? ANALYSIS_SYSTEM,
       brief,
       toolNames: ANALYSIS_SUBAGENT_TOOLS,
       projectId,
       configPrefix: "analysis",
       undo,
       label: "analysis",
+      emit,
+    });
+  }
+
+  if (name === "delegate_clip_hunt") {
+    const subject = (args.subject as string | undefined)?.trim();
+    const quote = (args.quote as string | undefined)?.trim();
+    if (!subject || !quote) return { success: false, result: "delegate_clip_hunt requires 'subject' and 'quote'." };
+    const max = Math.max(1, Math.min(5, Number(args.max_candidates) || 2));
+    const notes = (args.notes as string | undefined)?.trim();
+
+    // Ensure the shared review track exists and bake its id into the prompt so
+    // every candidate lands on the same track (parallel/repeat hunts included).
+    const reviewTrackId = await ensureReviewTrack(projectId);
+    // A custom prompt goes through the same placeholder substitution so it can
+    // (and should) use {SUBJECT}/{QUOTE}/{MAX}/{REVIEW_TRACK_ID} too.
+    const systemPrompt = ((await getCustomSystemPrompt("clipHunt")) ?? CLIP_HUNT_SYSTEM)
+      .replace(/\{SUBJECT\}/g, subject)
+      .replace(/\{QUOTE\}/g, quote)
+      .replace(/\{MAX\}/g, String(max))
+      .replace(/\{REVIEW_TRACK_ID\}/g, reviewTrackId);
+    const brief =
+      `Find footage of ${subject} saying: "${quote}". Place up to ${max} candidate clip(s) on the review track.` +
+      (notes ? `\nExtra guidance: ${notes}` : "");
+
+    return runScopedSubAgent({
+      systemPrompt,
+      brief,
+      toolNames: CLIP_HUNT_SUBAGENT_TOOLS,
+      projectId,
+      configPrefix: "clipHunt",
+      undo,
+      label: "clip hunt",
       emit,
     });
   }
