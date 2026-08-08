@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useStore } from "../store";
+import { useBackdropDismiss } from "../lib/useBackdropDismiss";
 
 const RESOLUTIONS = [
   { label: "1920x1080 (1080p)", value: "1920x1080" },
@@ -49,8 +50,18 @@ export function ExportDialog() {
 
   const inputCls = "w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1.5 text-[11px] text-zinc-200 focus:outline-none focus:border-zinc-500";
 
+  // Once the export has been configured away from its defaults, only Cancel
+  // throws that away — a mouse release outside the dialog must not.
+  const touched =
+    resolution !== projectRes ||
+    customRes !== "" ||
+    format !== "mp4" ||
+    quality !== "medium" ||
+    saveAsDefault;
+  const backdrop = useBackdropDismiss(() => setShowExportDialog(false), touched);
+
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={() => setShowExportDialog(false)}>
+    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" {...backdrop}>
       <div className="bg-zinc-900 border border-zinc-700 rounded-lg w-[340px] p-5" onClick={(e) => e.stopPropagation()}>
         <h2 className="text-sm font-semibold text-zinc-200 mb-4">Export Settings</h2>
 

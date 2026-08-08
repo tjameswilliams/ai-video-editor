@@ -55,10 +55,15 @@ export async function processAttachments(
       } else {
         console.warn(`[chat] Image file not found: ${filePath}`);
       }
-      // Always include a text reference so the AI can use the path in tool calls
+      // Always include a text reference so the AI can use the path in tool
+      // calls. It also states that the image is a project asset carrying a
+      // stored vision description — without that, an agent whose model has no
+      // vision (or that is planning several turns later) concludes it has
+      // nothing to go on and asks the user to describe images they just sent.
       contentParts.push({
         type: "text",
-        text: `[Attached image: "${att.name}" — available at ${att.url}. Use this path as start_frame for generate_video or input_image for generate_image.]`,
+        text: `[Attached image: "${att.name}" — available at ${att.url}. Use this path as start_frame for generate_video, input_image for generate_image, or an entry in reference_images. ` +
+          `It is also a project asset: it was analyzed by the vision model on upload, so list_assets / get_asset_info will give you a description of what it shows, and view_image loads its actual pixels. Look those up rather than asking the user what the image contains.]`,
       });
     } else {
       // For documents: read text content and inject it
@@ -207,7 +212,7 @@ export async function stripImageContentWithVisionFallback(
       const idx = msg.content.indexOf(imgPart);
       if (idx !== -1) {
         msg.content[idx] = description
-          ? { type: "text", text: `[Visual description of "${imgName}": ${description}]` }
+          ? { type: "text", text: `[Visual description of "${imgName}" (vision-model analysis of the actual image — treat this as seeing it): ${description}]` }
           : { type: "text", text: `[Image "${imgName}" could not be analyzed — the current model has no vision support and no separate vision model is configured. Configure a vision model in Settings to let the assistant see images.]` };
       }
     }

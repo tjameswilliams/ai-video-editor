@@ -110,10 +110,27 @@ describe("getSystemPrompt", () => {
         { id: "a2", type: "video", prompt: "walking in park", description: null, createdAt: "2024-01-02", onTimeline: true },
       ],
     });
-    expect(prompt).toContain("RECENT GENERATED ASSETS");
+    expect(prompt).toContain("RECENT PROJECT ASSETS");
     expect(prompt).toContain("a1: image");
     expect(prompt).toContain("sunset over mountains");
     expect(prompt).toContain("on timeline");
+  });
+
+  test("tells the agent an image description is vision output, and to check before claiming blindness", () => {
+    // The reported failure: with a project's attached reference images out of
+    // reach, the agent announced "I can't see them" and asked the user to
+    // describe images they had already sent.
+    const prompt = getSystemPrompt({
+      recentAssets: [
+        { id: "a1", type: "image", prompt: null, description: "A woman in a dark-green coat.", createdAt: "2024-01-01", onTimeline: false },
+      ],
+    });
+    expect(prompt).toContain("VISION-MODEL ANALYSIS");
+    expect(prompt).toContain("do NOT tell the user you cannot see their images");
+    expect(prompt).toContain("view_image");
+    // The escalation order is the useful part — it must name a next step.
+    expect(prompt).toContain("get_asset_info");
+    expect(prompt).not.toContain("user-authored notes");
   });
 
   test("truncates long asset prompts", () => {

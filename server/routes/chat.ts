@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { getToolDefinitions, getContextWindowSize, summarizeConversation, getSubAgentsEnabled, getCustomSystemPrompt } from "../lib/llm";
 import { db, schema } from "../db/client";
-import { eq, and, notInArray } from "drizzle-orm";
+import { eq, and, notInArray, desc } from "drizzle-orm";
 import { newId } from "../lib/nanoid";
 import { getSystemPrompt } from "../lib/systemPrompt";
 import { loadAttachedStyleguides } from "../lib/styleguideContext";
@@ -15,6 +15,8 @@ import {
   estimateFullContextUsage,
 } from "../lib/chatHelpers";
 import { getComfyDisabledWorkflowIds } from "../lib/comfyuiClient";
+import { parseInputMap, renderMapForAgent } from "../lib/workflowInputMap";
+import { capacityFromInputMap } from "../lib/r2vPromptGuide";
 import { getAssetForClip, getAssetForOverlay, type ProvenanceSummary } from "../lib/assetProvenance";
 import { getDisabledToolBuckets, filterToolsByBuckets } from "../lib/toolBuckets";
 import { registry, RunConflictError } from "../lib/agentRuns";
@@ -113,9 +115,22 @@ app.post("/chat", async (c) => {
   const workflowRows = await db.select().from(schema.workflows);
   const availableWorkflows = workflowRows
     .filter((workflow) => !disabledWorkflowIds.has(workflow.id))
-    .map((w) => ({
-      id: w.id, name: w.name, description: w.description || "", type: w.workflowType, isDefault: w.isDefault === 1,
-    }));
+    .map((w) => {
+      // Only a confirmed map is advertised. Publishing a draft's fields would
+      // invite the agent to pass inputs that prepareWorkflow then ignores.
+      const map = w.mapStatus === "confirmed" ? parseInputMap(w.inputMap) : null;
+      return {
+        id: w.id, name: w.name, description: w.description || "", type: w.workflowType, isDefault: w.isDefault === 1,
+        inputContract: map ? renderMapForAgent(map) || undefined : undefined,
+        // Scales the r2v prompt guide to this workflow's actual slot count —
+        // guidance about a second speaker is noise on a one-audio-slot export.
+        // Confirmed maps only, for the same reason as inputContract: a draft's
+        // slots are not what prepareWorkflow will actually fill.
+        referenceSlots: w.workflowType === "r2v" && map
+          ? capacityFromInputMap(w.inputMap) ?? undefined
+          : undefined,
+      };
+    });
 
   // Load active plan for this project
   let activePlanContext: { id: string; title: string; status: string; steps: Array<{ id: string; label: string; status: string; notes?: string }> } | null = null;
@@ -139,12 +154,17 @@ app.post("/chat", async (c) => {
   // Load recent assets for context
   let recentAssets: Array<{ id: string; type: string; prompt: string | null; description: string | null; createdAt: string; onTimeline: boolean }> | undefined;
   if (projectId) {
+    // DESC, not ASC. This block is labelled "recent" and the agent treats it as
+    // "what exists right now" — with an ascending sort it was serving the ten
+    // OLDEST assets, so on any project past ten assets the images a user had
+    // just attached were invisible and the agent correctly reported it could
+    // not see them. Everywhere else in the codebase already sorts desc.
     const assetRows = await db.select().from(schema.assets)
       .where(eq(schema.assets.projectId, projectId))
-      .orderBy(schema.assets.createdAt)
-      .limit(10);
+      .orderBy(desc(schema.assets.createdAt))
+      .limit(20);
     if (assetRows.length > 0) {
-      recentAssets = assetRows.reverse().map((a) => ({
+      recentAssets = assetRows.map((a) => ({
         id: a.id, type: a.type, prompt: a.prompt, description: a.description || null, createdAt: a.createdAt, onTimeline: a.onTimeline === 1,
       }));
     }

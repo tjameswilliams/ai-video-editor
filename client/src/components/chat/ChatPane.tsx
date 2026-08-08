@@ -98,8 +98,21 @@ function ThinkingSegment({ content, isActive, defaultOpen }: { content: string; 
   );
 }
 
+/**
+ * A generation that failed on the workflow's inputs rather than on the request.
+ * The server tags these (see withMappingHint) precisely so we can offer the fix
+ * here instead of leaving the user to guess which workflow misbehaved.
+ */
+function extractMappingFailure(toolCall: ToolCall): { workflowId: string; workflowName?: string } | null {
+  const result = toolCall.result as Record<string, unknown> | undefined;
+  if (!result || typeof result !== "object") return null;
+  const needs = (result as { needsMapping?: { workflowId?: string; workflowName?: string } }).needsMapping;
+  return needs?.workflowId ? { workflowId: needs.workflowId, workflowName: needs.workflowName } : null;
+}
+
 function ToolCallSegment({ toolCall }: { toolCall: ToolCall }) {
   const customRef = extractCustomComponentRef(toolCall);
+  const mappingFailure = extractMappingFailure(toolCall);
   const status: "executed" | "rejected" | "pending" =
     toolCall.status === "executed"
       ? "executed"
@@ -115,6 +128,21 @@ function ToolCallSegment({ toolCall }: { toolCall: ToolCall }) {
   return (
     <div className="my-1 flex items-center gap-2 flex-wrap">
       <ToolChip status={status} name={toolCall.name} label={label} />
+      {mappingFailure && (
+        <button
+          onClick={() =>
+            useStore.getState().requestWorkflowMapping({
+              workflowId: mappingFailure.workflowId,
+              trigger: "failure",
+              context: String((toolCall.result as { error?: string })?.error ?? ""),
+            })
+          }
+          className="text-[10px] text-amber-300 hover:text-amber-100 underline"
+          title="Open a mapping session for this workflow, pre-loaded with the failure"
+        >
+          Map inputs{mappingFailure.workflowName ? ` for "${mappingFailure.workflowName}"` : ""}
+        </button>
+      )}
       {customRef && (
         <button
           onClick={() =>

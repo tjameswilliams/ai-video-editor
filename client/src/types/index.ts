@@ -388,8 +388,90 @@ export interface ComfyWorkflowSummary {
   overrideBaseUrl: string | null;
   isDefault: number | null;
   enabled: boolean;
+  /** none | draft | confirmed — drives the "unmapped"/"draft" badge in Settings. */
+  mapStatus: string | null;
+  trimEndFrames: number | null;
   createdAt: string;
   updatedAt: string;
+}
+
+// --- Workflow input mapping ---
+
+export type FieldRequirement = "always" | "when_asked" | "never";
+
+export interface WorkflowInputTarget {
+  nodeId: string;
+  input: string;
+}
+
+/** One numbered position in a variadic reference group (see server InputSlot). */
+export interface WorkflowInputSlot {
+  nodeId: string;
+  input: string;
+  consumerNodeId: string;
+  consumerInput: string;
+}
+
+export interface WorkflowInputField {
+  key: string;
+  label: string;
+  role: string;
+  targets: WorkflowInputTarget[];
+  /** Ordered slots for a *_path_list field; absent for every other type. */
+  slots?: WorkflowInputSlot[];
+  /** Cap when the model accepts more positions than the export wired up. */
+  maxSlots?: number;
+  valueType: string;
+  requirement: FieldRequirement;
+  guidance: string;
+  /** "seconds" | "frames" for duration/frames fields. */
+  unit?: string;
+  default?: unknown;
+  min?: number;
+  max?: number;
+  enumValues?: string[];
+}
+
+export interface WorkflowInputMap {
+  version: 1;
+  fields: WorkflowInputField[];
+  fps?: number;
+  outputNodeId?: string | null;
+  notes?: string;
+}
+
+export interface MapIssue {
+  severity: "error" | "warning";
+  fieldKey: string | null;
+  message: string;
+  suggestion?: string;
+}
+
+export interface MappingSessionState {
+  sessionId: string;
+  workflowId: string;
+  workflowName: string;
+  draft: WorkflowInputMap;
+  summary: string;
+  issues: MapIssue[];
+  pendingQuestion: { question: string; options: string[] } | null;
+  meta: { workflowType?: string; description?: string };
+  resumed?: boolean;
+  trigger?: string;
+  transcript?: MappingTranscriptEntry[];
+}
+
+export type MappingTranscriptEntry =
+  | { kind: "user"; text: string }
+  | { kind: "assistant"; text: string }
+  | { kind: "tool"; name: string; args: Record<string, unknown> };
+
+export interface WorkflowDryRunResult {
+  fieldsApplied: number;
+  nodesChanged: number;
+  diff: Array<{ node: string; input: string; before: unknown; after: unknown }>;
+  fieldsThatWroteNothing: string[];
+  validationIssues: MapIssue[];
 }
 
 export interface SelectedRegion {

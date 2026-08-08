@@ -1,5 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useStore } from "../../store";
+import { useMenuPosition } from "../../lib/useMenuPosition";
 
 /** A reference to a selectable item stacked under the cursor on the canvas. */
 export interface CanvasItemRef {
@@ -31,7 +32,7 @@ export function CanvasItemMenu({
   const selectedClipId = useStore((s) => s.selectedClipId);
   const selectedOverlayId = useStore((s) => s.selectedOverlayId);
   const openRemotionEditor = useStore((s) => s.openRemotionEditor);
-  const ref = useRef<HTMLDivElement>(null);
+  const { ref, style } = useMenuPosition<HTMLDivElement>(x, y);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -106,7 +107,7 @@ export function CanvasItemMenu({
     <div
       ref={ref}
       className="fixed z-50 min-w-[220px] max-w-[320px] bg-zinc-900 border border-zinc-700 rounded shadow-xl py-1 text-xs text-zinc-200"
-      style={{ left: x, top: y }}
+      style={style}
       onClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
     >

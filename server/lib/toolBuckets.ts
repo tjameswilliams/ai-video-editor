@@ -90,7 +90,7 @@ export const TOOL_BUCKETS: readonly ToolBucket[] = [
     alwaysOn: false,
     toolNames: [
       "generate_video", "generate_image", "generate_tts", "generate_audio",
-      "run_fflf_workflow", "extract_last_frame", "extract_audio",
+      "run_fflf_workflow", "extract_last_frame", "extract_audio", "slice_video_tail",
     ],
   },
   {

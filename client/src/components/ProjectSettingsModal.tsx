@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useStore } from "../store";
 import { api } from "../api/client";
+import { useBackdropDismiss } from "../lib/useBackdropDismiss";
 import {
   RESOLUTION_PRESETS,
   FPS_PRESETS,
@@ -24,8 +25,12 @@ export function ProjectSettingsModal() {
   const setShowProjectSettings = useStore((s) => s.setShowProjectSettings);
 
   const [tab, setTab] = useState<TabId>("general");
+  // Reported by the General tab so a stray click outside can't discard edits.
+  // (Toolsets persist on every toggle, so they're never "unsaved".)
+  const [generalDirty, setGeneralDirty] = useState(false);
 
   const onClose = useCallback(() => setShowProjectSettings(false), [setShowProjectSettings]);
+  const backdrop = useBackdropDismiss(onClose, generalDirty);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -37,7 +42,7 @@ export function ProjectSettingsModal() {
 
   if (!project) {
     return (
-      <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={onClose}>
+      <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" {...backdrop}>
         <div className="bg-zinc-900 border border-zinc-700 rounded-lg p-5 text-xs text-zinc-400" onClick={(e) => e.stopPropagation()}>
           Open a project to manage its settings.
         </div>
@@ -46,10 +51,7 @@ export function ProjectSettingsModal() {
   }
 
   return (
-    <div
-      className="fixed inset-0 bg-black/60 flex items-center justify-center z-50"
-      onClick={onClose}
-    >
+    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" {...backdrop}>
       <div
         className="bg-zinc-900 border border-zinc-700 rounded-lg w-[440px] max-h-[80vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
@@ -88,6 +90,7 @@ export function ProjectSettingsModal() {
                 await updateProject(project.id, patch);
               }}
               onClose={onClose}
+              onDirtyChange={setGeneralDirty}
             />
           )}
           {tab === "toolsets" && <ToolsetsTab projectId={project.id} />}
@@ -105,6 +108,7 @@ function GeneralTab({
   initialFrameRate,
   onSave,
   onClose,
+  onDirtyChange,
 }: {
   projectId: string;
   initialName: string;
@@ -113,6 +117,8 @@ function GeneralTab({
   initialFrameRate: number;
   onSave: (patch: Record<string, unknown>) => Promise<void>;
   onClose: () => void;
+  /** Reported upward so the modal can refuse a click-outside dismissal. */
+  onDirtyChange: (dirty: boolean) => void;
 }) {
   const [name, setName] = useState(initialName);
   const [description, setDescription] = useState(initialDescription);
@@ -164,6 +170,13 @@ function GeneralTab({
     description !== initialDescription ||
     resolution !== initialResolution ||
     frameRate !== initialFrameRate;
+
+  // Clear the flag on unmount too — switching to the Toolsets tab unmounts this
+  // form, and a stale "dirty" would leave the modal impossible to click away.
+  useEffect(() => {
+    onDirtyChange(dirty);
+    return () => onDirtyChange(false);
+  }, [dirty, onDirtyChange]);
 
   const canSave = dirty && name.trim().length > 0 && !saving && isValidResolution(resolution);
 

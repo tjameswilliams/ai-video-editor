@@ -252,12 +252,29 @@ export async function runAgenticLoop(sse: SSEController, opts: AgenticLoopOption
       ...(thinking ? { reasoning_content: thinking } : {}),
     });
 
+    // Run the WHOLE batch, then judge it as one unit.
+    //
+    // Two reasons this can't short-circuit mid-batch. First, the assistant
+    // message above already declared every tool_call id, and an OpenAI-shaped
+    // API requires a matching `role: "tool"` message for each one — bailing
+    // after the third of five leaves a malformed conversation that the next
+    // request either rejects or answers erratically.
+    //
+    // Second, the counter is meant to measure "the model is stuck in a loop",
+    // and a parallel fan-out is ONE decision by the model, not N. Counting each
+    // arm separately meant a single round of five parallel lookups against a
+    // bad id exhausted a cap sized for five consecutive bad turns, so the run
+    // died on the model's first mistake with no chance to correct it.
+    let batchFailures = 0;
+    let batchRan = 0;
     for (const tc of toolCalls) {
       if (sse.isClosed()) break;
       let args: Record<string, unknown> = {};
       try { args = JSON.parse(tc.function.arguments || "{}"); } catch { /* malformed */ }
 
       const result = await executeTool(tc.function.name, args);
+      batchRan++;
+      if (!result.success) batchFailures++;
 
       sse.send("tool_call_result", {
         toolCallId: tc.id,
@@ -272,14 +289,26 @@ export async function runAgenticLoop(sse: SSEController, opts: AgenticLoopOption
         content: JSON.stringify(result),
         tool_call_id: tc.id,
       });
-
-      if (!result.success) {
-        consecutiveErrors++;
-        if (consecutiveErrors >= maxConsecutiveErrors) break;
-      } else {
-        consecutiveErrors = 0;
-      }
     }
-    if (consecutiveErrors >= maxConsecutiveErrors) break;
+
+    // A round counts as an error only when NOTHING in it worked. One good call
+    // among five means the model is making progress and the streak resets.
+    if (batchRan > 0 && batchFailures === batchRan) {
+      consecutiveErrors++;
+      if (consecutiveErrors >= maxConsecutiveErrors) {
+        // Say why. Breaking silently is what produced runs that stopped
+        // mid-task and needed a "please continue" to limp on — and the model
+        // never learned that repeating the call was the problem.
+        sse.send("error", {
+          message:
+            `Stopped after ${consecutiveErrors} consecutive rounds in which every tool call failed. ` +
+            `The last round was: ${toolCalls.map((tc) => tc.function.name).join(", ")}. ` +
+            `Read the errors rather than retrying the same calls.`,
+        });
+        break;
+      }
+    } else {
+      consecutiveErrors = 0;
+    }
   }
 }

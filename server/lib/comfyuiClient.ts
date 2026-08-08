@@ -4,6 +4,11 @@ import { getUploadsDir } from "./config";
 import { newId } from "./nanoid";
 import { db, schema } from "../db/client";
 import { eq, and } from "drizzle-orm";
+import {
+  parseInputMap, isUsableMap, resolveFieldValues, applyInputMap, validateInputMap, resolveFps,
+  type WorkflowInputMap, type FieldRole,
+} from "./workflowInputMap";
+import type { WorkflowType } from "./workflowTypes";
 
 // --- Node type detection sets ---
 
@@ -231,7 +236,7 @@ export interface WorkflowAnalysis {
   imageInputNodeId: string | null;
   audioInputNodeId: string | null;
   voiceInputNodeId: string | null;
-  suggestedType: "t2v" | "i2v" | "t2i" | "i2i" | "t2m" | "tts" | "ia2v" | "fflf";
+  suggestedType: WorkflowType;
   endImageInputNodeId: string | null;
   width: number | null;
   height: number | null;
@@ -258,6 +263,10 @@ export function analyzeWorkflow(workflowJson: string): WorkflowAnalysis {
   let hasAudioOutput = false;
   let hasAudioPromptNode = false;
   let hasTTSNode = false;
+  // True when the graph DECODES audio and muxes it into the video — i.e. the
+  // model emits its own soundtrack (MiniMax H3 and friends). Distinct from
+  // hasAudioInput, which means the user supplies a track to animate to.
+  let hasEmbeddedAudioOutput = false;
   // Track every image-input node we encounter so FFLF workflows (which carry
   // two LoadImage nodes — one for the first frame, one for the last) can be
   // classified by node count rather than by node-title heuristics.
@@ -311,6 +320,12 @@ export function analyzeWorkflow(workflowJson: string): WorkflowAnalysis {
 
   for (const [nodeId, node] of Object.entries(workflow)) {
     if (!node.class_type) continue;
+
+    // Audio decoded inside the graph and muxed into the video output.
+    if (node.class_type === "VAEDecodeAudio") hasEmbeddedAudioOutput = true;
+    if (node.class_type === "CreateVideo" && Array.isArray(node.inputs?.audio)) {
+      hasEmbeddedAudioOutput = true;
+    }
 
     // Audio prompt nodes (e.g. TextEncodeAceStepAudio1.5 with tags + lyrics)
     if (AUDIO_PROMPT_NODE_TYPES.has(node.class_type) && !promptNodeId) {
@@ -480,19 +495,58 @@ export function analyzeWorkflow(workflowJson: string): WorkflowAnalysis {
     }
   }
 
+  // Reference-group heuristic, checked BEFORE fflf. A node whose inputs include
+  // a numbered dotted group (`ref_images.ref_image_0`, `ref_images.ref_image_1`,
+  // …) takes a SET of references, and a MiniMax-style export wires four
+  // LoadImage nodes into one — which the fflf rule below would otherwise read as
+  // "two image inputs, must be first-frame/last-frame" and mistype outright.
+  let referenceGroupNodeId: string | null = null;
+  for (const [nodeId, node] of Object.entries(workflow)) {
+    const groups = new Map<string, number>();
+    for (const inputName of Object.keys(node?.inputs ?? {})) {
+      const match = /^([a-z_]+)\.[a-z_]+_\d+$/.exec(inputName);
+      if (match) groups.set(match[1], (groups.get(match[1]) ?? 0) + 1);
+    }
+    // One slot is just an optional input; a numbered group of two or more is a
+    // deliberate multi-reference surface.
+    const imageGroup = [...groups.entries()].find(([name, count]) => count >= 2 && /image|ref/.test(name));
+    if (imageGroup) {
+      referenceGroupNodeId = nodeId;
+      details.push(`Reference group: node ${nodeId} (${node.class_type}) takes ${imageGroup[1]} "${imageGroup[0]}" slots — reference-to-video (r2v)`);
+      break;
+    }
+  }
+  const isR2V = hasVideoOutput && !!referenceGroupNodeId;
+
   // FFLF heuristic: a video workflow with two distinct image-input nodes is
   // almost always a first-frame/last-frame setup. We treat the second
   // image-input as the end-frame slot. Users can still override the type in
   // Settings if a particular workflow uses the second LoadImage for something
   // else (e.g. a control map).
-  const isFFLF = hasVideoOutput && imageInputNodeIds.length >= 2;
+  const isFFLF = hasVideoOutput && !isR2V && imageInputNodeIds.length >= 2;
 
-  const suggestedType = hasTTSNode
+  // A graph that decodes its own audio into the video is a *VA workflow: the
+  // soundtrack comes out of the model, not from a supplied track. When the
+  // graph ALSO has an audio input node the intent is genuinely ambiguous (that
+  // input may be an optional voice reference, as in MiniMax H3 R2V), so we stay
+  // on ia2v and leave the call to the mapping session.
+  const isEmbeddedAudio = hasVideoOutput && hasEmbeddedAudioOutput && !hasAudioInput;
+  if (isEmbeddedAudio) {
+    details.push(`Embedded audio: the graph decodes audio into its video output (${hasImageInput ? "i2va" : "t2va"})`);
+  }
+
+  const suggestedType: WorkflowType = hasTTSNode
     ? "tts"
-    : (hasAudioOutput || hasAudioPromptNode)
+    : (hasAudioOutput || hasAudioPromptNode) && !hasVideoOutput
       ? "t2m"
       : hasVideoOutput
-        ? (isFFLF ? "fflf" : hasImageInput && hasAudioInput ? "ia2v" : hasImageInput ? "i2v" : "t2v")
+        ? (isR2V
+            ? "r2v"
+            : isFFLF
+            ? "fflf"
+            : isEmbeddedAudio
+              ? (hasImageInput ? "i2va" : "t2va")
+              : hasImageInput && hasAudioInput ? "ia2v" : hasImageInput ? "i2v" : "t2v")
         : (hasImageInput ? "i2i" : "t2i");
 
   return { promptNodeId, outputNodeId, imageInputNodeId, endImageInputNodeId, audioInputNodeId, voiceInputNodeId, suggestedType, width, height, cfg, frames, details };
@@ -516,10 +570,44 @@ export interface GenerationParams {
   duration?: number;
   // TTS-specific
   voiceFilePath?: string;
+  /** Clip length in SECONDS. Converted to frames when the workflow wants frames. */
+  durationSeconds?: number;
+  fps?: number;
   // IA2V-specific
   sourceAudioPath?: string;
   // FFLF-specific: last-frame image fed to the second LoadImage node
   endImagePath?: string;
+  /**
+   * r2v-specific: the ordered reference sets. These fill a variadic slot group
+   * (see InputSlot) rather than a single named input, and their ORDER is part
+   * of the request — the model addresses them as <Picture 1>, <Audio 1> from
+   * the prompt. Slots left over after the list is exhausted are pruned out of
+   * the graph, not left at their exported values.
+   */
+  referenceImagePaths?: string[];
+  referenceAudioPaths?: string[];
+  /** Ordered <Video N> references — motion/camera anchors, e.g. the tail slice
+   *  of the previous shot for seamless continuation. */
+  referenceVideoPaths?: string[];
+  /**
+   * Values for a mapped workflow's declared fields, keyed by field key. This is
+   * how the agent reaches workflow-specific knobs that have no named parameter
+   * (a reference-audio slot, a megapixel budget, a model-specific enum).
+   * Ignored by unmapped workflows.
+   */
+  workflowInputs?: Record<string, unknown>;
+}
+
+/** Thrown when a mapped workflow is missing a value its map marks "always". */
+export class MissingRequiredInputError extends Error {
+  constructor(public fields: Array<{ key: string; guidance: string }>) {
+    super(
+      `This workflow requires ${fields.map((f) => `"${f.key}"`).join(", ")}, which ` +
+      `${fields.length === 1 ? "was" : "were"} not provided. ` +
+      fields.map((f) => `${f.key}: ${f.guidance}`).join(" | "),
+    );
+    this.name = "MissingRequiredInputError";
+  }
 }
 
 /**
@@ -736,34 +824,159 @@ export function resolveNodeIds(
 
 // --- Workflow preparation (orchestrator) ---
 
+export interface WorkflowRowForPrepare {
+  promptNodeId?: string | null;
+  outputNodeId?: string | null;
+  imageInputNodeId?: string | null;
+  endImageInputNodeId?: string | null;
+  audioInputNodeId?: string | null;
+  voiceInputNodeId?: string | null;
+  defaultVoiceFile?: string | null;
+  postfix?: string | null;
+  defaultCfg?: number | null;
+  inputMap?: string | null;
+  mapStatus?: string | null;
+}
+
+/**
+ * Resolve the confirmed input map for a row, or null.
+ *
+ * Only "confirmed" maps count. A draft belongs to an in-progress mapping
+ * session and must never affect a render — otherwise abandoning a session
+ * halfway would silently change how the workflow generates.
+ */
+export function getConfirmedMap(workflowRow: WorkflowRowForPrepare): WorkflowInputMap | null {
+  if (workflowRow.mapStatus !== "confirmed") return null;
+  const map = parseInputMap(workflowRow.inputMap ?? null);
+  return isUsableMap(map) ? map : null;
+}
+
 export async function prepareWorkflow(
   workflowJson: string,
   params: GenerationParams,
-  workflowRow: { promptNodeId?: string | null; outputNodeId?: string | null; imageInputNodeId?: string | null; endImageInputNodeId?: string | null; audioInputNodeId?: string | null; voiceInputNodeId?: string | null; defaultVoiceFile?: string | null; postfix?: string | null; defaultCfg?: number | null },
+  workflowRow: WorkflowRowForPrepare,
   baseUrl: string,
 ): Promise<Record<string, any>> {
   const wf = JSON.parse(workflowJson);
+
+  // A confirmed map is authoritative for the roles it declares. Roles it does
+  // NOT declare fall through to the heuristic path below, so a partial map adds
+  // precision without silently dropping behavior it never spoke to. The map is
+  // applied LAST so that on any overlap it wins outright.
+  const map = getConfirmedMap(workflowRow);
+  const declared: Set<FieldRole> = new Set(map ? map.fields.map((f) => f.role) : []);
+  const skip = (role: FieldRole) => declared.has(role);
+
+  // Role-skipping isn't enough on its own. The heuristics happily claim ONE
+  // node for two roles — a lone LoadAudio is registered as both the audio input
+  // and the voice input — so a map that declares only `audio` would still let
+  // the legacy voice branch write a default voice file into that same node
+  // whenever the optional audio field was left unset. Guard on the concrete
+  // nodes the map owns, not just the roles it names.
+  // Slot loaders count as map-owned too. A list field carries no `targets`, so
+  // without this the heuristic image path would happily upload the start frame
+  // into the very LoadImage the reference group is about to fill — a wasted
+  // upload at best, and a fight over slot 0 at worst.
+  const mappedNodes = new Set<string>(
+    map
+      ? map.fields.flatMap((f) => [
+          ...f.targets.map((t) => t.nodeId),
+          ...(f.slots ?? []).map((s) => s.nodeId),
+        ])
+      : [],
+  );
+  const ownedByMap = (nodeId: string | null) => !!nodeId && mappedNodes.has(nodeId);
+
+  let mappedValues: Record<string, unknown> = {};
+  if (map) {
+    // Guard against a map that no longer matches the graph. applyInputMap skips
+    // a target whose node is gone, so without this a workflow edited outside the
+    // PUT route (a direct DB change, a restored backup) would render with the
+    // baked-in values and no indication anything was wrong.
+    const { issues } = validateInputMap(map, workflowJson);
+    const fatal = issues.filter((i) => i.severity === "error");
+    if (fatal.length > 0) {
+      throw new Error(
+        `This workflow's input map no longer matches its JSON (${fatal.length} broken ` +
+        `${fatal.length === 1 ? "target" : "targets"}): ${fatal.map((i) => i.message).join(" ")} ` +
+        `Re-map the workflow in Settings.`,
+      );
+    }
+
+    const named: Record<string, unknown> = {
+      prompt: params.prompt,
+      negativePrompt: params.negativePrompt,
+      sourceImagePath: params.sourceImagePath,
+      endImagePath: params.endImagePath,
+      sourceAudioPath: params.sourceAudioPath,
+      referenceImagePaths: params.referenceImagePaths,
+      referenceAudioPaths: params.referenceAudioPaths,
+      referenceVideoPaths: params.referenceVideoPaths,
+      voiceFilePath: params.voiceFilePath || workflowRow.defaultVoiceFile || undefined,
+      width: params.width,
+      height: params.height,
+      frames: params.frames,
+      duration: params.duration,
+      seed: params.seed,
+      steps: params.steps,
+      cfg: params.cfg,
+      fps: params.fps,
+      durationSeconds: params.durationSeconds,
+    };
+    // resolveFps prefers the map's declared rate, then the fps-role field's
+    // actual value in the graph, then a scan — so maps written before units
+    // existed still convert correctly instead of assuming 24.
+    const resolved = resolveFieldValues(map, named, params.workflowInputs, resolveFps(map, workflowJson));
+    if (resolved.missingRequired.length > 0) {
+      // Fail loudly. The whole point of the "always" level is that a missing
+      // value can no longer fall through to whatever was baked into the JSON.
+      throw new MissingRequiredInputError(
+        resolved.missingRequired.map((f) => ({ key: f.key, guidance: f.guidance })),
+      );
+    }
+    if (resolved.ignored.length > 0) {
+      console.warn(`[comfyui] Ignored workflow_inputs not settable on this workflow: ${resolved.ignored.join(", ")}`);
+    }
+    for (const note of resolved.conversions) {
+      console.log(`[comfyui] map: converted ${note}`);
+    }
+    mappedValues = resolved.values;
+
+    // Prompt-role values still get the row's style postfix and smart-quote
+    // sanitizing — that's a property of how this app writes prompts, not of the
+    // mapping, so it must survive the switch to map-driven injection.
+    for (const field of map.fields) {
+      const value = mappedValues[field.key];
+      if (typeof value !== "string") continue;
+      if (field.role === "prompt") {
+        const sanitized = sanitizePromptText(value);
+        mappedValues[field.key] = workflowRow.postfix ? `${sanitized}, ${workflowRow.postfix}` : sanitized;
+      } else if (field.role === "negative_prompt") {
+        mappedValues[field.key] = sanitizePromptText(value);
+      }
+    }
+  }
 
   // Resolve missing node IDs via re-analysis
   const { promptNodeId, imageInputNodeId, endImageInputNodeId, audioInputNodeId, voiceInputNodeId } =
     resolveNodeIds(workflowJson, workflowRow);
 
-  console.log(`[comfyui] prepareWorkflow: promptNode=${promptNodeId}, imageNode=${imageInputNodeId}, endImageNode=${endImageInputNodeId}, audioNode=${audioInputNodeId}, hasImage=${!!params.sourceImagePath}, hasEndImage=${!!params.endImagePath}, hasAudio=${!!params.sourceAudioPath}`);
+  console.log(`[comfyui] prepareWorkflow: ${map ? `MAPPED (${map.fields.length} fields, roles: ${[...declared].join(",")})` : "heuristic"}, promptNode=${promptNodeId}, imageNode=${imageInputNodeId}, endImageNode=${endImageInputNodeId}, audioNode=${audioInputNodeId}, hasImage=${!!params.sourceImagePath}, hasEndImage=${!!params.endImagePath}, hasAudio=${!!params.sourceAudioPath}`);
 
   // Inject prompt
-  if (promptNodeId) {
+  if (promptNodeId && !skip("prompt") && !ownedByMap(promptNodeId)) {
     const isAudioPrompt = !!(wf[promptNodeId]?.class_type && AUDIO_PROMPT_NODE_TYPES.has(wf[promptNodeId].class_type!));
     injectPrompt(wf, promptNodeId, params.prompt, workflowRow.postfix || "", isAudioPrompt, {
       tags: params.tags,
       lyrics: params.lyrics,
       duration: params.duration,
     });
-  } else {
-    console.warn(`[comfyui] No prompt node resolved — the caller's prompt was NOT injected; this render will use the prompt baked into the workflow JSON. Set the workflow's promptNodeId in Settings.`);
+  } else if (!skip("prompt")) {
+    console.warn(`[comfyui] No prompt node resolved — the caller's prompt was NOT injected; this render will use the prompt baked into the workflow JSON. Map this workflow's inputs in Settings (or set promptNodeId).`);
   }
 
   // Inject negative prompt into all negative-connected CLIPTextEncode nodes
-  if (params.negativePrompt) {
+  if (params.negativePrompt && !skip("negative_prompt")) {
     for (const [, node] of Object.entries(wf) as [string, any][]) {
       if (!node.inputs) continue;
       // Find nodes that have a "negative" input referencing a prompt node
@@ -779,7 +992,7 @@ export async function prepareWorkflow(
   }
 
   // Override audio duration on latent audio nodes
-  if (params.duration && params.duration > 0) {
+  if (params.duration && params.duration > 0 && !skip("duration")) {
     for (const [, node] of Object.entries(wf) as [string, any][]) {
       if (!node.class_type || !node.inputs) continue;
       if (AUDIO_LATENT_NODE_TYPES.has(node.class_type) || AUDIO_INPUT_NODE_TYPES.has(node.class_type)) {
@@ -793,10 +1006,14 @@ export async function prepareWorkflow(
   }
 
   // Override resolution
-  overrideResolution(wf, params.width, params.height);
+  if (!skip("width") && !skip("height")) {
+    overrideResolution(wf, params.width, params.height);
+  }
 
-  // Override frames
-  if (params.frames) {
+  // Override frames. A map that declares `duration` owns the frame count too —
+  // these workflows derive frames from duration through a math node, so letting
+  // the blanket frame override also run would fight the map's own value.
+  if (params.frames && !skip("frames") && !skip("duration")) {
     overrideFrames(wf, params.frames);
   }
 
@@ -808,10 +1025,19 @@ export async function prepareWorkflow(
   // pipelines whose stages run at intentionally different CFGs (e.g. CHROMA
   // base at 4 + ZIT refiner at 1). The workflow JSON's own per-sampler cfg
   // values are the source of truth on first-time runs.
-  overrideSamplerParams(wf, params.cfg ?? null, params.steps, params.seed);
+  // Seed randomization always runs, even for mapped workflows: without it every
+  // render of the same prompt is byte-identical. When the map declares a `seed`
+  // field, applyInputMap runs afterwards and overwrites this with the caller's
+  // value, so the map still wins.
+  overrideSamplerParams(
+    wf,
+    skip("cfg") ? null : (params.cfg ?? null),
+    skip("steps") ? undefined : params.steps,
+    params.seed,
+  );
 
   // Upload source image for i2v/i2i/ia2v/fflf
-  if (params.sourceImagePath && imageInputNodeId) {
+  if (params.sourceImagePath && imageInputNodeId && !skip("image") && !ownedByMap(imageInputNodeId)) {
     const comfyFilename = await uploadImage(baseUrl, params.sourceImagePath);
     const imageNode = wf[imageInputNodeId];
     if (imageNode?.inputs) {
@@ -821,7 +1047,9 @@ export async function prepareWorkflow(
   }
 
   // Upload end-frame image for fflf workflows
-  if (params.endImagePath && endImageInputNodeId) {
+  if (skip("end_image")) {
+    // handled by the input map
+  } else if (params.endImagePath && endImageInputNodeId && !ownedByMap(endImageInputNodeId)) {
     const comfyFilename = await uploadImage(baseUrl, params.endImagePath);
     const endNode = wf[endImageInputNodeId];
     if (endNode?.inputs) {
@@ -836,7 +1064,7 @@ export async function prepareWorkflow(
   }
 
   // Upload source audio for ia2v workflows
-  if (params.sourceAudioPath && audioInputNodeId) {
+  if (params.sourceAudioPath && audioInputNodeId && !skip("audio") && !ownedByMap(audioInputNodeId)) {
     const comfyFilename = await uploadAudio(baseUrl, params.sourceAudioPath);
     const audioNode = wf[audioInputNodeId];
     if (audioNode?.inputs) {
@@ -846,7 +1074,7 @@ export async function prepareWorkflow(
   }
 
   // Upload voice file for TTS workflows
-  if (voiceInputNodeId) {
+  if (voiceInputNodeId && !skip("voice") && !ownedByMap(voiceInputNodeId)) {
     const voicePath = params.voiceFilePath || workflowRow.defaultVoiceFile;
     if (voicePath) {
       const comfyFilename = await uploadAudio(baseUrl, voicePath);
@@ -855,6 +1083,43 @@ export async function prepareWorkflow(
         voiceNode.inputs.audio = comfyFilename;
         console.log(`[comfyui] Injected voice file "${comfyFilename}" into node ${voiceInputNodeId}`);
       }
+    }
+  }
+
+  // Apply the input map LAST so it overrides anything the heuristic path above
+  // wrote for a role it also declares.
+  if (map) {
+    const { applied, slotPlans } = await applyInputMap(wf, map, mappedValues, {
+      uploadImage: (p) => uploadImage(baseUrl, p),
+      uploadAudio: (p) => uploadAudio(baseUrl, p),
+      uploadVideo: (p) => uploadVideo(baseUrl, p),
+    });
+    for (const a of applied) {
+      const shown = typeof a.value === "string" && a.value.length > 60
+        ? `${a.value.slice(0, 60)}…`
+        : JSON.stringify(a.value);
+      console.log(`[comfyui] map: ${a.fieldKey} -> ${a.nodeId}.${a.input} = ${shown}`);
+    }
+    // Say what was taken OUT, not just what was put in. A reference group that
+    // silently kept a stray slot is indistinguishable from a bad prompt when
+    // you're looking at the result, so this line is the one that explains it.
+    for (const plan of slotPlans) {
+      const bits = [`filled ${plan.filled}`];
+      if (plan.addedKeys.length) bits.push(`added ${plan.addedKeys.join(", ")}`);
+      if (plan.prunedKeys.length) bits.push(`pruned ${plan.prunedKeys.join(", ")}`);
+      if (plan.removedNodes.length) bits.push(`removed nodes ${plan.removedNodes.join(", ")}`);
+      if (plan.keptNodes.length) bits.push(`kept nodes ${plan.keptNodes.join(", ")} (still referenced elsewhere)`);
+      console.log(`[comfyui] map: ${plan.fieldKey} slots — ${bits.join("; ")}`);
+      // The 0-indexed graph key next to the 1-indexed tag the prompt uses. If a
+      // prompt ever describes the wrong reference, this line settles whether the
+      // numbering or the prompt was at fault.
+      for (const line of plan.promptMapping) console.log(`[comfyui] map:   ${line}`);
+    }
+    const unset = map.fields
+      .filter((f) => f.requirement === "when_asked" && !(f.key in mappedValues))
+      .map((f) => f.key);
+    if (unset.length > 0) {
+      console.log(`[comfyui] map: optional fields left at workflow defaults: ${unset.join(", ")}`);
     }
   }
 
@@ -873,6 +1138,11 @@ export async function uploadImage(baseUrl: string, imagePath: string): Promise<s
   const res = await fetch(`${baseUrl}/upload/image`, { method: "POST", body: formData });
   if (!res.ok) throw new Error(`ComfyUI image upload failed: ${await res.text()}`);
   const result = await res.json();
+  // A 200 with no `name` (empty/rejected file) would otherwise inject `null`
+  // into the LoadImage node and fail deep in the render with an opaque message.
+  if (!result?.name) {
+    throw new Error(`ComfyUI accepted the upload of "${imagePath}" but returned no filename — the file may be empty or an unsupported format.`);
+  }
   return result.name;
 }
 
@@ -888,6 +1158,29 @@ export async function uploadAudio(baseUrl: string, audioPath: string): Promise<s
   const res = await fetch(`${baseUrl}/upload/image`, { method: "POST", body: formData });
   if (!res.ok) throw new Error(`ComfyUI audio upload failed: ${await res.text()}`);
   const result = await res.json();
+  if (!result?.name) {
+    throw new Error(`ComfyUI accepted the upload of "${audioPath}" but returned no filename — the file may be empty or an unsupported format.`);
+  }
+  return result.name;
+}
+
+export async function uploadVideo(baseUrl: string, videoPath: string): Promise<string> {
+  const fileBuffer = readFileSync(videoPath);
+  const filename = videoPath.split("/").pop() || "input.mp4";
+  const ext = filename.split(".").pop() || "mp4";
+  const mimeType = ext === "webm" ? "video/webm" : ext === "mov" ? "video/quicktime" : "video/mp4";
+  const blob = new Blob([fileBuffer], { type: mimeType });
+  const formData = new FormData();
+  // ComfyUI's input upload endpoint is shared across media kinds; the form
+  // field is named "image" for everything (same as uploadAudio above).
+  formData.append("image", blob, filename);
+
+  const res = await fetch(`${baseUrl}/upload/image`, { method: "POST", body: formData });
+  if (!res.ok) throw new Error(`ComfyUI video upload failed: ${await res.text()}`);
+  const result = await res.json();
+  if (!result?.name) {
+    throw new Error(`ComfyUI accepted the upload of "${videoPath}" but returned no filename — the file may be empty or an unsupported format.`);
+  }
   return result.name;
 }
 
@@ -1007,7 +1300,7 @@ export async function executeWorkflow(
   rawBaseUrl: string,
   workflowJson: string,
   params: GenerationParams,
-  workflowRow: { promptNodeId?: string | null; outputNodeId?: string | null; imageInputNodeId?: string | null; endImageInputNodeId?: string | null; audioInputNodeId?: string | null; voiceInputNodeId?: string | null; defaultVoiceFile?: string | null; postfix?: string | null; defaultCfg?: number | null },
+  workflowRow: WorkflowRowForPrepare,
 ): Promise<{ success: boolean; filePath?: string; error?: string; executedWorkflow?: Record<string, any> }> {
   // Normalize here rather than at each call site: this is the single choke
   // point every generation path (image/video/tts/audio) funnels through, and a
@@ -1035,7 +1328,7 @@ export async function executeWorkflow(
 
 export async function resolveWorkflow(
   pluginId: string,
-  type: "t2v" | "i2v" | "t2i" | "i2i" | "t2m" | "tts" | "ia2v" | "fflf",
+  type: WorkflowType,
   workflowId?: string,
 ): Promise<typeof schema.workflows.$inferSelect | null> {
   const disabledIds = await getComfyDisabledWorkflowIds();

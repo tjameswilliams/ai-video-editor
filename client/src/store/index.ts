@@ -34,6 +34,14 @@ interface SettingsSlice {
   updateSettings: (data: Record<string, string>) => Promise<void>;
   showSettings: boolean;
   setShowSettings: (v: boolean) => void;
+  /**
+   * Request to open a workflow mapping session. Set from anywhere (e.g. a failed
+   * generation in chat); SettingsModal opens on the ComfyUI tab and hands it to
+   * the mapping panel, then clears it.
+   */
+  pendingWorkflowMapping: { workflowId: string; trigger: "upload" | "replace" | "manual" | "failure"; context?: string | null } | null;
+  requestWorkflowMapping: (req: { workflowId: string; trigger: "upload" | "replace" | "manual" | "failure"; context?: string | null }) => void;
+  clearWorkflowMappingRequest: () => void;
   showProjectSettings: boolean;
   setShowProjectSettings: (v: boolean) => void;
 }
@@ -119,6 +127,9 @@ export const useStore = create<AppState>((...a) => {
     },
     showSettings: false,
     setShowSettings: (v) => set({ showSettings: v }),
+    pendingWorkflowMapping: null,
+    requestWorkflowMapping: (req) => set({ pendingWorkflowMapping: req, showSettings: true }),
+    clearWorkflowMappingRequest: () => set({ pendingWorkflowMapping: null }),
     showProjectSettings: false,
     setShowProjectSettings: (v) => set({ showProjectSettings: v }),
 

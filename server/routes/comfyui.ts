@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { db, schema } from "../db/client";
 import { eq, and } from "drizzle-orm";
 import { newId } from "../lib/nanoid";
+import { parseInputMap, validateInputMap } from "../lib/workflowInputMap";
 import {
   getComfyConfig,
   setComfyConfig,
@@ -119,6 +120,25 @@ app.put("/plugins/comfyui/workflows/:id", async (c) => {
     "imageInputNodeId", "endImageInputNodeId", "audioInputNodeId", "voiceInputNodeId", "defaultVoiceFile", "defaultCfg", "postfix", "overrideBaseUrl", "trimEndFrames"]) {
     if (body[key] !== undefined) updates[key] = body[key];
   }
+
+  // Replacing the JSON can strand a confirmed map on node ids that no longer
+  // exist. applyInputMap skips missing nodes silently, so leaving the map
+  // "confirmed" would reintroduce exactly the quiet no-op this feature exists
+  // to eliminate. Re-validate and demote to draft on any error, which makes
+  // prepareWorkflow ignore it and the UI show it as needing a re-map.
+  let mapDemoted = false;
+  if (typeof body.workflowJson === "string") {
+    const [current] = await db.select().from(schema.workflows).where(eq(schema.workflows.id, id));
+    const map = current?.mapStatus === "confirmed" ? parseInputMap(current.inputMap) : null;
+    if (map) {
+      const { issues } = validateInputMap(map, body.workflowJson);
+      if (issues.some((i) => i.severity === "error")) {
+        updates.mapStatus = "draft";
+        mapDemoted = true;
+        console.warn(`[comfyui] Workflow ${id}: replaced JSON invalidated its input map — demoted to draft.`);
+      }
+    }
+  }
   if (body.isDefault !== undefined) updates.isDefault = body.isDefault ? 1 : 0;
 
   await db.update(schema.workflows).set(updates).where(eq(schema.workflows.id, id));
@@ -130,7 +150,7 @@ app.put("/plugins/comfyui/workflows/:id", async (c) => {
   }
   const [row] = await db.select().from(schema.workflows).where(eq(schema.workflows.id, id));
   const disabledIds = await getComfyDisabledWorkflowIds();
-  return c.json({ ...row, enabled: !disabledIds.has(id) });
+  return c.json({ ...row, enabled: !disabledIds.has(id), mapDemoted });
 });
 
 // Delete workflow

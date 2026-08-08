@@ -1,3 +1,6 @@
+import { WORKFLOW_TYPE_AGENT_NOTE, producesEmbeddedAudio, type WorkflowType } from "./workflowTypes";
+import { renderR2VGuide } from "./r2vPromptGuide";
+
 interface PlanStepContext {
   id: string;
   label: string;
@@ -84,7 +87,14 @@ export function getSystemPrompt(context: {
   selectedOverlayProvenance?: FocusedItemProvenance | null;
   hasTranscriptions?: boolean;
   hasSceneDescriptions?: boolean;
-  availableWorkflows?: Array<{ id: string; name: string; type: string; isDefault: boolean }>;
+  availableWorkflows?: Array<{
+    id: string; name: string; type: string; isDefault: boolean;
+    description?: string;
+    /** Rendered input contract for a mapped workflow (see renderMapForAgent). */
+    inputContract?: string;
+    /** r2v only: reference-slot capacities, used to scale the prompt guide. */
+    referenceSlots?: { images: number; audios: number; videos: number };
+  }>;
   recentAssets?: Array<{ id: string; type: string; prompt: string | null; description: string | null; createdAt: string; onTimeline: boolean }>;
   selectedAssetId?: string | null;
   selectedAssetDetails?: Record<string, unknown> | null;
@@ -129,7 +139,7 @@ You have access to tools for:
   - Find a target's bounding box for an annotation/circle/callout → suggest_annotation_position(clip_id, time_in_clip, target_description).
   - Already-analyzed scenes (after analyze_scenes has run) → get_scene_descriptions / search_scenes — no new vision call, just lookup.
   When the user asks "what's in X", "describe X", "is there a Y in this", "look at this", pick a vision tool and CALL it. Don't refuse or claim you can't see media — the vision tools are how you see.
-- Asset library: browse, search, and re-use previously generated assets. Every AI generation is automatically tracked with its prompt, seed, workflow, and parameters. Users can also attach a free-form description to each asset (visible on every asset record as the description field) — treat that as the most authoritative signal about what the asset depicts and when to reuse it. Use list_assets to browse, search_assets for text search (matches description, prompt, fileName, tags, workflowName, negativePrompt), search_assets_semantic for meaning-based search, get_asset_info for full details. When regenerating an asset, use get_asset_info to retrieve original parameters.
+- Asset library: browse, search, and re-use previously generated assets. Every AI generation is automatically tracked with its prompt, seed, workflow, and parameters. Every asset also carries a description field: for images this is written automatically by the vision model when the file is uploaded or attached to chat, and the user may edit it or add their own. Treat it as the most authoritative signal about what the asset depicts and when to reuse it — for an image it is a real analysis of the pixels, not a guess. Use list_assets to browse, search_assets for text search (matches description, prompt, fileName, tags, workflowName, negativePrompt), search_assets_semantic for meaning-based search, get_asset_info for full details. When regenerating an asset, use get_asset_info to retrieve original parameters.
 - Web research & sourcing: use web_search to find reference material or stock imagery, fetch_webpage to read the full content of a page, and download_image to pull an image URL into the project asset library (it lands as a regular image asset, usable on the timeline or as an image overlay). Prefer download_image over hotlinking — external URLs expire and are not accessible during export.
 
 The timeline consists of tracks (video or audio type), each containing clips positioned at specific offsets. Clips use non-destructive trimming via trimStart/trimEnd points within the source file.
@@ -230,7 +240,10 @@ For simple tasks (1-2 operations), skip planning and execute directly.`;
   }
 
   if (context.recentAssets && context.recentAssets.length > 0) {
-    prompt += `\n\nRECENT GENERATED ASSETS:`;
+    // "GENERATED" was wrong: this list includes files the user uploaded or
+    // attached to chat, which are exactly the ones the agent is most likely to
+    // be asked about.
+    prompt += `\n\nRECENT PROJECT ASSETS (generated, uploaded, and attached to chat):`;
     for (const a of context.recentAssets) {
       const promptSnippet = a.prompt ? (a.prompt.length > 60 ? a.prompt.slice(0, 60) + "..." : a.prompt) : "(no prompt)";
       const timeline = a.onTimeline ? ", on timeline" : "";
@@ -240,7 +253,13 @@ For simple tasks (1-2 operations), skip planning and execute directly.`;
         prompt += `\n    Description: ${descSnippet}`;
       }
     }
-    prompt += `\nUse get_asset_info for full details. Use list_assets or search_assets to find more. Asset descriptions are user-authored notes — trust them when picking assets to reuse.`;
+    prompt += `\nUse get_asset_info for full details. Use list_assets or search_assets to find more (this list is only the ${context.recentAssets.length} most recent).`;
+    // The old line called these "user-authored notes", which taught the agent
+    // to discount the one field that actually tells it what an image contains.
+    // Every image uploaded or attached to chat is run through the vision model
+    // on arrival and the result is stored here.
+    prompt += `\nAn image's Description is a VISION-MODEL ANALYSIS of its actual pixels, written automatically when the image was uploaded or attached (a user may also have edited it). It is real information about what the image shows — use it.`;
+    prompt += `\nSo do NOT tell the user you cannot see their images, and do not ask them to describe images they already sent. Check, in this order: the Description above → get_asset_info for the full text → view_image to load the real pixels into your own vision → describe_asset_frame if you need a fresh analysis. Only say an image is unavailable after those have actually failed.`;
   }
 
   if (context.selectedAssetId && context.selectedAssetDetails) {
@@ -263,11 +282,59 @@ For simple tasks (1-2 operations), skip planning and execute directly.`;
 
   if (context.availableWorkflows && context.availableWorkflows.length > 0) {
     prompt += `\n\nAVAILABLE GENERATION WORKFLOWS:`;
+    let anyMapped = false;
+    let anyEmbeddedAudio = false;
     for (const wf of context.availableWorkflows) {
       prompt += `\n- "${wf.name}" (ID: ${wf.id}, type: ${wf.type}${wf.isDefault ? ", default" : ""})`;
       if (wf.description) prompt += `\n  ${wf.description}`;
+      // The behavioral rule travels with the workflow rather than sitting in a
+      // general instruction, because the mistake it prevents is made per-clip.
+      const typeNote = WORKFLOW_TYPE_AGENT_NOTE[wf.type as WorkflowType];
+      if (typeNote) prompt += `\n  ${typeNote}`;
+      if (producesEmbeddedAudio(wf.type)) anyEmbeddedAudio = true;
+      if (wf.inputContract) {
+        anyMapped = true;
+        prompt += `\n  INPUTS:\n${wf.inputContract}`;
+      }
+    }
+
+    if (anyEmbeddedAudio) {
+      prompt += `\n\nVIDEO SOUND — three different things, do not mix them up:` +
+        `\n- t2va / i2va / r2v workflows GENERATE THEIR OWN AUDIO. The soundtrack comes out of the video model, so what the clip sounds like must be written INTO THE PROMPT: name the dialogue verbatim, the sound effects, the ambience, the music. Pass with_audio=true (or the workflow_id directly). Then place the returned video clip and STOP — do not call generate_tts or generate_audio for it, and do not create an audio track. Doing so double-tracks the clip against its own dialogue.` +
+        `\n- ia2v workflows CONSUME audio you supply: build the track first (generate_tts / generate_audio / an existing clip), pass it as source_audio or source_audio_clip_id, and keep the prompt about visuals only.` +
+        `\n- t2v / i2v workflows are SILENT. If such a clip needs sound, generate it separately and place it on its own audio track — the normal flow.` +
+        `\nWhen the user asks for a talking character, decide by which workflows exist: prefer i2va when you want the model to speak the line itself, ia2v when you already have (or need exact control over) the audio.`;
+    }
+
+    const r2v = context.availableWorkflows.find((wf) => wf.type === "r2v");
+    if (r2v) {
+      // Reference selection is a research step, not a parameter — the whole
+      // benefit of r2v is lost if the agent generates a fresh reference instead
+      // of reusing the images that already define the character and set.
+      prompt += `\n\nREFERENCE-TO-VIDEO (r2v) — reuse the project's own images:` +
+        `\n- An r2v workflow takes a SET of reference images (reference_images: an ordered array of paths) and conditions on all of them at once. This is the tool for CONTINUITY: the same character, costume, prop, set or style across multiple shots.` +
+        `\n- Before generating, search the project's assets (list_assets / search_assets_semantic, and view_image when a filename isn't enough) and pass the ones that actually establish what this shot reuses. Generating a brand-new image instead throws away the continuity you already have.` +
+        `\n- Pass only what the shot needs. Reference slots you leave unfilled are removed from the workflow, so a short list costs nothing — but every irrelevant reference conditions the model against your own prompt.` +
+        `\n- reference_audio is optional, carries a voice or musical character, and cannot be used without at least one visual reference. It is NOT lip-sync (that's source_audio on an ia2v workflow).`;
+      if (r2v.referenceSlots && r2v.referenceSlots.videos > 0) {
+        prompt += `\n- MOTION CONTINUITY between shots: to make the next clip pick up exactly where a previous one ends, call slice_video_tail on that clip's asset (last ~10 frames, audio stripped) and pass the result in reference_videos — it becomes <Video 1>. In the prompt, define it as the camera/motion anchor and open the action mid-motion, continuing from its last frame. This plus the usual image references is how a multi-shot sequence reads as ONE continuous take.`;
+      }
+      // The prompt FORMAT is a large block, so it only renders when a mapped
+      // r2v workflow exists, and only at that workflow's real slot count.
+      if (r2v.referenceSlots) {
+        prompt += `\n\n${renderR2VGuide(r2v.referenceSlots)}`;
+      }
     }
     prompt += `\nUse workflow_id parameter with generate_video or generate_image to select a specific workflow.`;
+    if (anyMapped) {
+      // Without this, a model seeing an OPTIONAL field tends to fill it in
+      // "helpfully" on every call — which is precisely the behavior the
+      // when-asked level exists to prevent.
+      prompt += `\nWorkflows listing INPUTS are mapped: pass their values via the workflow_inputs parameter, keyed by field name.` +
+        `\n- REQUIRED fields must be set on every call to that workflow, or it fails.` +
+        `\n- OPTIONAL fields must be set ONLY when the user's request actually calls for what the field does. Leaving one out is the normal case, not an omission to correct — the workflow's own value stands.` +
+        `\nWorkflows with no INPUTS listed take the standard parameters only.`;
+    }
   }
 
   // Attached styleguides (brand context)
@@ -339,7 +406,12 @@ DELEGATE BY DEFAULT — when the user's request maps to one of these, call the d
 
 Give each a SELF-CONTAINED brief (the sub-agent CANNOT see this conversation — restate the relevant subject, style, duration, and constraints). Delegation is blocking: you get the result back before continuing, so chain naturally (e.g. delegate_generation → place the returned asset on the timeline). Review each summary before the next step.
 
-Only skip delegation for direct timeline/editing actions that have no delegate_* equivalent (trim, split, move, add existing asset, set properties) — do those yourself with the direct tools. When in doubt for generation or infographic work, DELEGATE.`;
+Only skip delegation for direct timeline/editing actions that have no delegate_* equivalent (trim, split, move, add existing asset, set properties) — do those yourself with the direct tools. When in doubt for generation or infographic work, DELEGATE.
+
+WHEN A DELEGATION REPORTS TROUBLE — read the result's \`note\` and \`toolFailures\` fields, not just the summary:
+- \`resolved: true\` means the sub-agent hit that error and worked past it. Nothing to do; keep going.
+- \`resolved: false\` is a BLOCKER — the tool never worked in that run. Re-delegating the same brief will fail the same way and cost another full sub-agent run. The next sub-agent is warned automatically, but it cannot fix an unreachable server, an unconfigured workflow, or a stale input map. Fix the cause, change approach, or tell the user precisely what is blocked. Do NOT retry the identical delegation hoping for a different result.
+- If a blocker is something only the user can clear (ComfyUI down, no workflow of the needed type, a workflow that needs re-mapping), say so plainly and stop — don't burn further delegations on it.`;
   }
 
   return prompt;

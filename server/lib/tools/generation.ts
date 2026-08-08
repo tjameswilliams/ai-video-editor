@@ -2,7 +2,7 @@ import type { ToolHandler } from "../types";
 import { pluginRegistry } from "../plugins/registry";
 import { db, schema } from "../../db/client";
 import { eq } from "drizzle-orm";
-import { getFilePath, getMediaInfo, runFFmpeg } from "../video";
+import { getFilePath, getMediaInfo, runFFmpeg, extractTailFrames } from "../video";
 import { extractFrameAtTime } from "../sceneDetection";
 import { resolve } from "path";
 import { getUploadsDir } from "../config";
@@ -110,10 +110,97 @@ async function trackAsset(
   return assetId;
 }
 
+/**
+ * Patterns that mean "this generation failed because the workflow's inputs are
+ * wrong, not because the request was". These are the errors a mapping session
+ * can actually fix, so only these get the re-map affordance — offering it on a
+ * CUDA OOM or a dead server would just be noise.
+ */
+const MAPPING_FAILURE_PATTERNS = [
+  /requires? .*which (?:was|were) not provided/i,   // MissingRequiredInputError
+  /input map no longer matches/i,                    // stale map vs. edited JSON
+  /no prompt node resolved/i,                        // unmapped, prompt un-injectable
+  /requires a source (?:image|audio)/i,              // type-level input guards
+  /requires an end frame/i,
+];
+
+/**
+ * Wrap a failed generation with the context the UI needs to offer a re-map.
+ * Returns the result unchanged when the failure isn't mapping-related.
+ */
+function withMappingHint(
+  error: string | undefined,
+  metadata: Record<string, unknown> | undefined,
+): { success: false; result: unknown } {
+  const message = error ?? "Generation failed";
+  const workflowId = metadata?.workflowId as string | undefined;
+  const workflowName = metadata?.workflowName as string | undefined;
+
+  if (!workflowId || !MAPPING_FAILURE_PATTERNS.some((re) => re.test(message))) {
+    return { success: false, result: message };
+  }
+  return {
+    success: false,
+    result: {
+      error: message,
+      // Read by ChatPane to render the "Map inputs" button, and by the agent as
+      // a hint that retrying the same call verbatim will not help.
+      needsMapping: { workflowId, workflowName },
+      hint: `This is an input-mapping problem with workflow "${workflowName ?? workflowId}", not a problem with your request. ` +
+        `Either supply the named input the error mentions, or tell the user to re-map the workflow in Settings → ComfyUI. Do not retry the identical call.`,
+    },
+  };
+}
+
+/**
+ * Resolve one media path the way every generation tool expects: a bare filename
+ * (what generate_image returns), an /api/uploads/ chat-attachment URL, or an
+ * absolute path already on disk.
+ */
+function resolveMediaPath(raw: string): string {
+  if (raw.startsWith("/api/uploads/")) return getFilePath(raw.replace("/api/uploads/", ""));
+  if (!raw.startsWith("/")) return getFilePath(raw);
+  return raw;
+}
+
+/**
+ * Normalize a reference-list argument. Models pass a bare string as readily as
+ * an array when a shot needs one reference, and some tool-call serializers hand
+ * back a JSON-encoded array — accepting all three here means a mis-shaped
+ * argument costs a coercion instead of a silently reference-free render.
+ */
+function resolveMediaList(raw: unknown): string[] {
+  if (raw === undefined || raw === null) return [];
+  let items: unknown[];
+  if (Array.isArray(raw)) {
+    items = raw;
+  } else {
+    const str = String(raw).trim();
+    if (!str) return [];
+    if (str.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(str);
+        items = Array.isArray(parsed) ? parsed : [str];
+      } catch {
+        items = [str];
+      }
+    } else {
+      items = [str];
+    }
+  }
+  return items.map((v) => String(v).trim()).filter(Boolean).map(resolveMediaPath);
+}
+
 export const generationTools: Record<string, ToolHandler> = {
   generate_video: async (args, projectId) => {
     const plugin = pluginRegistry.getVideoGenerator();
     if (!plugin) return { success: false, result: "No video generation plugin configured" };
+
+    // Reference sets for r2v. Order is preserved end to end — it is what the
+    // prompt's <Picture 1> / <Audio 1> / <Video 1> tags refer to.
+    const referenceImages = resolveMediaList(args.reference_images);
+    const referenceAudio = resolveMediaList(args.reference_audio);
+    const referenceVideos = resolveMediaList(args.reference_videos);
 
     // Resolve start_frame path — handle upload URLs, relative paths, and absolute paths
     let startFrame = args.start_frame as string | undefined;
@@ -121,6 +208,16 @@ export const generationTools: Record<string, ToolHandler> = {
       // Strip /api/uploads/ prefix if it's a chat attachment URL
       if (startFrame.startsWith("/api/uploads/")) startFrame = getFilePath(startFrame.replace("/api/uploads/", ""));
       else if (!startFrame.startsWith("/")) startFrame = getFilePath(startFrame);
+    }
+
+    // end_frame gets the identical treatment. It previously reached the plugin
+    // raw, so a bare filename (exactly what generate_image returns) resolved
+    // against the process CWD and blew up on read — which only ever surfaced if
+    // the model guessed the parameter existed at all, since it wasn't declared.
+    let endFrameArg = args.end_frame as string | undefined;
+    if (endFrameArg) {
+      if (endFrameArg.startsWith("/api/uploads/")) endFrameArg = getFilePath(endFrameArg.replace("/api/uploads/", ""));
+      else if (!endFrameArg.startsWith("/")) endFrameArg = getFilePath(endFrameArg);
     }
 
     // If source_clip_id provided, extract last frame for I2V — respecting the
@@ -201,13 +298,19 @@ export const generationTools: Record<string, ToolHandler> = {
       width: args.width as number | undefined,
       height: args.height as number | undefined,
       frames: args.frames as number | undefined,
+      durationSeconds: args.duration_seconds as number | undefined,
+      withAudio: args.with_audio as boolean | undefined,
       fps: args.fps as number | undefined,
       startFrame,
-      endFrame: args.end_frame as string | undefined,
+      endFrame: endFrameArg,
       sourceAudio,
       audioDuration,
+      referenceImages,
+      referenceAudio,
+      referenceVideos,
       seed: args.seed as number | undefined,
       workflowId: args.workflow_id as string | undefined,
+      workflowInputs: args.workflow_inputs as Record<string, unknown> | undefined,
     });
 
     if (result.success) {
@@ -220,12 +323,51 @@ export const generationTools: Record<string, ToolHandler> = {
         seed: args.seed as number | undefined,
         workflowId: args.workflow_id as string | undefined,
         sourceClipId: args.source_clip_id as string | undefined,
-        generationParams: { width: args.width, height: args.height, frames: args.frames, fps: args.fps, audio_duration: audioDuration },
+        generationParams: {
+          width: args.width, height: args.height, frames: args.frames, fps: args.fps,
+          audio_duration: audioDuration,
+          workflow_type: result.metadata?.workflowType,
+          embedded_audio: result.metadata?.embeddedAudio || undefined,
+          // Stored so a regenerate reproduces the same reference set — without
+          // it, re-running an r2v asset would fall back to a bare t2v prompt.
+          ...(referenceImages.length ? { reference_images: referenceImages } : {}),
+          ...(referenceAudio.length ? { reference_audio: referenceAudio } : {}),
+          ...(referenceVideos.length ? { reference_videos: referenceVideos } : {}),
+        },
         executedWorkflow: result.metadata?.executedWorkflow as Record<string, unknown> | undefined,
       });
-      return { success: true, result: { filePath: result.filePath, assetId } };
+
+      // Say it at the moment it matters. The agent decides whether to build an
+      // audio track right after this call returns, and a *va clip already has
+      // one — reporting it here is far more reliable than hoping the system
+      // prompt's workflow list was still salient.
+      const embeddedAudio = !!result.metadata?.embeddedAudio;
+      const requestedAudio = !!args.with_audio;
+      return {
+        success: true,
+        result: {
+          filePath: result.filePath,
+          assetId,
+          ...(embeddedAudio
+            ? {
+                embeddedAudio: true,
+                note: "This clip ALREADY CONTAINS a synchronized audio track produced by the video model. Do not generate speech or music for it and do not add a separate audio track — place the video clip alone.",
+              }
+            : requestedAudio
+              ? {
+                  embeddedAudio: false,
+                  note: "with_audio was requested but no t2va/i2va workflow is configured, so this clip is SILENT. Tell the user, or score it separately with generate_tts / generate_audio.",
+                }
+              : {}),
+          // Its own field so it survives alongside the audio note above rather
+          // than competing with it for the single `note` slot.
+          ...(result.metadata?.droppedVoiceReference
+            ? { droppedVoiceReference: result.metadata.droppedVoiceReference }
+            : {}),
+        },
+      };
     }
-    return { success: false, result: result.error };
+    return withMappingHint(result.error, result.metadata as Record<string, unknown> | undefined);
   },
 
   generate_image: async (args, projectId) => {
@@ -247,6 +389,7 @@ export const generationTools: Record<string, ToolHandler> = {
       seed: args.seed as number | undefined,
       inputImage,
       workflowId: args.workflow_id as string | undefined,
+      workflowInputs: args.workflow_inputs as Record<string, unknown> | undefined,
     });
 
     if (result.success) {
@@ -265,7 +408,7 @@ export const generationTools: Record<string, ToolHandler> = {
       });
       return { success: true, result: { filePath: result.filePath, assetId } };
     }
-    return { success: false, result: result.error };
+    return withMappingHint(result.error, result.metadata as Record<string, unknown> | undefined);
   },
 
   generate_tts: async (args, projectId) => {
@@ -283,6 +426,7 @@ export const generationTools: Record<string, ToolHandler> = {
       voiceFile,
       seed: args.seed as number | undefined,
       workflowId: args.workflow_id as string | undefined,
+      workflowInputs: args.workflow_inputs as Record<string, unknown> | undefined,
     });
 
     if (result.success) {
@@ -298,7 +442,7 @@ export const generationTools: Record<string, ToolHandler> = {
       });
       return { success: true, result: { filePath: result.filePath, assetId } };
     }
-    return { success: false, result: result.error };
+    return withMappingHint(result.error, result.metadata as Record<string, unknown> | undefined);
   },
 
   generate_audio: async (args, projectId) => {
@@ -312,6 +456,7 @@ export const generationTools: Record<string, ToolHandler> = {
       duration: args.duration as number | undefined,
       seed: args.seed as number | undefined,
       workflowId: args.workflow_id as string | undefined,
+      workflowInputs: args.workflow_inputs as Record<string, unknown> | undefined,
     });
 
     if (result.success) {
@@ -328,7 +473,7 @@ export const generationTools: Record<string, ToolHandler> = {
       });
       return { success: true, result: { filePath: result.filePath, assetId } };
     }
-    return { success: false, result: result.error };
+    return withMappingHint(result.error, result.metadata as Record<string, unknown> | undefined);
   },
 
   run_fflf_workflow: async (args, projectId) => {
@@ -368,6 +513,11 @@ export const generationTools: Record<string, ToolHandler> = {
       endFrame,
       frames: args.frames as number | undefined,
       fps: args.fps as number | undefined,
+      // Without these, this tool could neither target a specific fflf workflow
+      // nor reach a mapped workflow's declared fields — so the one tool that
+      // does expose end_frame was also the one that ignored the map.
+      workflowId: args.workflow_id as string | undefined,
+      workflowInputs: args.workflow_inputs as Record<string, unknown> | undefined,
     });
 
     if (result.success) {
@@ -381,7 +531,7 @@ export const generationTools: Record<string, ToolHandler> = {
       });
       return { success: true, result: { filePath: result.filePath, assetId } };
     }
-    return { success: false, result: result.error };
+    return withMappingHint(result.error, result.metadata as Record<string, unknown> | undefined);
   },
 
   extract_last_frame: async (args, projectId) => {
@@ -411,5 +561,88 @@ export const generationTools: Record<string, ToolHandler> = {
     });
 
     return { success: true, result: { filePath: frameName, time: frameTime, assetId } };
+  },
+
+  slice_video_tail: async (args, projectId) => {
+    const frames = typeof args.frames === "number" && args.frames > 0 ? Math.round(args.frames) : 10;
+
+    // Resolve the source: an asset id (what generate_video returns — the normal
+    // continuity flow) or a timeline clip id. For a trimmed clip the tail ends
+    // at its trimEnd (absolute source timestamp, same reading as generate_video's
+    // I2V path) — the source file's real end may belong to a different segment.
+    let srcPath: string;
+    let endTime: number | undefined;
+    let sourceAssetIds: string[] | undefined;
+    let sourceClipId: string | undefined;
+    let sourceLabel: string;
+
+    if (typeof args.asset_id === "string" && args.asset_id) {
+      const [asset] = await db.select().from(schema.assets).where(eq(schema.assets.id, args.asset_id as string));
+      if (!asset) return { success: false, result: `Asset ${args.asset_id} not found` };
+      if (asset.type !== "video") {
+        return { success: false, result: `Asset ${args.asset_id} is type "${asset.type}" — slice_video_tail needs a video asset.` };
+      }
+      srcPath = getFilePath(asset.filePath);
+      sourceAssetIds = [asset.id];
+      sourceLabel = asset.fileName || asset.filePath;
+    } else if (typeof args.clip_id === "string" && args.clip_id) {
+      const [clip] = await db.select().from(schema.clips).where(eq(schema.clips.id, args.clip_id as string));
+      if (!clip) return { success: false, result: `Clip ${args.clip_id} not found` };
+      srcPath = getFilePath(clip.filePath);
+      endTime = clip.trimEnd ?? undefined;
+      sourceClipId = clip.id;
+      sourceLabel = clip.fileName || clip.filePath;
+    } else {
+      return { success: false, result: "slice_video_tail requires asset_id (a video asset, e.g. from generate_video) or clip_id (a timeline clip)." };
+    }
+
+    if (!existsSync(srcPath)) {
+      return { success: false, result: `Source video file is missing on disk (${srcPath}).` };
+    }
+
+    const sliceName = `tailref_${newId()}.mp4`;
+    const slicePath = resolve(getUploadsDir(), sliceName);
+    const sliced = await extractTailFrames(srcPath, slicePath, frames, endTime);
+    if (!sliced.success) {
+      return { success: false, result: `Tail slice failed: ${sliced.error}` };
+    }
+
+    const info = await getMediaInfo(slicePath);
+    const seconds = sliced.duration ?? info.duration;
+    const assetId = await trackAsset(projectId, {
+      type: "video",
+      filePath: sliceName,
+      generationTool: "slice_video_tail",
+      prompt: `Last ${frames} frames of ${sourceLabel} (motion-continuity reference, audio stripped)`,
+      sourceAssetIds,
+      sourceClipId,
+      width: info.width,
+      height: info.height,
+      duration: seconds,
+      generationParams: {
+        tail_frames: frames,
+        fps: sliced.frameRate,
+        start_time: sliced.startTime,
+        ...(sourceAssetIds ? { source_asset_id: sourceAssetIds[0] } : {}),
+        ...(sourceClipId ? { source_clip_id: sourceClipId } : {}),
+      },
+    });
+
+    return {
+      success: true,
+      result: {
+        assetId,
+        filePath: sliceName,
+        frames,
+        seconds: Math.round(seconds * 100) / 100,
+        fps: sliced.frameRate,
+        note:
+          "Pass this filePath in generate_video's reference_videos to carry this shot's motion into the next one. " +
+          "In the prompt, define it (e.g. \"<Video 1> is the final moments of the previous shot — motion and camera reference\") " +
+          "and describe the new clip as continuing exactly from its last frame: same subjects mid-motion, same camera trajectory. " +
+          "Audio was stripped — it is a visual motion reference, not a soundtrack. " +
+          "If the workflow rejects a very short reference video, re-slice with more frames (e.g. 48 ≈ 2s at 24fps).",
+      },
+    };
   },
 };

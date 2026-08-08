@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
+import { useMenuPosition } from "../../lib/useMenuPosition";
 
 export interface ContextMenuItem {
   label: string;
@@ -18,7 +19,7 @@ export function ContextMenu({
   items: ContextMenuItem[];
   onClose: () => void;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
+  const { ref, style } = useMenuPosition<HTMLDivElement>(x, y);
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
@@ -39,7 +40,7 @@ export function ContextMenu({
     <div
       ref={ref}
       className="fixed z-50 bg-zinc-800 border border-zinc-700 rounded-md shadow-xl py-1 min-w-[160px]"
-      style={{ left: x, top: y }}
+      style={style}
     >
       {items.map((item, i) => (
         <button

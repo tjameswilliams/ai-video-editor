@@ -20,6 +20,7 @@ import { RemotionEditorPane } from "./remotion/RemotionEditorPane";
 import { RegenerateAssetPopover } from "./RegenerateAssetPopover";
 import { RecordModal } from "./RecordModal";
 import { Icon } from "../ui/Icon";
+import { useMenuPosition } from "../../lib/useMenuPosition";
 import type { Track, Clip, ClipZoom, Hotspot, HotspotKind, Overlay, Transition, AssetProvenance, ReactionSource, ReactionSession } from "../../types";
 
 /** Track that clip-hunt drops candidates on; its clips seed the reaction queue.
@@ -685,7 +686,7 @@ function ClipContextMenu({
   onStitch: () => void; onClose: () => void;
 }) {
   const tracks = useStore((s) => s.tracks);
-  const ref = useRef<HTMLDivElement>(null);
+  const { ref, style } = useMenuPosition<HTMLDivElement>(x, y);
   useEffect(() => {
     const onDown = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -708,7 +709,7 @@ function ClipContextMenu({
     <div
       ref={ref}
       className="fixed z-[60] min-w-[190px] bg-zinc-900 border border-zinc-700 rounded shadow-xl py-1 text-xs text-zinc-200"
-      style={{ left: x, top: y }}
+      style={style}
       onClick={(e) => e.stopPropagation()}
     >
       <button

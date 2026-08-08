@@ -55,11 +55,16 @@ export class ComfyUIAudioPlugin implements AudioGeneratorPlugin {
       lyrics: params.lyrics,
       duration: params.duration,
       seed: params.seed,
+      workflowInputs: params.workflowInputs,
     }, workflow);
 
-    const metadata = result.executedWorkflow
-      ? { executedWorkflow: result.executedWorkflow }
-      : undefined;
+    // Always carry the workflow identity, even on failure — the chat UI uses it
+    // to offer a re-map when the failure is a mapping problem.
+    const metadata: Record<string, unknown> = {
+      workflowId: workflow.id,
+      workflowName: workflow.name,
+      ...(result.executedWorkflow ? { executedWorkflow: result.executedWorkflow } : {}),
+    };
 
     if (result.success) {
       return { success: true, filePath: result.filePath, metadata };

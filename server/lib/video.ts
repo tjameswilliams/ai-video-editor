@@ -421,6 +421,64 @@ export async function trimLastFrames(
   return runFFmpeg(args);
 }
 
+/**
+ * Extract the LAST N video frames into their own short clip. The continuity
+ * counterpart to trimLastFrames: where that strips a generation's garbage tail,
+ * this preserves a shot's real tail so the NEXT generation can condition on its
+ * motion (a reference-to-video <Video N> reference). Re-encodes for a
+ * frame-accurate cut and DROPS AUDIO — the slice is a motion/camera reference,
+ * and carrying the previous shot's audio tail would hand the model a second,
+ * conflicting audio reference it was never told about.
+ *
+ * `endTime` bounds the slice for trimmed timeline clips (the tail of a split
+ * clip ends at its trimEnd, not at the source file's end); defaults to the full
+ * file duration.
+ */
+export async function extractTailFrames(
+  inputPath: string,
+  outputPath: string,
+  frameCount: number,
+  endTime?: number,
+): Promise<{ success: boolean; error?: string; startTime?: number; duration?: number; frameRate?: number }> {
+  if (frameCount <= 0) {
+    return { success: false, error: "frameCount must be > 0" };
+  }
+  const info = await getMediaInfo(inputPath);
+  if (!info.hasVideo || !info.frameRate) {
+    return { success: false, error: "Input has no video stream or frame rate" };
+  }
+  const end = Math.min(endTime ?? info.duration, info.duration);
+  const tailSeconds = frameCount / info.frameRate;
+  if (tailSeconds >= end) {
+    return {
+      success: false,
+      error: `frameCount (${frameCount}) covers the whole video (${Math.round(end * info.frameRate)} frames to ${end.toFixed(2)}s) — use the source directly instead of slicing`,
+    };
+  }
+  const startTime = end - tailSeconds;
+  const ext = (outputPath.split(".").pop() || "mp4").toLowerCase();
+  const videoCodec = ext === "webm" ? "libvpx-vp9" : "libx264";
+  // -ss AFTER -i decodes from the start of the file: slower than an input seek
+  // but frame-accurate regardless of keyframe placement, and tails are short
+  // so the extra decode is bounded by the source length, not the output's.
+  const args: string[] = [
+    "-i", inputPath,
+    "-ss", startTime.toFixed(6),
+    "-frames:v", frameCount.toString(),
+    "-an",
+    "-c:v", videoCodec,
+  ];
+  if (videoCodec === "libx264") {
+    args.push("-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p");
+  } else {
+    args.push("-b:v", "0", "-crf", "30");
+  }
+  args.push(outputPath);
+  const result = await runFFmpeg(args);
+  if (!result.success) return result;
+  return { success: true, startTime, duration: tailSeconds, frameRate: info.frameRate };
+}
+
 export async function splitVideo(
   inputPath: string,
   outPath1: string,

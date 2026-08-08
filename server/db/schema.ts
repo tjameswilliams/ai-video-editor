@@ -330,7 +330,10 @@ export const workflows = sqliteTable("workflows", {
   pluginId: text("plugin_id").notNull().default("comfyui"),
   name: text("name").notNull(),
   description: text("description").default(""), // human-readable description for the AI agent
-  workflowType: text("workflow_type").notNull(), // t2v | i2v | t2i | i2i | t2m | tts | ia2v | fflf
+  // See server/lib/workflowTypes.ts for the canonical list and semantics.
+  // t2v | i2v | fflf | ia2v | t2va | i2va | t2i | i2i | t2m | tts
+  // The *va types emit their own synchronized audio; ia2v consumes audio.
+  workflowType: text("workflow_type").notNull(),
   workflowJson: text("workflow_json"),
   promptNodeId: text("prompt_node_id"),
   outputNodeId: text("output_node_id"),
@@ -346,10 +349,46 @@ export const workflows = sqliteTable("workflows", {
   // models produce 1-3 garbage frames at the tail; setting this per-workflow
   // lets us silently trim them before the asset is registered.
   trimEndFrames: integer("trim_end_frames").default(0),
+  // Declarative input map (JSON: WorkflowInputMap). When present it supersedes
+  // the *NodeId columns above: injection is driven field-by-field off this map
+  // instead of the class-name heuristics in analyzeWorkflow, and each field
+  // carries an explicit requirement level so the agent knows what to set and
+  // when. Null on legacy rows, which keep the heuristic path verbatim.
+  inputMap: text("input_map"),
+  // none | draft | confirmed. "draft" means a mapping session produced a map
+  // the user hasn't accepted yet — the map is NOT used for generation until
+  // it's confirmed, so an abandoned session can never change render behavior.
+  mapStatus: text("map_status").default("none"),
   isDefault: integer("is_default").default(0),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
+
+/**
+ * One interactive field-mapping conversation against one workflow. The draft
+ * map and transcript live here rather than on the agent-run registry: a session
+ * is long-lived and human-paced (the agent ends its turn to ask a question and
+ * may wait minutes for an answer), so it needs to survive a dropped SSE
+ * connection or an app restart. Reopening the panel resumes from this row.
+ */
+export const workflowMapSessions = sqliteTable("workflow_map_sessions", {
+  id: text("id").primaryKey(),
+  workflowId: text("workflow_id").notNull().references(() => workflows.id, { onDelete: "cascade" }),
+  // open | accepted | abandoned
+  status: text("status").notNull().default("open"),
+  // The map under construction (JSON: WorkflowInputMap). Copied onto
+  // workflows.inputMap only when the user accepts.
+  draftMap: text("draft_map").notNull().default("{}"),
+  // Full agent transcript (JSON: AgenticMessage[]) so a resumed session keeps
+  // the reasoning that produced the draft, not just its result.
+  messages: text("messages").notNull().default("[]"),
+  // Why the session was opened — "upload" | "replace" | "manual" | "failure".
+  // "failure" sessions also carry the generation error in openingContext.
+  trigger: text("trigger").notNull().default("manual"),
+  openingContext: text("opening_context"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (t) => [index("ix_wf_map_sessions_workflow").on(t.workflowId)]);
 
 export const pluginConfigs = sqliteTable("plugin_configs", {
   id: text("id").primaryKey(),

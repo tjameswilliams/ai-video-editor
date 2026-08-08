@@ -5,6 +5,7 @@ import { AssetBrowser } from "./AssetBrowser";
 import { StyleguideBrowser } from "./StyleguideBrowser";
 import { NewProjectDialog } from "./NewProjectDialog";
 import { Icon, type IconName } from "../ui/Icon";
+import { PositionedMenu } from "../ui/PositionedMenu";
 
 export function SidebarPane() {
   const projects = useStore((s) => s.projects);
@@ -337,9 +338,10 @@ export function SidebarPane() {
 
       {/* Context menu */}
       {contextMenu && (
-        <div
+        <PositionedMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
           className="fixed z-50 bg-zinc-800 border border-zinc-700 rounded shadow-lg py-1 min-w-[140px] text-xs"
-          style={{ left: contextMenu.x, top: contextMenu.y }}
           onClick={(e) => e.stopPropagation()}
           onMouseLeave={() => setContextMenu(null)}
         >
@@ -384,7 +386,7 @@ export function SidebarPane() {
               </button>
             </>
           )}
-        </div>
+        </PositionedMenu>
       )}
       </div>
       )}

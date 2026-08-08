@@ -23,6 +23,10 @@ import { getToolDefinitions, streamChat, getSubAgentConfigOverride, getCustomSys
 import { runAgenticLoop, type SSEController } from "./agenticSSE";
 import { executeToolCall } from "./toolExecutor";
 import { loadAttachedStyleguides, renderStyleguidesForSubAgent } from "./styleguideContext";
+import { getR2VCapacity, renderR2VGuide } from "./r2vPromptGuide";
+import {
+  createFailureTracker, failureScope, rememberFailures, renderKnownIssues, delegationAdvice,
+} from "./delegationMemory";
 import { db, schema } from "../db/client";
 import { eq, and } from "drizzle-orm";
 import { newId } from "./nanoid";
@@ -162,7 +166,7 @@ export function getDelegateToolDefinitions() {
 const GENERATION_SUBAGENT_TOOLS = [
   "list_assets", "search_assets", "search_assets_semantic", "get_asset_info",
   "generate_image", "generate_video", "generate_tts", "generate_audio",
-  "run_fflf_workflow", "extract_last_frame",
+  "run_fflf_workflow", "extract_last_frame", "slice_video_tail",
 ];
 
 const ANALYSIS_SUBAGENT_TOOLS = [
@@ -205,11 +209,15 @@ async function runScopedSubAgent(opts: {
 }): Promise<ToolResult> {
   const tools = pickTools(opts.toolNames);
   const override = await getSubAgentConfigOverride(opts.configPrefix);
+  const scope = failureScope(opts.projectId, opts.label);
 
   const conversation = [
     { role: "system", content: opts.systemPrompt },
-    { role: "user", content: opts.brief },
+    { role: "user", content: opts.brief + renderKnownIssues(scope) },
   ];
+
+  // Per-tool outcome for this run: did it ever fail, and did it end up working?
+  const tracker = createFailureTracker();
 
   let finalText = "";
   const sse: SSEController = {
@@ -234,27 +242,68 @@ async function runScopedSubAgent(opts: {
 
   opts.emit?.({ kind: "start", agent: opts.label });
   let seq = opts.undo.seq;
+
+  const runTool = async (name: string, args: Record<string, unknown>) => {
+    const res = await executeToolCall(name, args, opts.projectId, { groupId: opts.undo.groupId, seq: seq++ });
+    tracker.record(name, res);
+    return res;
+  };
+
   try {
     await runAgenticLoop(sse, {
       conversation,
       tools,
       callLLM: (conv, t) => streamChat(conv as any, t as any, override),
-      executeTool: (name, args) => executeToolCall(name, args, opts.projectId, { groupId: opts.undo.groupId, seq: seq++ }),
+      executeTool: runTool,
       maxTurns: 30,
     });
   } catch (err) {
+    const failures = tracker.failures();
+    rememberFailures(scope, failures);
     opts.emit?.({ kind: "end", status: "error" });
-    return { success: false, result: { error: `${opts.label} sub-agent failed: ${(err as Error).message}` } };
+    return {
+      success: false,
+      result: {
+        error: `${opts.label} sub-agent failed: ${(err as Error).message}`,
+        ...(failures.length ? { toolFailures: failures, ...delegationAdvice(failures) } : {}),
+      },
+    };
   }
 
+  const failures = tracker.failures();
+  rememberFailures(scope, failures);
   opts.emit?.({ kind: "end", status: "done" });
-  return { success: true, result: { summary: finalText.trim() || `${opts.label} sub-agent finished (no summary produced).` } };
+  return {
+    success: true,
+    result: {
+      summary: finalText.trim() || `${opts.label} sub-agent finished (no summary produced).`,
+      ...(failures.length ? { toolFailures: failures, ...delegationAdvice(failures) } : {}),
+    },
+  };
 }
 
 const GENERATION_SYSTEM = `You are a MEDIA GENERATION sub-agent for a video editor. An orchestrating agent delegated ONE generation task to you with the brief below.
 - Expand the brief into a COMPLETE, detailed generation prompt (subject, composition, style, lighting, mood; for video also motion; for tts the exact text and voice).
 - Pick and run the right generation tool (generate_image / generate_video / generate_tts / generate_audio / run_fflf_workflow). Inspect existing assets first if that helps.
-- When done, reply with a SHORT summary: what you generated and the resulting asset id(s). Do not ask the orchestrator questions — make sensible choices from the brief.`;
+
+WHERE A VIDEO CLIP'S SOUND COMES FROM — check the workflow list before assuming:
+- If a t2va / i2va workflow is available, that model GENERATES ITS OWN synchronized audio. Call generate_video with with_audio=true and write the sound INTO the prompt: the dialogue verbatim, the sound effects, the ambience, the music. Then you are DONE — do not call generate_tts or generate_audio for that clip. It already has an audio track, and adding another one double-tracks it against its own dialogue.
+- If the workflow is ia2v, the audio is an INPUT: create or locate the track first, pass it as source_audio / source_audio_clip_id, and keep the prompt purely visual.
+- If the workflow is t2v / i2v, the clip is SILENT. Generate any needed sound separately — that's the normal flow, and the orchestrator places it on its own track.
+- The generate_video result tells you which happened: an \`embeddedAudio: true\` field means the clip already has sound. Trust it over your expectations, and say so in your summary so the orchestrator doesn't add a redundant track.
+
+REFERENCE-TO-VIDEO (r2v) — when the workflow list offers one, CHOOSING THE REFERENCES IS THE JOB:
+- An r2v workflow conditions on a SET of images you pick, which is how a sequence keeps the same character, wardrobe, set and style from shot to shot. It also generates its own audio (treat it like i2va for sound).
+- Before generating, LOOK AT THE LIBRARY. Call list_assets, and search_assets_semantic with the subject of the brief, to find images that already establish anything this shot reuses — the character's face, a costume, a prop, the location, the visual style. Use view_image / get_asset_info when a filename alone doesn't tell you whether a candidate actually shows what you need.
+- Pass what you found as reference_images, MOST IMPORTANT FIRST — the order you choose becomes the <Picture N> numbering your prompt has to write against.
+- Be selective. Slots you don't fill are REMOVED from the workflow, so nothing is lost by passing fewer; but every irrelevant image you do pass is conditioning the model against your own prompt. Two or three deliberate references beat six vaguely-related ones.
+- reference_audio is optional and cannot be used without at least one visual reference. Set it only when the brief asks for a specific voice or musical character to be carried over — it is NOT a lip-sync track.
+- MOTION CONTINUITY: when the brief says a shot continues from an earlier clip (same take, seamless cut, "picks up where X ends"), call slice_video_tail on that clip's asset (last ~10 frames) and pass the returned filePath in reference_videos — it becomes <Video 1>. Define it in the prompt as the camera/motion anchor and open the action mid-motion from its last frame. Only do this when the workflow's INPUTS declare a video-reference field.
+- If the brief names no reusable subject and the library has nothing relevant, generate the reference image first with generate_image and pass that, or just use a plain t2v/i2v workflow. Do not pad the reference list to fill slots.
+- Then write the prompt in the r2v format described at the end of these instructions. It is a six-section document, not a sentence.
+
+- When done, reply with a SHORT summary: what you generated and the resulting asset id(s). If the video carries its own audio, state that explicitly. Do not ask the orchestrator questions — make sensible choices from the brief.
+- If a tool FAILED, say so in the summary and say what you did about it: what you changed to get it working, or — if you could not — what remains broken and what would unblock it. A summary that only reports the happy path sends the orchestrator straight into the same wall on its next delegation. Read the error before retrying: repeating an identical failing call never helps.`;
 
 const ANALYSIS_SYSTEM = `You are a READ-ONLY ANALYSIS sub-agent for a video editor. An orchestrating agent delegated an investigation to you with the brief below.
 - Use the scene/transcript/asset inspection tools to answer the brief. You cannot modify the timeline.
@@ -325,8 +374,18 @@ export async function runDelegateTool(
     // sub-agent can't see the orchestrator's system prompt where they live.
     const styleContext = renderStyleguidesForSubAgent(await loadAttachedStyleguides(projectId));
     const customSystem = await getCustomSystemPrompt("genPrompt");
+    // The r2v prompt FORMAT is large, so it is appended only when it can pay
+    // for itself: a mapped reference-to-video workflow exists, AND this brief
+    // isn't explicitly for some other medium. A TTS brief has no use for two
+    // thousand tokens of video-reference formatting. An absent `kind` still
+    // gets it — the sub-agent may well decide the brief calls for video.
+    // It rides along even with a custom system prompt: it is a fact about how
+    // the model parses prompts, not a stylistic preference to be overridden.
+    const mediumRulesOutVideo = args.kind === "image" || args.kind === "tts" || args.kind === "audio";
+    const r2vCapacity = mediumRulesOutVideo ? null : await getR2VCapacity();
+    const r2vGuide = r2vCapacity ? `\n\n${renderR2VGuide(r2vCapacity)}` : "";
     return runScopedSubAgent({
-      systemPrompt: (customSystem ?? GENERATION_SYSTEM) + styleContext,
+      systemPrompt: (customSystem ?? GENERATION_SYSTEM) + styleContext + r2vGuide,
       brief: brief + kindHint,
       toolNames: GENERATION_SUBAGENT_TOOLS,
       projectId,

@@ -203,6 +203,13 @@ function readString(params: Record<string, unknown>, key: string): string | unde
   const v = params[key];
   return typeof v === "string" ? v : undefined;
 }
+/** Reference sets are stored as arrays of already-resolved absolute paths. */
+function readStringList(params: Record<string, unknown>, key: string): string[] | undefined {
+  const v = params[key];
+  if (!Array.isArray(v)) return undefined;
+  const list = v.map((x) => String(x)).filter(Boolean);
+  return list.length > 0 ? list : undefined;
+}
 
 async function runVideo({ prompt, negativePrompt, seed, workflowId, params }: DispatchInput): Promise<GenerationResult> {
   const plugin = pluginRegistry.getVideoGenerator();
@@ -220,6 +227,11 @@ async function runVideo({ prompt, negativePrompt, seed, workflowId, params }: Di
     startFrame: readString(params, "start_frame"),
     endFrame: readString(params, "end_frame"),
     sourceAudio: readString(params, "source_audio"),
+    // Without these a reroll of an r2v asset would lose every reference and
+    // route to plain t2v — same prompt, entirely different shot.
+    referenceImages: readStringList(params, "reference_images"),
+    referenceAudio: readStringList(params, "reference_audio"),
+    referenceVideos: readStringList(params, "reference_videos"),
     cfg: readNumber(params, "cfg"),
   });
 }

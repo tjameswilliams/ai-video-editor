@@ -81,11 +81,10 @@ export const assetTools: Record<string, ToolHandler> = {
   },
 
   get_asset_info: async (args, projectId) => {
-    const assetId = args.asset_id as string;
-    const [asset] = await db.select().from(schema.assets)
-      .where(and(eq(schema.assets.id, assetId), eq(schema.assets.projectId, projectId)));
+    const ref = String(args.asset_id ?? "").trim();
+    const asset = await resolveAssetRef(projectId, ref);
 
-    if (!asset) return { success: false, result: "Asset not found" };
+    if (!asset) return { success: false, result: await assetNotFoundError(projectId, ref) };
 
     return {
       success: true,
@@ -117,26 +116,28 @@ export const assetTools: Record<string, ToolHandler> = {
   },
 
   tag_asset: async (args, projectId) => {
-    const assetId = args.asset_id as string;
+    const ref = String(args.asset_id ?? "").trim();
     const tags = args.tags as string[];
 
-    const [asset] = await db.select().from(schema.assets)
-      .where(and(eq(schema.assets.id, assetId), eq(schema.assets.projectId, projectId)));
-
-    if (!asset) return { success: false, result: "Asset not found" };
+    const asset = await resolveAssetRef(projectId, ref);
+    if (!asset) return { success: false, result: await assetNotFoundError(projectId, ref) };
 
     await db.update(schema.assets).set({
       tags: JSON.stringify(tags),
       updatedAt: new Date().toISOString(),
-    }).where(eq(schema.assets.id, assetId));
+    }).where(eq(schema.assets.id, asset.id));
 
-    return { success: true, result: { assetId, tags } };
+    return { success: true, result: { assetId: asset.id, tags } };
   },
 
   regenerate_asset: async (args, projectId) => {
-    const assetId = args.asset_id as string;
-    if (!assetId) return { success: false, result: "asset_id is required" };
-    const outcome = await regenerateAsset(projectId, assetId, {
+    const ref = String(args.asset_id ?? "").trim();
+    if (!ref) return { success: false, result: "asset_id is required" };
+    // Same alias tolerance as get_asset_info — a regenerate that fails on a
+    // filename is the same loop, just more expensive to discover.
+    const target = await resolveAssetRef(projectId, ref);
+    if (!target) return { success: false, result: await assetNotFoundError(projectId, ref) };
+    const outcome = await regenerateAsset(projectId, target.id, {
       prompt: typeof args.prompt === "string" ? args.prompt : undefined,
       negativePrompt: typeof args.negative_prompt === "string" ? args.negative_prompt : undefined,
       seed: typeof args.seed === "number" ? args.seed : undefined,
@@ -159,6 +160,72 @@ export const assetTools: Record<string, ToolHandler> = {
     };
   },
 };
+
+/**
+ * Resolve whatever the model passed as `asset_id` to an actual asset.
+ *
+ * Strict id-only lookup was the single most repeated tool failure in practice.
+ * The model sees an image through several different surfaces — an asset id in
+ * the recent-assets block, a `/api/uploads/abc123.png` URL beside a chat
+ * attachment, an original filename like `12641_c4r1_full_body.png` in a
+ * description — and reasonably reaches for whichever one it last read. Every
+ * near-miss returned a bare "Asset not found", which carries no information
+ * about what went wrong, so the model retried the identical call.
+ *
+ * Accepting the obvious aliases costs one extra query and removes the loop.
+ */
+async function resolveAssetRef(
+  projectId: string,
+  ref: string,
+): Promise<typeof schema.assets.$inferSelect | null> {
+  if (!ref) return null;
+
+  const [byId] = await db.select().from(schema.assets)
+    .where(and(eq(schema.assets.id, ref), eq(schema.assets.projectId, projectId)));
+  if (byId) return byId;
+
+  // Everything else needs the project's rows in hand anyway.
+  const rows = await db.select().from(schema.assets)
+    .where(eq(schema.assets.projectId, projectId))
+    .orderBy(desc(schema.assets.createdAt)) as Array<typeof schema.assets.$inferSelect>;
+
+  const bare = ref.replace(/^\/api\/uploads\//, "").replace(/^.*\//, "");
+  const lower = bare.toLowerCase();
+
+  return (
+    rows.find((a) => a.filePath === bare) ??
+    rows.find((a) => a.fileName === bare) ??
+    rows.find((a) => a.filePath?.toLowerCase() === lower || a.fileName?.toLowerCase() === lower) ??
+    // Models truncate long ids; accept an unambiguous prefix.
+    (ref.length >= 6 && rows.filter((a) => a.id.startsWith(ref)).length === 1
+      ? rows.find((a) => a.id.startsWith(ref))!
+      : null) ??
+    null
+  );
+}
+
+/**
+ * A miss that tells the model how to fix itself in ONE more turn: what was
+ * looked for, and the ids actually available. A bare "Asset not found" is what
+ * turns a typo into five identical retries.
+ */
+async function assetNotFoundError(projectId: string, ref: string): Promise<string> {
+  const rows = await db.select().from(schema.assets)
+    .where(eq(schema.assets.projectId, projectId))
+    .orderBy(desc(schema.assets.createdAt))
+    .limit(15) as Array<typeof schema.assets.$inferSelect>;
+
+  if (rows.length === 0) {
+    return `No asset matches "${ref}", and this project has no assets at all yet. Do not retry — nothing will match.`;
+  }
+  const listing = rows.map((a) => `${a.id} (${a.type}, ${a.fileName || a.filePath})`).join("; ");
+  return (
+    `No asset matches "${ref}". asset_id must be an asset ID — a filename, path or /api/uploads/ URL is also accepted, ` +
+    `but "${ref}" matched none of those. Do NOT retry with the same value. ` +
+    `The ${rows.length} most recent assets in this project are: ${listing}. ` +
+    `Pick the id you meant from that list, or call list_assets / search_assets to find it.`
+  );
+}
 
 function summarizeAsset(a: typeof schema.assets.$inferSelect) {
   return {

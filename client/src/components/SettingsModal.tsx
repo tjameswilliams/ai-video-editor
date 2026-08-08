@@ -1,6 +1,8 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useStore } from "../store";
+import { useBackdropDismiss } from "../lib/useBackdropDismiss";
 import { WorkflowCheckboxDropdown } from "./comfy/WorkflowCheckboxDropdown";
+import { WorkflowMappingPanel } from "./comfy/WorkflowMappingPanel";
 
 const TABS = [
   { id: "llm", label: "LLM" },
@@ -16,102 +18,117 @@ const TABS = [
 
 type TabId = typeof TABS[number]["id"];
 
+/**
+ * The saved value of every editable field, with its default applied. Used to
+ * seed the form, to reset it when settings change underneath us, and to detect
+ * unsaved edits (so a stray click outside can't silently discard them).
+ */
+function savedForm(settings: Record<string, string>) {
+  return {
+    apiBaseUrl: settings.apiBaseUrl || "http://localhost:11434/v1",
+    apiKey: settings.apiKey || "",
+    model: settings.model || "llama3.2",
+    temperature: settings.temperature || "0.7",
+    contextWindow: settings.contextWindow || "128000",
+    systemPrompt: settings.systemPrompt || "",
+    sttApiBaseUrl: settings.sttApiBaseUrl || "https://api.openai.com/v1",
+    sttApiKey: settings.sttApiKey || "",
+    sttModel: settings.sttModel || "whisper-1",
+    visionApiBaseUrl: settings.visionApiBaseUrl || "",
+    visionApiKey: settings.visionApiKey || "",
+    visionModel: settings.visionModel || "",
+    authoringApiBaseUrl: settings.authoringApiBaseUrl || "",
+    authoringApiKey: settings.authoringApiKey || "",
+    authoringModel: settings.authoringModel || "",
+    customToolApiBaseUrl: settings.customToolApiBaseUrl || "",
+    customToolApiKey: settings.customToolApiKey || "",
+    customToolModel: settings.customToolModel || "",
+    customToolName: settings.customToolName || "",
+    customToolDescription: settings.customToolDescription || "",
+    embeddingApiBaseUrl: settings.embeddingApiBaseUrl || "",
+    embeddingApiKey: settings.embeddingApiKey || "",
+    embeddingModel: settings.embeddingModel || "text-embedding-3-small",
+    braveSearchApiKey: settings.braveSearchApiKey || "",
+    googleSearchApiKey: settings.googleSearchApiKey || "",
+    googleSearchCx: settings.googleSearchCx || "",
+    subAgentsEnabled: settings.subAgentsEnabled === "true" ? "true" : "false",
+    genPromptApiBaseUrl: settings.genPromptApiBaseUrl || "",
+    genPromptApiKey: settings.genPromptApiKey || "",
+    genPromptModel: settings.genPromptModel || "",
+    genPromptSystemPrompt: settings.genPromptSystemPrompt || "",
+    analysisApiBaseUrl: settings.analysisApiBaseUrl || "",
+    analysisApiKey: settings.analysisApiKey || "",
+    analysisModel: settings.analysisModel || "",
+    analysisSystemPrompt: settings.analysisSystemPrompt || "",
+    clipHuntSystemPrompt: settings.clipHuntSystemPrompt || "",
+  };
+}
+
 export function SettingsModal() {
   const settings = useStore((s) => s.settings);
   const updateSettings = useStore((s) => s.updateSettings);
   const setShowSettings = useStore((s) => s.setShowSettings);
+  const pendingWorkflowMapping = useStore((s) => s.pendingWorkflowMapping);
   const [tab, setTab] = useState<TabId>("llm");
 
-  const [apiBaseUrl, setApiBaseUrl] = useState(settings.apiBaseUrl || "http://localhost:11434/v1");
-  const [apiKey, setApiKey] = useState(settings.apiKey || "");
-  const [model, setModel] = useState(settings.model || "llama3.2");
-  const [temperature, setTemperature] = useState(settings.temperature || "0.7");
-  const [contextWindow, setContextWindow] = useState(settings.contextWindow || "128000");
-  const [systemPrompt, setSystemPrompt] = useState(settings.systemPrompt || "");
-  const [sttApiBaseUrl, setSttApiBaseUrl] = useState(settings.sttApiBaseUrl || "https://api.openai.com/v1");
-  const [sttApiKey, setSttApiKey] = useState(settings.sttApiKey || "");
-  const [sttModel, setSttModel] = useState(settings.sttModel || "whisper-1");
-  const [visionApiBaseUrl, setVisionApiBaseUrl] = useState(settings.visionApiBaseUrl || "");
-  const [visionApiKey, setVisionApiKey] = useState(settings.visionApiKey || "");
-  const [visionModel, setVisionModel] = useState(settings.visionModel || "");
-  const [authoringApiBaseUrl, setAuthoringApiBaseUrl] = useState(settings.authoringApiBaseUrl || "");
-  const [authoringApiKey, setAuthoringApiKey] = useState(settings.authoringApiKey || "");
-  const [authoringModel, setAuthoringModel] = useState(settings.authoringModel || "");
-  const [customToolApiBaseUrl, setCustomToolApiBaseUrl] = useState(settings.customToolApiBaseUrl || "");
-  const [customToolApiKey, setCustomToolApiKey] = useState(settings.customToolApiKey || "");
-  const [customToolModel, setCustomToolModel] = useState(settings.customToolModel || "");
-  const [customToolName, setCustomToolName] = useState(settings.customToolName || "");
-  const [customToolDescription, setCustomToolDescription] = useState(settings.customToolDescription || "");
-  const [embeddingApiBaseUrl, setEmbeddingApiBaseUrl] = useState(settings.embeddingApiBaseUrl || "");
-  const [embeddingApiKey, setEmbeddingApiKey] = useState(settings.embeddingApiKey || "");
-  const [embeddingModel, setEmbeddingModel] = useState(settings.embeddingModel || "text-embedding-3-small");
-  const [braveSearchApiKey, setBraveSearchApiKey] = useState(settings.braveSearchApiKey || "");
-  const [googleSearchApiKey, setGoogleSearchApiKey] = useState(settings.googleSearchApiKey || "");
-  const [googleSearchCx, setGoogleSearchCx] = useState(settings.googleSearchCx || "");
-  const [subAgentsEnabled, setSubAgentsEnabled] = useState(settings.subAgentsEnabled === "true");
-  const [genPromptApiBaseUrl, setGenPromptApiBaseUrl] = useState(settings.genPromptApiBaseUrl || "");
-  const [genPromptApiKey, setGenPromptApiKey] = useState(settings.genPromptApiKey || "");
-  const [genPromptModel, setGenPromptModel] = useState(settings.genPromptModel || "");
-  const [genPromptSystemPrompt, setGenPromptSystemPrompt] = useState(settings.genPromptSystemPrompt || "");
-  const [analysisApiBaseUrl, setAnalysisApiBaseUrl] = useState(settings.analysisApiBaseUrl || "");
-  const [analysisApiKey, setAnalysisApiKey] = useState(settings.analysisApiKey || "");
-  const [analysisModel, setAnalysisModel] = useState(settings.analysisModel || "");
-  const [analysisSystemPrompt, setAnalysisSystemPrompt] = useState(settings.analysisSystemPrompt || "");
-  const [clipHuntSystemPrompt, setClipHuntSystemPrompt] = useState(settings.clipHuntSystemPrompt || "");
-
+  // A mapping request (e.g. from a failed generation) lands on the ComfyUI tab,
+  // where ComfyUISettings picks it up and opens the panel.
   useEffect(() => {
-    setApiBaseUrl(settings.apiBaseUrl || "http://localhost:11434/v1");
-    setApiKey(settings.apiKey || "");
-    setModel(settings.model || "llama3.2");
-    setTemperature(settings.temperature || "0.7");
-    setContextWindow(settings.contextWindow || "128000");
-    setSystemPrompt(settings.systemPrompt || "");
-    setSttApiBaseUrl(settings.sttApiBaseUrl || "https://api.openai.com/v1");
-    setSttApiKey(settings.sttApiKey || "");
-    setSttModel(settings.sttModel || "whisper-1");
-    setVisionApiBaseUrl(settings.visionApiBaseUrl || "");
-    setVisionApiKey(settings.visionApiKey || "");
-    setVisionModel(settings.visionModel || "");
-    setAuthoringApiBaseUrl(settings.authoringApiBaseUrl || "");
-    setAuthoringApiKey(settings.authoringApiKey || "");
-    setAuthoringModel(settings.authoringModel || "");
-    setCustomToolApiBaseUrl(settings.customToolApiBaseUrl || "");
-    setCustomToolApiKey(settings.customToolApiKey || "");
-    setCustomToolModel(settings.customToolModel || "");
-    setCustomToolName(settings.customToolName || "");
-    setCustomToolDescription(settings.customToolDescription || "");
-    setEmbeddingApiBaseUrl(settings.embeddingApiBaseUrl || "");
-    setEmbeddingApiKey(settings.embeddingApiKey || "");
-    setEmbeddingModel(settings.embeddingModel || "text-embedding-3-small");
-    setBraveSearchApiKey(settings.braveSearchApiKey || "");
-    setGoogleSearchApiKey(settings.googleSearchApiKey || "");
-    setGoogleSearchCx(settings.googleSearchCx || "");
-    setSubAgentsEnabled(settings.subAgentsEnabled === "true");
-    setGenPromptApiBaseUrl(settings.genPromptApiBaseUrl || "");
-    setGenPromptApiKey(settings.genPromptApiKey || "");
-    setGenPromptModel(settings.genPromptModel || "");
-    setGenPromptSystemPrompt(settings.genPromptSystemPrompt || "");
-    setAnalysisApiBaseUrl(settings.analysisApiBaseUrl || "");
-    setAnalysisApiKey(settings.analysisApiKey || "");
-    setAnalysisModel(settings.analysisModel || "");
-    setAnalysisSystemPrompt(settings.analysisSystemPrompt || "");
-    setClipHuntSystemPrompt(settings.clipHuntSystemPrompt || "");
-  }, [settings]);
+    if (pendingWorkflowMapping) setTab("comfyui");
+  }, [pendingWorkflowMapping]);
+
+  const saved = savedForm(settings);
+  const [form, setForm] = useState(saved);
+  const set = useCallback(
+    <K extends keyof typeof saved>(key: K) =>
+      (value: string) => setForm((f) => ({ ...f, [key]: value })),
+    [],
+  );
+  const {
+    apiBaseUrl, apiKey, model, temperature, contextWindow, systemPrompt,
+    sttApiBaseUrl, sttApiKey, sttModel,
+    visionApiBaseUrl, visionApiKey, visionModel,
+    authoringApiBaseUrl, authoringApiKey, authoringModel,
+    customToolApiBaseUrl, customToolApiKey, customToolModel, customToolName, customToolDescription,
+    embeddingApiBaseUrl, embeddingApiKey, embeddingModel,
+    braveSearchApiKey, googleSearchApiKey, googleSearchCx,
+    genPromptApiBaseUrl, genPromptApiKey, genPromptModel, genPromptSystemPrompt,
+    analysisApiBaseUrl, analysisApiKey, analysisModel, analysisSystemPrompt,
+    clipHuntSystemPrompt,
+  } = form;
+  const subAgentsEnabled = form.subAgentsEnabled === "true";
+
+  // Re-seed the form only when the persisted values actually change — keying on
+  // the store object's identity would wipe in-progress edits whenever anything
+  // else in the app touched settings.
+  const savedKey = JSON.stringify(saved);
+  const savedRef = useRef(saved);
+  savedRef.current = saved;
+  useEffect(() => { setForm(savedRef.current); }, [savedKey]);
+
+  const dirty = (Object.keys(saved) as Array<keyof typeof saved>).some((k) => saved[k] !== form[k]);
 
   const handleSave = async () => {
-    await updateSettings({ apiBaseUrl, apiKey, model, temperature, contextWindow, systemPrompt, visionApiBaseUrl, visionApiKey, visionModel, authoringApiBaseUrl, authoringApiKey, authoringModel, customToolApiBaseUrl, customToolApiKey, customToolModel, customToolName, customToolDescription, sttApiBaseUrl, sttApiKey, sttModel, embeddingApiBaseUrl, embeddingApiKey, embeddingModel, braveSearchApiKey, googleSearchApiKey, googleSearchCx, subAgentsEnabled: subAgentsEnabled ? "true" : "false", genPromptApiBaseUrl, genPromptApiKey, genPromptModel, genPromptSystemPrompt, analysisApiBaseUrl, analysisApiKey, analysisModel, analysisSystemPrompt, clipHuntSystemPrompt });
+    await updateSettings(form);
     setShowSettings(false);
   };
 
+  // Click-outside closes only on a press that started on the backdrop, and
+  // never once there are unsaved changes — discarding those takes Cancel.
+  const backdrop = useBackdropDismiss(() => setShowSettings(false), dirty);
+
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={() => setShowSettings(false)}>
-      <div className="bg-zinc-900 border border-zinc-700 rounded-lg w-[440px] max-h-[80vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" {...backdrop}>
+      <div
+        className="bg-zinc-900 border border-zinc-700 rounded-lg w-[560px] max-w-[92vw] max-h-[85vh] flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
         <div className="px-5 pt-5 pb-0">
           <h2 className="text-lg font-semibold text-zinc-200 mb-3">Settings</h2>
 
-          {/* Tabs */}
-          <div className="flex gap-1 border-b border-zinc-700">
+          {/* Tabs — wrap rather than overflow the dialog */}
+          <div className="flex flex-wrap gap-x-1 gap-y-0.5 border-b border-zinc-700">
             {TABS.map((t) => (
               <button
                 key={t.id}
@@ -132,15 +149,15 @@ export function SettingsModal() {
         <div className="flex-1 overflow-y-auto px-5 py-4">
           {tab === "llm" && (
             <div className="space-y-3">
-              <Field label="API Base URL" value={apiBaseUrl} onChange={setApiBaseUrl} />
-              <Field label="API Key" value={apiKey} onChange={setApiKey} type="password" />
-              <Field label="Model" value={model} onChange={setModel} />
-              <Field label="Temperature" value={temperature} onChange={setTemperature} />
-              <Field label="Context Window" value={contextWindow} onChange={setContextWindow} />
+              <Field label="API Base URL" value={apiBaseUrl} onChange={set("apiBaseUrl")} />
+              <Field label="API Key" value={apiKey} onChange={set("apiKey")} type="password" />
+              <Field label="Model" value={model} onChange={set("model")} />
+              <Field label="Temperature" value={temperature} onChange={set("temperature")} />
+              <Field label="Context Window" value={contextWindow} onChange={set("contextWindow")} />
               <TextAreaField
                 label="System Prompt (optional)"
                 value={systemPrompt}
-                onChange={setSystemPrompt}
+                onChange={set("systemPrompt")}
                 placeholder="Leave blank to use the built-in instructions."
                 hint="Replaces the built-in agent instructions. Live project context (tracks, clips, selection, plans) is still appended so tools keep working."
               />
@@ -150,67 +167,67 @@ export function SettingsModal() {
           {tab === "vision" && (
             <div className="space-y-3">
               <p className="text-[10px] text-zinc-500 mb-1">For analyzing uploaded images in chat. Uses a vision-capable model to describe images so the main LLM can understand them. Leave blank to use main LLM settings.</p>
-              <Field label="Vision API URL" value={visionApiBaseUrl} onChange={setVisionApiBaseUrl} />
-              <Field label="Vision API Key" value={visionApiKey} onChange={setVisionApiKey} type="password" />
-              <Field label="Vision Model" value={visionModel} onChange={setVisionModel} />
+              <Field label="Vision API URL" value={visionApiBaseUrl} onChange={set("visionApiBaseUrl")} />
+              <Field label="Vision API Key" value={visionApiKey} onChange={set("visionApiKey")} type="password" />
+              <Field label="Vision Model" value={visionModel} onChange={set("visionModel")} />
             </div>
           )}
 
           {tab === "authoring" && (
             <div className="space-y-3">
               <p className="text-[10px] text-zinc-500 mb-1">Used by the custom-infographic generator to author Remotion components. Thinking-tuned models (e.g. Kimi-k2.6) are great for the planning agent but burn minutes of CoT on code generation — point this at a non-thinking model. Leave Model blank to inherit the main LLM model; leave URL/Key blank to use the main provider.</p>
-              <Field label="Authoring API URL" value={authoringApiBaseUrl} onChange={setAuthoringApiBaseUrl} />
-              <Field label="Authoring API Key" value={authoringApiKey} onChange={setAuthoringApiKey} type="password" />
-              <Field label="Authoring Model" value={authoringModel} onChange={setAuthoringModel} />
+              <Field label="Authoring API URL" value={authoringApiBaseUrl} onChange={set("authoringApiBaseUrl")} />
+              <Field label="Authoring API Key" value={authoringApiKey} onChange={set("authoringApiKey")} type="password" />
+              <Field label="Authoring Model" value={authoringModel} onChange={set("authoringModel")} />
             </div>
           )}
 
           {tab === "customTool" && (
             <div className="space-y-3">
               <p className="text-[10px] text-zinc-500 mb-1">Define a user-authored tool the main agent can call. Point it at any OpenAI-compatible endpoint. The Description acts as both the tool description shown to the main agent (so it knows when to call it) and the system prompt sent to this sub-LLM when invoked. Leave fields blank to disable.</p>
-              <Field label="Tool Name" value={customToolName} onChange={setCustomToolName} placeholder="e.g. ask_research_specialist (snake_case)" />
+              <Field label="Tool Name" value={customToolName} onChange={set("customToolName")} placeholder="e.g. ask_research_specialist (snake_case)" />
               <div>
                 <label className="block text-xs text-zinc-400 mb-1">Description / System Prompt</label>
                 <textarea
                   value={customToolDescription}
-                  onChange={(e) => setCustomToolDescription(e.target.value)}
+                  onChange={(e) => set("customToolDescription")(e.target.value)}
                   rows={6}
                   placeholder="Describe what this tool does and when the main agent should call it. This is also the system prompt sent to the sub-LLM."
                   className="w-full bg-zinc-800 text-zinc-200 text-xs px-2 py-1.5 rounded border border-zinc-700 focus:outline-none focus:border-blue-500 resize-y"
                 />
               </div>
-              <Field label="API URL" value={customToolApiBaseUrl} onChange={setCustomToolApiBaseUrl} />
-              <Field label="API Key" value={customToolApiKey} onChange={setCustomToolApiKey} type="password" />
-              <Field label="Model" value={customToolModel} onChange={setCustomToolModel} />
+              <Field label="API URL" value={customToolApiBaseUrl} onChange={set("customToolApiBaseUrl")} />
+              <Field label="API Key" value={customToolApiKey} onChange={set("customToolApiKey")} type="password" />
+              <Field label="Model" value={customToolModel} onChange={set("customToolModel")} />
             </div>
           )}
 
           {tab === "stt" && (
             <div className="space-y-3">
-              <Field label="STT API URL" value={sttApiBaseUrl} onChange={setSttApiBaseUrl} />
-              <Field label="STT API Key" value={sttApiKey} onChange={setSttApiKey} type="password" />
-              <Field label="STT Model" value={sttModel} onChange={setSttModel} />
+              <Field label="STT API URL" value={sttApiBaseUrl} onChange={set("sttApiBaseUrl")} />
+              <Field label="STT API Key" value={sttApiKey} onChange={set("sttApiKey")} type="password" />
+              <Field label="STT Model" value={sttModel} onChange={set("sttModel")} />
             </div>
           )}
 
           {tab === "embeddings" && (
             <div className="space-y-3">
               <p className="text-[10px] text-zinc-500 mb-1">For semantic transcript search. Leave URL blank to use main LLM API.</p>
-              <Field label="Embedding API URL" value={embeddingApiBaseUrl} onChange={setEmbeddingApiBaseUrl} />
-              <Field label="Embedding API Key" value={embeddingApiKey} onChange={setEmbeddingApiKey} type="password" />
-              <Field label="Embedding Model" value={embeddingModel} onChange={setEmbeddingModel} />
+              <Field label="Embedding API URL" value={embeddingApiBaseUrl} onChange={set("embeddingApiBaseUrl")} />
+              <Field label="Embedding API Key" value={embeddingApiKey} onChange={set("embeddingApiKey")} type="password" />
+              <Field label="Embedding Model" value={embeddingModel} onChange={set("embeddingModel")} />
             </div>
           )}
 
           {tab === "web" && (
             <div className="space-y-3">
               <p className="text-[10px] text-zinc-500 mb-1">Configure the web_search tool used by the AI for research and finding stock imagery. Brave is recommended (free tier: 2000 queries/month at <a href="https://brave.com/search/api/" target="_blank" rel="noreferrer" className="underline">brave.com/search/api/</a>). Falls back to DuckDuckGo if none are set — may hit CAPTCHA under heavy use.</p>
-              <Field label="Brave Search API Key" value={braveSearchApiKey} onChange={setBraveSearchApiKey} type="password" />
+              <Field label="Brave Search API Key" value={braveSearchApiKey} onChange={set("braveSearchApiKey")} type="password" />
               <div className="pt-2 border-t border-zinc-800">
                 <p className="text-[10px] text-zinc-500 mb-2">Or use Google Custom Search (requires an API key and a Custom Search Engine ID).</p>
                 <div className="space-y-2">
-                  <Field label="Google Search API Key" value={googleSearchApiKey} onChange={setGoogleSearchApiKey} type="password" />
-                  <Field label="Google Search CX (engine ID)" value={googleSearchCx} onChange={setGoogleSearchCx} />
+                  <Field label="Google Search API Key" value={googleSearchApiKey} onChange={set("googleSearchApiKey")} type="password" />
+                  <Field label="Google Search CX (engine ID)" value={googleSearchCx} onChange={set("googleSearchCx")} />
                 </div>
               </div>
             </div>
@@ -223,7 +240,7 @@ export function SettingsModal() {
                 <input
                   type="checkbox"
                   checked={subAgentsEnabled}
-                  onChange={(e) => setSubAgentsEnabled(e.target.checked)}
+                  onChange={(e) => set("subAgentsEnabled")(e.target.checked ? "true" : "false")}
                   className="accent-blue-500"
                 />
                 Enable sub-agent delegation (delegate_infographic / delegate_generation / delegate_analysis)
@@ -237,13 +254,13 @@ export function SettingsModal() {
               <div className="pt-2 border-t border-zinc-800">
                 <p className="text-[10px] text-zinc-400 font-medium mb-2">Generation-prompt sub-agent — expands briefs into detailed prompts and runs generation. Blank inherits main LLM.</p>
                 <div className="space-y-2">
-                  <Field label="Gen-prompt API URL" value={genPromptApiBaseUrl} onChange={setGenPromptApiBaseUrl} />
-                  <Field label="Gen-prompt API Key" value={genPromptApiKey} onChange={setGenPromptApiKey} type="password" />
-                  <Field label="Gen-prompt Model" value={genPromptModel} onChange={setGenPromptModel} />
+                  <Field label="Gen-prompt API URL" value={genPromptApiBaseUrl} onChange={set("genPromptApiBaseUrl")} />
+                  <Field label="Gen-prompt API Key" value={genPromptApiKey} onChange={set("genPromptApiKey")} type="password" />
+                  <Field label="Gen-prompt Model" value={genPromptModel} onChange={set("genPromptModel")} />
                   <TextAreaField
                     label="Gen-prompt System Prompt (optional)"
                     value={genPromptSystemPrompt}
-                    onChange={setGenPromptSystemPrompt}
+                    onChange={set("genPromptSystemPrompt")}
                     placeholder="Leave blank for the built-in prompt."
                     hint="Replaces the built-in sub-agent prompt. Attached styleguide context is still appended."
                   />
@@ -253,13 +270,13 @@ export function SettingsModal() {
               <div className="pt-2 border-t border-zinc-800">
                 <p className="text-[10px] text-zinc-400 font-medium mb-2">Analysis sub-agent — read-only scene/transcript investigation. Blank inherits main LLM.</p>
                 <div className="space-y-2">
-                  <Field label="Analysis API URL" value={analysisApiBaseUrl} onChange={setAnalysisApiBaseUrl} />
-                  <Field label="Analysis API Key" value={analysisApiKey} onChange={setAnalysisApiKey} type="password" />
-                  <Field label="Analysis Model" value={analysisModel} onChange={setAnalysisModel} />
+                  <Field label="Analysis API URL" value={analysisApiBaseUrl} onChange={set("analysisApiBaseUrl")} />
+                  <Field label="Analysis API Key" value={analysisApiKey} onChange={set("analysisApiKey")} type="password" />
+                  <Field label="Analysis Model" value={analysisModel} onChange={set("analysisModel")} />
                   <TextAreaField
                     label="Analysis System Prompt (optional)"
                     value={analysisSystemPrompt}
-                    onChange={setAnalysisSystemPrompt}
+                    onChange={set("analysisSystemPrompt")}
                     placeholder="Leave blank for the built-in prompt."
                     hint="Replaces the built-in sub-agent prompt."
                   />
@@ -271,7 +288,7 @@ export function SettingsModal() {
                 <TextAreaField
                   label="Clip-hunt System Prompt (optional)"
                   value={clipHuntSystemPrompt}
-                  onChange={setClipHuntSystemPrompt}
+                  onChange={set("clipHuntSystemPrompt")}
                   placeholder="Leave blank for the built-in prompt."
                   hint={'Replaces the built-in sub-agent prompt. Use the placeholders {SUBJECT}, {QUOTE}, {MAX}, and {REVIEW_TRACK_ID} — they are substituted per hunt, and clips must be placed on {REVIEW_TRACK_ID}.'}
                 />
@@ -283,7 +300,12 @@ export function SettingsModal() {
         </div>
 
         {/* Footer */}
-        <div className="flex justify-end gap-2 px-5 py-3 border-t border-zinc-800">
+        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-zinc-800">
+          {dirty && (
+            <span className="mr-auto text-[10px] text-amber-400/80">
+              Unsaved changes — Save or Cancel to close
+            </span>
+          )}
           <button onClick={() => setShowSettings(false)} className="text-xs px-3 py-1.5 rounded bg-zinc-700 hover:bg-zinc-600 text-zinc-300">
             Cancel
           </button>
@@ -348,6 +370,15 @@ function ComfyUISettings() {
   const [testResult, setTestResult] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  // The mapping session currently open in the panel, if any.
+  const [mapping, setMapping] = useState<{
+    workflowId: string;
+    trigger: "upload" | "replace" | "manual" | "failure";
+    context?: string | null;
+  } | null>(null);
+
+  const pendingWorkflowMapping = useStore((s) => s.pendingWorkflowMapping);
+  const clearWorkflowMappingRequest = useStore((s) => s.clearWorkflowMappingRequest);
 
   useEffect(() => {
     fetch("/api/plugins/comfyui/config").then((r) => r.json()).then((c) => {
@@ -355,6 +386,13 @@ function ComfyUISettings() {
     }).catch(() => {});
     loadWorkflows();
   }, [loadWorkflows]);
+
+  // Consume an externally requested session (failed generation, etc.) once.
+  useEffect(() => {
+    if (!pendingWorkflowMapping) return;
+    setMapping(pendingWorkflowMapping);
+    clearWorkflowMappingRequest();
+  }, [pendingWorkflowMapping, clearWorkflowMappingRequest]);
 
   const handleSaveUrl = async () => {
     await fetch("/api/plugins/comfyui/config", {
@@ -395,7 +433,9 @@ function ComfyUISettings() {
         });
         const analysis = await analysisRes.json();
 
-        await fetch("/api/plugins/comfyui/workflows", {
+        // The heuristic analysis still seeds the row so an unmapped workflow
+        // behaves exactly as before; the mapping session then refines it.
+        const created = await fetch("/api/plugins/comfyui/workflows", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -408,8 +448,9 @@ function ComfyUISettings() {
             defaultCfg: analysis.cfg,
             isDefault: workflows.length === 0,
           }),
-        });
+        }).then((r) => r.json());
         loadWorkflows();
+        if (created?.id) setMapping({ workflowId: created.id, trigger: "upload" });
       } catch (err) {
         console.error("Workflow upload failed:", err);
       } finally {
@@ -445,6 +486,12 @@ function ComfyUISettings() {
     t2m: "bg-pink-600/30 text-pink-300",
     tts: "bg-teal-600/30 text-teal-300",
     ia2v: "bg-cyan-600/30 text-cyan-300",
+    // VA types share a hue — they're the same capability with/without an image.
+    t2va: "bg-indigo-600/30 text-indigo-300",
+    i2va: "bg-indigo-600/30 text-indigo-300",
+    // r2v also emits its own audio, but its input is a reference SET rather
+    // than one frame, so it gets its own hue.
+    r2v: "bg-fuchsia-600/30 text-fuchsia-300",
   };
 
   return (
@@ -503,6 +550,14 @@ function ComfyUISettings() {
                   {wf.workflowType}
                 </span>
                 <span className="text-[10px] text-zinc-300 flex-1 truncate">{wf.name}</span>
+                <MapStatusBadge status={wf.mapStatus} />
+                <button
+                  onClick={() => setMapping({ workflowId: wf.id, trigger: "manual" })}
+                  className="text-[9px] text-blue-400 hover:text-blue-300"
+                  title="Open an interactive session to map this workflow's inputs"
+                >
+                  {wf.mapStatus === "confirmed" ? "re-map" : "map"}
+                </button>
                 <button
                   onClick={() => setEditingId(editingId === wf.id ? null : wf.id)}
                   className="text-[9px] text-zinc-500 hover:text-zinc-300"
@@ -528,20 +583,47 @@ function ComfyUISettings() {
                   wfId={wf.id}
                   initial={{ ...wf, description: wf.description || "", postfix: wf.postfix || "", overrideBaseUrl: wf.overrideBaseUrl || "" }}
                   onSaved={loadWorkflows}
+                  onRemap={() => setMapping({ workflowId: wf.id, trigger: "replace" })}
                 />
               )}
             </div>
           ))}
         </div>
       )}
+
+      {mapping && (
+        <WorkflowMappingPanel
+          workflowId={mapping.workflowId}
+          trigger={mapping.trigger}
+          context={mapping.context}
+          onClose={() => setMapping(null)}
+          onAccepted={loadWorkflows}
+        />
+      )}
     </div>
   );
 }
 
-function WorkflowEditor({ wfId, initial, onSaved }: {
+/**
+ * Surfaces the mapping state in the list. An unmapped workflow still renders
+ * via the heuristics, so this is a nudge rather than an error — except that
+ * "unmapped" is exactly the state in which a prompt can silently fail to inject.
+ */
+function MapStatusBadge({ status }: { status: string | null | undefined }) {
+  if (status === "confirmed") {
+    return <span className="text-[9px] px-1 py-0.5 rounded bg-emerald-600/20 text-emerald-400 shrink-0">mapped</span>;
+  }
+  if (status === "draft") {
+    return <span className="text-[9px] px-1 py-0.5 rounded bg-amber-600/20 text-amber-400 shrink-0">draft</span>;
+  }
+  return <span className="text-[9px] px-1 py-0.5 rounded bg-zinc-700/40 text-zinc-500 shrink-0">unmapped</span>;
+}
+
+function WorkflowEditor({ wfId, initial, onSaved, onRemap }: {
   wfId: string;
   initial: { name: string; description: string; workflowType: string; postfix?: string; overrideBaseUrl?: string; trimEndFrames?: number | null };
   onSaved: () => void;
+  onRemap: () => void;
 }) {
   const [name, setName] = useState(initial.name);
   const [description, setDescription] = useState(initial.description);
@@ -549,7 +631,7 @@ function WorkflowEditor({ wfId, initial, onSaved }: {
   const [postfix, setPostfix] = useState(initial.postfix || "");
   const [overrideBaseUrl, setOverrideBaseUrl] = useState(initial.overrideBaseUrl || "");
   const [trimEndFrames, setTrimEndFrames] = useState<number>(initial.trimEndFrames ?? 0);
-  const isVideoType = workflowType === "t2v" || workflowType === "i2v" || workflowType === "ia2v" || workflowType === "fflf";
+  const isVideoType = ["t2v", "i2v", "ia2v", "fflf", "t2va", "i2va", "r2v"].includes(workflowType);
   const [showJson, setShowJson] = useState(false);
   const [jsonValue, setJsonValue] = useState<string>("");
   const [jsonLoading, setJsonLoading] = useState(false);
@@ -643,6 +725,10 @@ function WorkflowEditor({ wfId, initial, onSaved }: {
         }
         setJsonStatus("Replaced");
         setTimeout(() => setJsonStatus((s) => s === "Replaced" ? null : s), 2000);
+        // New graph, so the confirmed map may no longer describe it — open a
+        // session seeded with the old map so the agent revises rather than
+        // starts over.
+        onRemap();
       } catch (err) {
         setJsonStatus("Replace failed");
       }
@@ -690,6 +776,9 @@ function WorkflowEditor({ wfId, initial, onSaved }: {
           <option value="t2m">Text to Music (t2m)</option>
           <option value="tts">Text to Speech (tts)</option>
           <option value="ia2v">Image+Audio to Video (ia2v)</option>
+          <option value="t2va">Text to Video+Audio (t2va)</option>
+          <option value="i2va">Image to Video+Audio (i2va)</option>
+          <option value="r2v">References to Video+Audio (r2v)</option>
         </select>
       </div>
       <div>
@@ -735,6 +824,13 @@ function WorkflowEditor({ wfId, initial, onSaved }: {
           className="text-[9px] px-2 py-1 rounded bg-zinc-700 text-zinc-300 hover:bg-zinc-600"
         >
           Replace JSON File
+        </button>
+        <button
+          onClick={onRemap}
+          className="text-[9px] px-2 py-1 rounded bg-blue-600/70 text-white hover:bg-blue-500"
+          title="Re-run the interactive mapping session against the current JSON"
+        >
+          Re-map inputs
         </button>
         <button
           onClick={handleToggleJson}

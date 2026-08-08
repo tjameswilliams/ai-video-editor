@@ -229,7 +229,7 @@ function makeEventHandler(ctx: StreamCtx) {
           }
         } else {
           await getState().loadTracks();
-          const genTools = ["generate_video", "generate_image", "generate_tts", "generate_audio", "extract_last_frame", "run_fflf_workflow", "delegate_generation"];
+          const genTools = ["generate_video", "generate_image", "generate_tts", "generate_audio", "extract_last_frame", "run_fflf_workflow", "slice_video_tail", "delegate_generation"];
           if (genTools.includes(tc.name as string)) {
             getState().loadAssets();
           }

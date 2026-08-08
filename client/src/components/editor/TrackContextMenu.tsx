@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useStore } from "../../store";
+import { useMenuPosition } from "../../lib/useMenuPosition";
 import { BACKDROP_PRESETS } from "infographics/backdrop";
 import type { Track } from "../../types";
 
@@ -29,7 +30,7 @@ export function TrackContextMenu({
   const updateTrack = useStore((s) => s.updateTrack);
   const updateClip = useStore((s) => s.updateClip);
   const project = useStore((s) => s.project);
-  const ref = useRef<HTMLDivElement>(null);
+  const { ref, style } = useMenuPosition<HTMLDivElement>(x, y);
   const [showBackdrop, setShowBackdrop] = useState(false);
 
   useEffect(() => {
@@ -112,7 +113,7 @@ export function TrackContextMenu({
     <div
       ref={ref}
       className="fixed z-50 min-w-[200px] bg-zinc-900 border border-zinc-700 rounded shadow-xl py-1 text-xs text-zinc-200"
-      style={{ left: x, top: y }}
+      style={style}
       onClick={(e) => e.stopPropagation()}
     >
       <MenuItem

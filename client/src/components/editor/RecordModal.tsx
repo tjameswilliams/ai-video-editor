@@ -3,6 +3,7 @@ import { Icon } from "../ui/Icon";
 import { api } from "../../api/client";
 import type { ReactionSource, ReactionSession, ReactionLayout } from "../../types";
 import { foldSession, type RecEvent } from "../../lib/reactionSession";
+import { useBackdropDismiss } from "../../lib/useBackdropDismiss";
 
 /**
  * Webcam/microphone recorder. Captures from a user-selected camera (including
@@ -16,6 +17,51 @@ import { foldSession, type RecEvent } from "../../lib/reactionSession";
  * server repairs WebM's missing container duration on upload (remux, lossless).
  */
 type CaptureMode = "match" | "native" | "portrait" | "landscape";
+type Rotation = 0 | 90 | 180 | 270;
+
+/**
+ * Capture preferences remembered between sessions, so re-opening the recorder
+ * doesn't mean re-picking the same camera/mic and re-setting the rotation every
+ * time. Device IDs are stable per browser profile once permission is granted;
+ * if a remembered device has since been unplugged we fall back to the system
+ * default (see the mount effect below).
+ */
+const PREFS_KEY = "recordModal.capturePrefs.v1";
+
+interface CapturePrefs {
+  videoId: string;
+  audioId: string;
+  captureMode: CaptureMode;
+  rotation: Rotation;
+}
+
+const DEFAULT_PREFS: CapturePrefs = { videoId: "", audioId: "", captureMode: "match", rotation: 0 };
+
+function loadPrefs(): CapturePrefs {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return DEFAULT_PREFS;
+    const p = JSON.parse(raw) as Partial<CapturePrefs>;
+    return {
+      videoId: typeof p.videoId === "string" ? p.videoId : "",
+      audioId: typeof p.audioId === "string" ? p.audioId : "",
+      captureMode: (["match", "native", "portrait", "landscape"] as const).includes(p.captureMode as CaptureMode)
+        ? (p.captureMode as CaptureMode)
+        : "match",
+      rotation: ([0, 90, 180, 270] as const).includes(p.rotation as Rotation) ? (p.rotation as Rotation) : 0,
+    };
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
+function savePrefs(patch: Partial<CapturePrefs>) {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ ...loadPrefs(), ...patch }));
+  } catch {
+    /* Private mode / quota — remembering the setup is a nicety, not a must. */
+  }
+}
 
 export function RecordModal({
   onClose,
@@ -32,18 +78,20 @@ export function RecordModal({
   reactionSources?: ReactionSource[];
 }) {
   const isReaction = !!reactionSources && reactionSources.length > 0;
+  // Read once at mount so the pickers open on the last-used setup.
+  const [initialPrefs] = useState(loadPrefs);
   const [phase, setPhase] = useState<"setup" | "recording" | "review">("setup");
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
-  const [videoId, setVideoId] = useState<string>("");
-  const [audioId, setAudioId] = useState<string>("");
-  const [captureMode, setCaptureMode] = useState<CaptureMode>("match");
+  const [videoId, setVideoId] = useState<string>(initialPrefs.videoId);
+  const [audioId, setAudioId] = useState<string>(initialPrefs.audioId);
+  const [captureMode, setCaptureMode] = useState<CaptureMode>(initialPrefs.captureMode);
   const [actualRes, setActualRes] = useState<string>("");
   // Software rotation, baked into the recording via a canvas (below). A
   // DSLR/mirrorless (e.g. Canon EOS R50) always outputs a landscape frame with
   // no orientation metadata, so shooting vertical arrives sideways — rotating
   // 90°/270° turns it upright. 0 leaves the native feed untouched.
-  const [rotation, setRotation] = useState<0 | 90 | 180 | 270>(0);
+  const [rotation, setRotation] = useState<Rotation>(initialPrefs.rotation);
   // Optical/digital zoom — the only web-standard control that maps to "use a
   // different lens" on cameras (incl. iPhone Continuity Camera, which exposes
   // its lenses as one device + a zoom range rather than separate devices).
@@ -183,7 +231,9 @@ export function RecordModal({
   }, []);
 
   // Open (or re-open) a preview stream for the selected devices + capture mode.
-  const openStream = useCallback(async (vId: string, aId: string, mode: CaptureMode) => {
+  // Resolves true when a stream is live, false when it failed (the caller can
+  // then retry with the system defaults).
+  const openStream = useCallback(async (vId: string, aId: string, mode: CaptureMode): Promise<boolean> => {
     setError(null);
     try {
       if (window.electronAPI?.requestMediaAccess) {
@@ -201,7 +251,7 @@ export function RecordModal({
       // state — otherwise the camera stays live with no way to turn it off.
       if (cancelledRef.current) {
         stream.getTracks().forEach((t) => t.stop());
-        return;
+        return false;
       }
       streamRef.current = stream;
       setReady(true);
@@ -215,6 +265,11 @@ export function RecordModal({
       if (vSettings?.width && vSettings?.height) setActualRes(`${vSettings.width}×${vSettings.height}`);
       const activeA = stream.getAudioTracks()[0]?.getSettings().deviceId;
       if (activeA) setAudioId(activeA);
+      // Remember whatever actually opened, so the next session starts here.
+      savePrefs({
+        ...(vSettings?.deviceId ? { videoId: vSettings.deviceId } : {}),
+        ...(activeA ? { audioId: activeA } : {}),
+      });
 
       // Expose zoom/lens controls only when the camera actually advertises a
       // zoom range. On macOS, Continuity Camera (and most webcams) report none —
@@ -229,6 +284,7 @@ export function RecordModal({
       } else {
         setZoomCap(null);
       }
+      return true;
     } catch (e) {
       stopStream();
       // Populate the pickers even though the preview failed, so the user can
@@ -242,6 +298,7 @@ export function RecordModal({
             ? "That camera is no longer available (it may have been unplugged). Pick a camera from the list to try again."
             : `Could not start capture: ${e instanceof Error ? e.message : String(e)}`,
       );
+      return false;
     }
   }, [stopStream, targetResolution, refreshDevices]);
 
@@ -259,9 +316,20 @@ export function RecordModal({
     return () => md.removeEventListener("devicechange", refreshDevices);
   }, [refreshDevices]);
 
-  // Start the initial preview on mount; tear everything down on unmount.
+  // Start the initial preview on mount using the remembered setup; tear
+  // everything down on unmount.
   useEffect(() => {
-    openStream("", "", "match");
+    const { videoId: vId, audioId: aId, captureMode: mode, rotation: rot } = initialPrefs;
+    void (async () => {
+      const ok = await openStream(vId, aId, rot !== 0 ? "native" : mode);
+      // A remembered device may be gone since last time (unplugged camera, USB
+      // mic). Rather than opening on an error, fall back to the system default.
+      if (!ok && !cancelledRef.current && (vId || aId)) {
+        setVideoId("");
+        setAudioId("");
+        await openStream("", "", rot !== 0 ? "native" : mode);
+      }
+    })();
     return () => {
       cancelledRef.current = true;
       if (timerRef.current) clearInterval(timerRef.current);
@@ -280,20 +348,22 @@ export function RecordModal({
 
   const switchDevice = (kind: "video" | "audio", id: string) => {
     if (phase !== "setup") return;
-    if (kind === "video") { setVideoId(id); openStream(id, audioId, effectiveMode(captureMode)); }
-    else { setAudioId(id); openStream(videoId, id, effectiveMode(captureMode)); }
+    if (kind === "video") { setVideoId(id); savePrefs({ videoId: id }); openStream(id, audioId, effectiveMode(captureMode)); }
+    else { setAudioId(id); savePrefs({ audioId: id }); openStream(videoId, id, effectiveMode(captureMode)); }
   };
 
   const changeMode = (mode: CaptureMode) => {
     if (phase !== "setup") return;
     setCaptureMode(mode);
+    savePrefs({ captureMode: mode });
     openStream(videoId, audioId, effectiveMode(mode));
   };
 
-  const changeRotation = (deg: 0 | 90 | 180 | 270) => {
+  const changeRotation = (deg: Rotation) => {
     if (phase !== "setup") return;
     const crossingZero = (rotation === 0) !== (deg === 0);
     setRotation(deg);
+    savePrefs({ rotation: deg });
     // Only re-open the stream when we cross between upright and rotated: rotated
     // needs the full native feed; upright restores the chosen capture format.
     if (crossingZero) openStream(videoId, audioId, deg !== 0 ? "native" : captureMode);
@@ -461,6 +531,11 @@ export function RecordModal({
   // Camera exposes its lenses only through this zoom capability (never as
   // separate devices), so these buttons are how the user actually reaches the
   // ultra-wide / wide / tele framings.
+  // Click-outside is only honoured while setting up: once recording has started
+  // — or a take is sitting in review, unsaved — closing has to be deliberate,
+  // via Cancel/Discard or the header's ✕.
+  const backdrop = useBackdropDismiss(onClose, phase !== "setup");
+
   const zoomPresets = zoomCap ? computeZoomPresets(zoomCap.min, zoomCap.max) : [];
   const activePreset = zoomPresets.reduce(
     (best, p) => (Math.abs(p - zoom) < Math.abs(best - zoom) ? p : best),
@@ -468,10 +543,10 @@ export function RecordModal({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" {...backdrop}>
       <div
         className="bg-zinc-900 border border-zinc-700 rounded-lg shadow-2xl w-[640px] max-w-[92vw] text-zinc-200"
-        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800">
           <div className="flex items-center gap-2 text-sm font-medium">

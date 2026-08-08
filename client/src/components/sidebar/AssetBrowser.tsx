@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useStore } from "../../store";
 import type { Asset } from "../../types";
 import { api } from "../../api/client";
+import { PositionedMenu } from "../ui/PositionedMenu";
 
 const TYPE_FILTERS = ["all", "image", "video", "audio", "tts"] as const;
 
@@ -284,9 +285,10 @@ export function AssetBrowser() {
 
       {/* Context menu */}
       {contextMenu && (
-        <div
+        <PositionedMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
           className="fixed z-50 bg-zinc-800 border border-zinc-600 rounded shadow-lg py-1 text-xs"
-          style={{ left: contextMenu.x, top: contextMenu.y }}
         >
           <button
             className="block w-full text-left px-3 py-1 hover:bg-zinc-700 text-zinc-200"
@@ -306,7 +308,7 @@ export function AssetBrowser() {
           >
             Delete
           </button>
-        </div>
+        </PositionedMenu>
       )}
     </div>
   );

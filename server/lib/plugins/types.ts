@@ -11,15 +11,43 @@ export interface VideoGenerationParams {
   negativePrompt?: string;
   width?: number;
   height?: number;
+  /** Length in FRAMES. */
   frames?: number;
+  /** Length in SECONDS — converted to frames when the workflow's map wants frames. */
+  durationSeconds?: number;
+  /**
+   * Prefer a workflow whose model emits its own synchronized audio track
+   * (t2va/i2va). Ignored when sourceAudio is supplied — that's an ia2v request.
+   */
+  withAudio?: boolean;
   fps?: number;
   startFrame?: string;
   endFrame?: string;
   sourceAudio?: string;
   audioDuration?: number;
+  /**
+   * Ordered reference sets for a reference-to-video (r2v) workflow. Supplying
+   * any reference image routes to r2v. Order is meaningful — the model
+   * addresses them as <Picture 1>, <Audio 1> from the prompt — and slots left
+   * unfilled are pruned out of the graph rather than kept at export defaults.
+   */
+  referenceImages?: string[];
+  referenceAudio?: string[];
+  /**
+   * Ordered video references (<Video 1>…) for r2v. A video reference carries
+   * MOTION and camera behavior — its canonical use is a tail slice of the
+   * previous shot (slice_video_tail) so the next shot continues seamlessly.
+   */
+  referenceVideos?: string[];
   seed?: number;
   workflowId?: string;
   cfg?: number;
+  /**
+   * Values for the workflow's declared input-map fields, keyed by field key.
+   * Passed through untouched to prepareWorkflow, which validates them against
+   * the map and rejects the call if a field marked "always" is absent.
+   */
+  workflowInputs?: Record<string, unknown>;
 }
 
 export interface ImageGenerationParams {
@@ -31,6 +59,12 @@ export interface ImageGenerationParams {
   inputImage?: string;
   workflowId?: string;
   cfg?: number;
+  /**
+   * Values for the workflow's declared input-map fields, keyed by field key.
+   * Passed through untouched to prepareWorkflow, which validates them against
+   * the map and rejects the call if a field marked "always" is absent.
+   */
+  workflowInputs?: Record<string, unknown>;
 }
 
 export interface AudioGenerationParams {
@@ -41,6 +75,12 @@ export interface AudioGenerationParams {
   sampleRate?: number;
   seed?: number;
   workflowId?: string;
+  /**
+   * Values for the workflow's declared input-map fields, keyed by field key.
+   * Passed through untouched to prepareWorkflow, which validates them against
+   * the map and rejects the call if a field marked "always" is absent.
+   */
+  workflowInputs?: Record<string, unknown>;
 }
 
 export interface GenerationResult {
@@ -88,6 +128,12 @@ export interface TTSGenerationParams {
   voiceFile?: string;
   seed?: number;
   workflowId?: string;
+  /**
+   * Values for the workflow's declared input-map fields, keyed by field key.
+   * Passed through untouched to prepareWorkflow, which validates them against
+   * the map and rejects the call if a field marked "always" is absent.
+   */
+  workflowInputs?: Record<string, unknown>;
 }
 
 export interface TTSGeneratorPlugin {
