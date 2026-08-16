@@ -12,6 +12,9 @@ import { PreflightStatus } from "./components/PreflightStatus";
 import { IconButton } from "./components/ui/IconButton";
 import { Icon } from "./components/ui/Icon";
 
+// The project open when the app last closed, restored on next launch.
+const LAST_PROJECT_KEY = "ave:lastProjectId";
+
 export default function App() {
   const project = useStore((s) => s.project);
   const loadProjects = useStore((s) => s.loadProjects);
@@ -65,10 +68,15 @@ export default function App() {
       loadStyleguide(urlStyleguideId);
       return;
     }
+    // Precedence: explicit URL param (deep link / browser reload), then the
+    // project that was open when the app last closed, then the first project.
+    // The stored id may point at a since-deleted project, hence the find guard.
     const urlProjectId = params.get("project");
-    const targetId = urlProjectId && projects.find(p => p.id === urlProjectId)
-      ? urlProjectId
-      : projects[0].id;
+    const lastProjectId = localStorage.getItem(LAST_PROJECT_KEY);
+    const targetId =
+      (urlProjectId && projects.find((p) => p.id === urlProjectId)?.id) ??
+      (lastProjectId && projects.find((p) => p.id === lastProjectId)?.id) ??
+      projects[0].id;
     loadProject(targetId);
   }, [projects]);
 
@@ -80,6 +88,9 @@ export default function App() {
     } else if (project) {
       url.searchParams.set("project", project.id);
       url.searchParams.delete("styleguide");
+      // Remembered across launches: the packaged app loads with no URL params,
+      // so this is what reopens the project you were working on.
+      localStorage.setItem(LAST_PROJECT_KEY, project.id);
     } else {
       return;
     }

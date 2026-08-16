@@ -99,7 +99,10 @@ export function SidebarPane() {
     setDragOverId(targetId);
   };
 
-  const onDragLeave = () => {
+  const onDragLeave = (e: React.DragEvent) => {
+    // Moving onto a child of the same target also fires dragleave; only clear
+    // the highlight when the pointer actually left the target's subtree.
+    if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget as Node)) return;
     setDragOverId(null);
   };
 
@@ -310,7 +313,17 @@ export function SidebarPane() {
                 </span>
               </div>
               {!isCollapsed && (
-                <div className="ml-4 space-y-0.5 mt-0.5">
+                // The whole expanded region is a drop target for the folder,
+                // so dropping onto a sibling project (or the gaps between
+                // them) files the dragged project into this folder - the way
+                // file explorers behave - instead of requiring a precise drop
+                // on the folder header.
+                <div
+                  className={`ml-4 space-y-0.5 mt-0.5 rounded ${isDragOver ? "bg-blue-600/10" : ""}`}
+                  onDragOver={(e) => onDragOver(e, folder.id)}
+                  onDragLeave={onDragLeave}
+                  onDrop={(e) => onDrop(e, folder.id)}
+                >
                   {folderProjects.length === 0 && (
                     <div className="text-zinc-600 text-[10px] px-2 py-1 italic">
                       Drop projects here
