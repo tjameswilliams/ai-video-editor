@@ -3,15 +3,16 @@
 </p>
 
 <p align="center">
-  <strong>The open-source, AI-native video editor. Describe what you want - the AI edits your timeline, generates media, and animates infographics in React.</strong>
+  <strong>The source-available, AI-native video editor. Describe what you want - the AI edits your timeline, generates media, and animates infographics in React.</strong>
 </p>
 
 <p align="center">
+  <a href="https://getaivideoeditor.com"><img src="https://img.shields.io/badge/get%20the%20app-getaivideoeditor.com-8b5cf6" alt="Get the app"></a>
   <img src="https://img.shields.io/badge/runtime-Bun-f9f1e1?logo=bun" alt="Bun">
   <img src="https://img.shields.io/badge/React-19-61dafb?logo=react" alt="React 19">
   <img src="https://img.shields.io/badge/Remotion-4-00d1b2" alt="Remotion 4">
   <img src="https://img.shields.io/badge/MCP-compatible-blue" alt="MCP Compatible">
-  <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
+  <img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue" alt="PolyForm Noncommercial License">
 </p>
 
 ---
@@ -20,7 +21,12 @@
 
 Under the hood: a multi-track timeline, Remotion-powered motion graphics with 20+ built-in components, an LLM that can author *new* animated React components on demand, first-class support for any OpenAI-compatible provider (Ollama, OpenAI, Anthropic, vLLM, LMStudio), and a fully working MCP server so tools like Claude Desktop and Cursor can edit your projects too.
 
-No vendor lock-in. No per-seat pricing. Your files, your keys, your machine.
+No vendor lock-in. No subscription. Your files, your keys, your machine.
+
+## Two ways to get it
+
+- **[Buy the Mac app](https://getaivideoeditor.com)** - a signed, notarized Apple Silicon build with FFmpeg and the render engine bundled. One-time purchase, includes the commercial-use license and all 1.x updates.
+- **Build it from source, free** - this repo is the complete editor under the [PolyForm Noncommercial license](LICENSE.md): build, run, study, and modify it freely for personal and noncommercial work. See the [Quick Start](#quick-start) below.
 
 <p align="center">
   <img src="docs/screenshot.png" alt="AI Video Editor Screenshot" width="90%">
@@ -81,14 +87,14 @@ When the 20 built-ins don't fit, the assistant can **write a brand-new Remotion 
 - **MCP client** - connect external MCP servers through Settings to give the in-app assistant new capabilities
 - **Any LLM provider** - Ollama, OpenAI, Anthropic, vLLM, LMStudio, or any OpenAI-compatible endpoint; separate provider configs for chat, authoring, and vision
 - **Web fetch tools** - the AI can read reference URLs (articles, PDFs) to inform titles, captions, and scripts
-- **Electron desktop app** - standalone build with bundled FFmpeg (`package:mac` / `package:win` / `package:linux`)
+- **Electron desktop app** - standalone build with bundled FFmpeg and Chrome renderer (`package:mac` today; Linux via CI, Windows planned)
 
 ## Quick Start
 
 **Prerequisites (dev mode):** [Bun](https://bun.sh/), [FFmpeg](https://ffmpeg.org/) on PATH, and an LLM provider (local or hosted). The packaged desktop app bundles FFmpeg and the Chrome renderer - end users install nothing.
 
 ```bash
-git clone <repo-url>
+git clone https://github.com/tjameswilliams/ai-video-editor.git
 cd ai-video-editor
 bun install
 bun run dev
@@ -98,21 +104,7 @@ Open [http://localhost:5176](http://localhost:5176). The API runs on port 3084.
 
 On first launch a setup wizard walks you through connecting an LLM provider (OpenRouter, Anthropic, OpenAI, DeepSeek, GLM, LM Studio, llama.cpp, vLLM) and picking a starting template.
 
-Want a standalone desktop build?
-
-```bash
-npm run package:mac
-```
-
-This runs `scripts/package-mac.sh`: it stages a clean production `node_modules`, bundles FFmpeg/ffprobe, yt-dlp-ready paths, and Remotion's Chrome renderer into the app, signs with your Developer ID, and produces `build/pack-staging/release/*.dmg`. To notarize, store credentials once with `xcrun notarytool store-credentials <profile>` and run with `APPLE_KEYCHAIN_PROFILE=<profile>` (or export `APPLE_ID`/`APPLE_APP_SPECIFIC_PASSWORD`/`APPLE_TEAM_ID` in CI).
-
-Cut a full release (version bump → notarized DMG → Gatekeeper verify → checksum → git tag → GitHub Release):
-
-```bash
-APPLE_KEYCHAIN_PROFILE=<profile> npm run release -- patch   # or minor / major / x.y.z
-```
-
-Linux AppImages build in CI (`.github/workflows/package.yml`); Windows packaging is not wired up yet.
+Want your own standalone desktop build? `npm run package:mac` produces a DMG with everything bundled. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the contributor guide and [docs/RELEASING.md](docs/RELEASING.md) for the full packaging, signing, and release pipeline.
 
 ## LLM Configuration
 
@@ -237,9 +229,11 @@ infographics/          Remotion component library (the studio)
   manifest.ts          Single source of truth for the library
   Composition.tsx      Remotion entry point
 
-electron/              Desktop app wrapper (bundles FFmpeg)
+electron/              Desktop app wrapper (bundles FFmpeg + Chrome renderer)
 drizzle/               Database migrations
-scripts/               Build scripts (incl. Electron bundler)
+scripts/               Build, packaging, and release scripts
+website/               getaivideoeditor.com (Astro + AWS CDK + sales Lambda)
+docs/                  Development and releasing guides
 ```
 
 ## Tech Stack
@@ -255,11 +249,15 @@ scripts/               Build scripts (incl. Electron bundler)
 
 ## Contributing
 
-Issues and PRs welcome. Three especially high-leverage areas:
+Issues and PRs welcome - start with [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Three especially high-leverage areas:
 
 - **New infographic components** - add a React component under `infographics/components/`, a Zod schema, and a manifest entry. The library auto-discovers the rest.
 - **New generator plugins** - implement the plugin interface in `server/lib/plugins/` to add another image/video/audio/TTS backend.
 - **New MCP tools** - add a handler under `server/lib/tools/` and register it in `tools/index.ts`.
+
+By submitting a contribution you agree it is licensed under the project's [PolyForm Noncommercial license](LICENSE.md) and may be distributed in the paid builds of the app.
+
+Found a security issue? Please report it privately - see [SECURITY.md](SECURITY.md).
 
 ## License
 

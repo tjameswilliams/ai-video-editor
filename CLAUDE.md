@@ -10,6 +10,7 @@
 ## Build & release quick reference
 
 - Dev: `bun run dev` (server :3084, client :5176)
-- Package: `APPLE_KEYCHAIN_PROFILE=ave-notary npm run package:mac`
-- Release: `APPLE_KEYCHAIN_PROFILE=ave-notary npm run release -- patch`
+- Package: `APPLE_KEYCHAIN_PROFILE=<notary-profile> npm run package:mac`
+- Release: `APPLE_KEYCHAIN_PROFILE=<notary-profile> npm run release -- patch`
 - Website deploy: `website/scripts/deploy.sh` (AWS profile `radius`)
+- Full guides: docs/DEVELOPMENT.md and docs/RELEASING.md
