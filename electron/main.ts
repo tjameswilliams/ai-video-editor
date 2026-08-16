@@ -1,6 +1,14 @@
 import { app, BrowserWindow, Menu, dialog, session, systemPreferences, ipcMain } from "electron";
 import path from "path";
 import net from "net";
+import { existsSync, mkdirSync, cpSync, readFileSync, writeFileSync, symlinkSync } from "fs";
+import { randomBytes } from "crypto";
+
+// Per-launch shared secret for mutating API requests. Generated before the
+// server starts, handed to the renderer through the preload bridge (sync IPC,
+// see preload.cjs) and to the server via configure(). See server/index.ts for
+// the enforcement middleware.
+const apiToken = randomBytes(32).toString("hex");
 
 // Set app name before anything else so userData goes to the right directory
 app.setName("AI Video Editor");
@@ -34,9 +42,58 @@ async function getAvailablePort(): Promise<number> {
   });
 }
 
+/**
+ * The packaged app bundle is signed and must never be written to (a modified
+ * bundle fails Gatekeeper's signature check on next launch) - but custom
+ * infographic authoring and Remotion's scoped-bundle cache both write into
+ * infographics/. So on first run (and after every app update) the bundled
+ * infographics/ tree is copied into userData, the server is pointed at it
+ * via INFOGRAPHICS_DIR/INFOGRAPHICS_ENTRY, and the user's own custom/
+ * components are preserved across reseeds.
+ *
+ * A node_modules symlink inside the workspace lets the runtime bundler
+ * (rspack/esbuild walking up from the scoped entry file) resolve react,
+ * remotion, etc. from the app's shipped node_modules.
+ */
+function seedInfographicsWorkspace(projectRoot: string): void {
+  if (!app.isPackaged) return;
+
+  const src = path.join(projectRoot, "infographics");
+  const dest = path.join(app.getPath("userData"), "infographics");
+  const stampPath = path.join(dest, ".seed-version");
+  const version = app.getVersion();
+
+  const prev = existsSync(stampPath) ? readFileSync(stampPath, "utf8") : null;
+  if (prev !== version) {
+    mkdirSync(dest, { recursive: true });
+    cpSync(src, dest, {
+      recursive: true,
+      force: true,
+      filter: (s) => {
+        const top = path.relative(src, s).split(path.sep)[0];
+        // Keep the user's authored components and never copy caches. The
+        // generated registry IS copied but immediately rewritten at startup
+        // to match whatever survives in dest/custom.
+        return top !== "custom" && top !== ".scope-cache" && top !== "node_modules";
+      },
+    });
+    mkdirSync(path.join(dest, "custom"), { recursive: true });
+    writeFileSync(stampPath, version);
+  }
+
+  const nmLink = path.join(dest, "node_modules");
+  if (!existsSync(nmLink)) {
+    symlinkSync(path.join(projectRoot, "node_modules"), nmLink, "dir");
+  }
+
+  process.env.INFOGRAPHICS_DIR = dest;
+  process.env.INFOGRAPHICS_ENTRY = path.join(dest, "Composition.tsx");
+}
+
 async function startServer(port: number) {
   const { configure } = await import("../server/lib/config");
   const { getFfmpegPaths } = await import("./ffmpeg-paths");
+  const { getChromeExecutablePath } = await import("./chrome-paths");
 
   // userData has already been redirected at startup if AVE_DATA_DIR was set,
   // so this single read is correct for both the default and isolated cases.
@@ -45,12 +102,24 @@ async function startServer(port: number) {
 
   const projectRoot = path.join(__dirname, "..", "..");
 
+  seedInfographicsWorkspace(projectRoot);
+
   configure({
     dataDir,
     ffmpegPath: ffmpeg,
     ffprobePath: ffprobe,
     migrationsDir: path.join(projectRoot, "drizzle"),
+    chromeExecutablePath: getChromeExecutablePath(),
+    apiToken,
   });
+
+  if (app.isPackaged) {
+    // Sync the workspace's generated registry with the custom components
+    // actually on disk - the shipped registry reflects the build machine,
+    // and a reseed may have added/removed components since it was written.
+    const { rewriteCustomRegistry } = await import("../server/lib/codegen/compile");
+    await rewriteCustomRegistry();
+  }
 
   const { app: honoApp } = await import("../server/index");
 
@@ -70,7 +139,7 @@ async function startServer(port: number) {
   });
 
   const { serve } = await import("@hono/node-server");
-  server = serve({ fetch: honoApp.fetch, port });
+  server = serve({ fetch: honoApp.fetch, port, hostname: "127.0.0.1" });
   const { setApiPort } = await import("../server/lib/config");
   setApiPort(port);
   console.log(`[electron] Server listening on http://localhost:${port}`);
@@ -106,7 +175,7 @@ function createWindow(port: number) {
  *  2. The OS-level TCC prompt. Chromium doesn't always trigger this on its own
  *     from a renderer getUserMedia call, so the renderer asks the main process
  *     (via the "request-media-access" IPC) to invoke systemPreferences right
- *     before it opens a device — i.e. only when the user presses Record, never
+ *     before it opens a device - i.e. only when the user presses Record, never
  *     at launch. Other permission types fall through to a deny.
  */
 function configureMediaPermissions() {
@@ -115,6 +184,12 @@ function configureMediaPermissions() {
     callback(permission === "media");
   });
   ses.setPermissionCheckHandler((_wc, permission) => permission === "media");
+
+  // Synchronous so the preload script can expose the token before any
+  // renderer code runs (async would race the app's first fetches).
+  ipcMain.on("get-api-token", (e) => {
+    e.returnValue = apiToken;
+  });
 
   ipcMain.handle("request-media-access", async (_e, type: "camera" | "microphone") => {
     if (process.platform !== "darwin") return true;

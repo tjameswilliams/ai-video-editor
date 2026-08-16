@@ -2,21 +2,21 @@
  * Render a single frame of a compiled `custom.<hash>` component at a tiny
  * resolution to detect runtime errors before we commit to a full render.
  *
- * Uses @remotion/renderer's renderStill — faster than renderMedia for a
+ * Uses @remotion/renderer's renderStill - faster than renderMedia for a
  * single frame, and the error surface is identical (Chromium runtime +
  * React render path), which is what we care about.
  */
 
 import { resolve } from "path";
 import { mkdir, stat } from "fs/promises";
-import { getUploadsDir } from "../config";
+import { getUploadsDir, getChromeExecutablePath } from "../config";
 import { getRemotionBundle } from "../remotionBundle";
 
 export interface SmokeRenderResult {
   ok: boolean;
   /** Path to the PNG written for a successful render. Absent on failure. */
   outputPath?: string;
-  /** Frame index that was rendered — useful for logs/debugging. */
+  /** Frame index that was rendered - useful for logs/debugging. */
   frame?: number;
   /** Size of the resulting PNG in bytes. */
   bytes?: number;
@@ -32,7 +32,7 @@ export interface SmokeRenderResult {
  * fade-ins and other opening animations have settled. Rendering frame 0
  * produces a blank poster for almost every LLM-authored component, which
  * then misleads the vision reviewer and the client's packaged-bundle
- * fallback — both consume this PNG.
+ * fallback - both consume this PNG.
  *
  * Wall-clock timeout fires after 45s so a runaway render can't stall the
  * authoring loop.
@@ -53,7 +53,7 @@ export async function smokeRenderCustomComponent(
   const task = (async () => {
     // Scoped bundle: just this one custom component, no built-ins. Esbuild
     // crawls react + remotion + the new file rather than every custom on
-    // disk — typically 1-3s instead of 30s+ at scale.
+    // disk - typically 1-3s instead of 30s+ at scale.
     const serveUrl = await getRemotionBundle({
       customComponentIds: [componentId],
       includeBuiltins: false,
@@ -66,11 +66,12 @@ export async function smokeRenderCustomComponent(
       serveUrl,
       id: "Infographic",
       inputProps,
+      browserExecutable: getChromeExecutablePath() ?? undefined,
     });
 
     const fps = composition.fps || 30;
     const lastFrame = Math.max(0, (composition.durationInFrames ?? 1) - 1);
-    // 2s in, but never past the midpoint — short clips shouldn't render their
+    // 2s in, but never past the midpoint - short clips shouldn't render their
     // last frame where the component may already be fading out.
     chosenFrame = Math.min(Math.round(fps * 2), Math.floor(lastFrame / 2));
     if (chosenFrame < 0) chosenFrame = 0;
@@ -86,6 +87,7 @@ export async function smokeRenderCustomComponent(
       output: outputLocation,
       inputProps,
       imageFormat: "png",
+      browserExecutable: getChromeExecutablePath() ?? undefined,
     });
 
     return outputLocation;

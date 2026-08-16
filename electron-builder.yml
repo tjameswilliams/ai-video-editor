@@ -2,36 +2,62 @@ appId: com.aivideoeditor.app
 productName: "AI Video Editor"
 directories:
   output: release
+  buildResources: build
+
+# The app runs a native bundler (rspack, inside @remotion/bundler) and spawns
+# the esbuild binary against files in node_modules at RUNTIME — neither can
+# read through an asar archive, so the app ships as a plain directory. The
+# server itself is a single bundled file (electron/dist/main.mjs); no .ts
+# source ships.
+asar: false
 
 files:
   - electron/dist/**/*
-  - server/**/*.js
-  - server/**/*.ts
   - drizzle/**/*
+  - client/dist/**/*
   - infographics/**/*
+  # Never ship the build machine's authored components or bundle caches
+  # (.scope-cache entries contain absolute paths from the build machine).
+  # The packaged app seeds a writable copy of infographics/ into userData
+  # at startup (see electron/main.ts) and users author into that.
+  - "!infographics/custom"
+  - "!infographics/.scope-cache"
+  - "!infographics/node_modules"
   - node_modules/**/*
   - "!node_modules/ffmpeg-static"
   - "!node_modules/ffprobe-static"
-  - client/dist/**/*
+  - package.json
 
 extraResources:
-  - from: node_modules/ffmpeg-static/ffmpeg
-    to: ffmpeg
-  - from: node_modules/ffprobe-static/bin/${os}/ffprobe
-    to: ffprobe
+  # Chrome Headless Shell for Remotion. Staged by scripts/stage-pack.mjs from
+  # Remotion's download cache — the packaged app must never rely on Remotion's
+  # runtime download (its cache path resolves from cwd, which is "/" for a
+  # launched .app). electron/chrome-paths.ts resolves this location.
+  - from: build/chrome-headless-shell
+    to: chrome-headless-shell
 
-npmRebuild: true
+# Rebuilds are done explicitly by scripts/package-mac.sh (electron-rebuild in
+# the staging tree); electron-builder's own npm rebuild is unreliable against
+# this repo's Bun-managed node_modules.
+npmRebuild: false
 nodeGypRebuild: false
 
 icon: build/icon.png
 
 mac:
-  target: dmg
+  target:
+    - target: dmg
+      arch: [arm64]
   category: public.app-category.video
   icon: build/icon.icns
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
+  extraResources:
+    - from: node_modules/ffmpeg-static/ffmpeg
+      to: ffmpeg
+    - from: node_modules/ffprobe-static/bin/darwin/${arch}/ffprobe
+      to: ffprobe
   extendInfo:
     NSCameraUsageDescription: "AI Video Editor needs camera access to record video clips directly into your project."
     NSMicrophoneUsageDescription: "AI Video Editor needs microphone access to record audio for your video clips."
@@ -39,7 +65,17 @@ mac:
 win:
   target: nsis
   icon: build/icon.png
+  extraResources:
+    - from: node_modules/ffmpeg-static/ffmpeg.exe
+      to: ffmpeg.exe
+    - from: node_modules/ffprobe-static/bin/win32/${arch}/ffprobe.exe
+      to: ffprobe.exe
 
 linux:
   target: AppImage
   icon: build/icon.png
+  extraResources:
+    - from: node_modules/ffmpeg-static/ffmpeg
+      to: ffmpeg
+    - from: node_modules/ffprobe-static/bin/linux/${arch}/ffprobe
+      to: ffprobe

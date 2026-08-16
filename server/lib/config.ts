@@ -6,17 +6,23 @@ let ffmpegPath = "ffmpeg";
 let ffprobePath = "ffprobe";
 let migrationsDir = "";
 let apiPort: number | null = null;
+let chromeExecutablePath: string | null = null;
+let apiToken: string | null = null;
 
 export function configure(opts: {
   dataDir: string;
   ffmpegPath?: string;
   ffprobePath?: string;
   migrationsDir?: string;
+  chromeExecutablePath?: string | null;
+  apiToken?: string | null;
 }) {
   dataDir = opts.dataDir;
   if (opts.ffmpegPath) ffmpegPath = opts.ffmpegPath;
   if (opts.ffprobePath) ffprobePath = opts.ffprobePath;
   if (opts.migrationsDir) migrationsDir = opts.migrationsDir;
+  if (opts.chromeExecutablePath !== undefined) chromeExecutablePath = opts.chromeExecutablePath;
+  if (opts.apiToken !== undefined) apiToken = opts.apiToken;
 
   // Ensure directories exist
   const uploads = getUploadsDir();
@@ -47,6 +53,29 @@ export function getFfprobePath(): string {
 
 export function getMigrationsDir(): string {
   return migrationsDir;
+}
+
+/**
+ * Absolute path to the Chrome Headless Shell binary Remotion should render
+ * with. Set by the Electron main process: the packaged app ships Chrome in
+ * Resources/ and must never rely on Remotion's runtime download (its cache
+ * path resolves from cwd, which is "/" for a launched .app). Null means
+ * "let Remotion resolve it" - correct in dev, where the download cache in
+ * node_modules/.remotion works.
+ */
+export function getChromeExecutablePath(): string | null {
+  return chromeExecutablePath;
+}
+
+/**
+ * Shared secret required (as the x-ave-token header) for mutating /api
+ * requests. Set by the Electron main process at startup and handed to the
+ * renderer through the preload bridge - a hostile web page on another origin
+ * can't read it, so it can't fire authenticated cross-site requests at the
+ * local port. Null (dev servers) disables the check.
+ */
+export function getApiToken(): string | null {
+  return apiToken;
 }
 
 /**

@@ -1,0 +1,55 @@
+# Build installable artifacts per platform. Packaging must run natively on
+# each target OS — the staged npm install is what selects platform-correct
+# native binaries (ffmpeg-static, Remotion compositor, better-sqlite3,
+# @napi-rs/canvas). See scripts/package-mac.sh / package-linux.sh.
+name: Package
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            script: scripts/package-mac.sh
+            artifact: "build/pack-staging/release/*.dmg"
+          - os: ubuntu-latest
+            script: scripts/package-linux.sh
+            artifact: "build/pack-staging/release/*.AppImage"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Package
+        run: bash ${{ matrix.script }}
+        env:
+          # macOS signing/notarization run only when these repo secrets are
+          # set; otherwise the build is unsigned (fine for CI validation).
+          # For releases, add: CSC_LINK (base64 .p12), CSC_KEY_PASSWORD,
+          # APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID.
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}-package
+          path: ${{ matrix.artifact }}
+          if-no-files-found: error

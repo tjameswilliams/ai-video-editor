@@ -5,7 +5,7 @@
  * which for the global Composition.tsx pulls in every custom.<hash> on
  * disk via customRegistry.generated.ts. With 100+ authored components
  * each pulling in react + remotion + spring/interpolate, that bundle
- * can take 30s+ — and we used to invalidate the cache after every
+ * can take 30s+ - and we used to invalidate the cache after every
  * authoring step, paying the full rebuild for a smoke render of one new
  * file.
  *
@@ -26,7 +26,7 @@ import { customComponentSourceHash } from "./codegen/compile";
 export interface BundleScope {
   /**
    * `custom.<hash>` ids to include. Omit (or pass undefined) to fall
-   * back to the legacy global behavior — every custom on disk via
+   * back to the legacy global behavior - every custom on disk via
    * Composition.tsx.
    */
   customComponentIds?: string[];
@@ -50,11 +50,16 @@ function resolveEntry(): string {
 
   const candidates: string[] = [];
 
+  // Writable workspace (packaged Electron seeds one in userData and points
+  // INFOGRAPHICS_DIR at it) - its Composition.tsx sees the user's custom
+  // components via the workspace-local generated registry.
+  if (process.env.INFOGRAPHICS_DIR) {
+    candidates.push(resolve(process.env.INFOGRAPHICS_DIR, "Composition.tsx"));
+  }
+
   // Dev: server/lib/remotionBundle.ts → ../../infographics/Composition.tsx
   try {
     const here = dirname(fileURLToPath(import.meta.url));
-    candidates.push(resolve(here, "..", "..", "infographics", "Composition.tsx"));
-    // Packaged Electron: electron/dist/main.mjs → ../../infographics/Composition.tsx
     candidates.push(resolve(here, "..", "..", "infographics", "Composition.tsx"));
   } catch {
     // fileURLToPath may fail in some bundled contexts.
@@ -78,6 +83,10 @@ function infographicsRoot(): string {
   if (process.env.INFOGRAPHICS_DIR) return process.env.INFOGRAPHICS_DIR;
   const here = dirname(fileURLToPath(import.meta.url));
   const candidates = [
+    // Dev (server/lib/*) and packaged Electron (electron/dist/main.mjs, where
+    // esbuild flattening makes import.meta.url the bundle itself) both sit
+    // two levels below the root that contains infographics/.
+    resolve(here, "..", "..", "infographics"),
     resolve(here, "..", "..", "..", "infographics"),
     resolve(process.cwd(), "infographics"),
   ];
@@ -99,7 +108,7 @@ function scopeKey(scope?: BundleScope): string {
   if (isGlobalScope(scope)) return "global";
   const ids = (scope!.customComponentIds ?? []).slice().sort();
   const builtins = scope!.includeBuiltins !== false;
-  // Fold each component's current on-disk source hash into the key — an
+  // Fold each component's current on-disk source hash into the key - an
   // in-place edit of any included custom changes its source hash, which
   // changes this key, which forces a fresh esbuild instead of reusing the
   // pre-edit bundle. Same reasoning as the render cache (see hashOverlay
@@ -163,7 +172,7 @@ async function buildBundle(scope: BundleScope | undefined, key: string): Promise
   // esbuild (inside @remotion/bundler) resolves `react`, `remotion`, etc.
   // through the project's node_modules. An entry in /tmp walks up to /
   // and finds nothing, which causes every bundle to fail and every
-  // overlay render to fall through to the canvas path — the exact
+  // overlay render to fall through to the canvas path - the exact
   // symptom where "custom infographics stopped exporting".
   const scopeHash = createHash("sha256")
     .update(JSON.stringify({ customIds: customIds.slice().sort(), includeBuiltins }))

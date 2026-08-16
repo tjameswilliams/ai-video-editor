@@ -6,14 +6,14 @@
  *
  * Pipeline: render exactly THUMB_COUNT still JPEGs at evenly-spaced frames
  * via Remotion's renderStill, reusing a single Chromium across the stills. We
- * deliberately never render the full overlay duration — a long (e.g. 80s)
+ * deliberately never render the full overlay duration - a long (e.g. 80s)
  * caption is thousands of frames, and rendering all of them just to sample 10
  * used to exhaust Chromium memory ("Page crashed!") and hang the server. The
  * thumb directory lives under uploads/.remotion-cache/<hash>.thumbs so it
  * shares the existing cache cleanup story.
  *
  * Content-hashed by (component, props, durationInFrames, schemaVersion,
- * THUMB_VERSION) — same scheme as remotionRender.ts, minus pxW/pxH (fixed)
+ * THUMB_VERSION) - same scheme as remotionRender.ts, minus pxW/pxH (fixed)
  * and ENCODER_VERSION (thumbs don't care about the export codec). Bump
  * THUMB_VERSION if the rendering output changes.
  */
@@ -21,7 +21,7 @@ import { resolve } from "path";
 import { createHash, randomBytes } from "crypto";
 import { existsSync, readdirSync } from "fs";
 import { mkdir, rename, rm } from "fs/promises";
-import { getUploadsDir, getApiOrigin } from "./config";
+import { getUploadsDir, getApiOrigin, getChromeExecutablePath } from "./config";
 import { getRemotionBundle } from "./remotionBundle";
 import { withRemotionRender } from "./remotionRenderGate";
 import { db, schema } from "../db/client";
@@ -30,7 +30,7 @@ import { eq } from "drizzle-orm";
 const THUMB_COUNT = 10;
 const THUMB_W = 160;
 const THUMB_H = 90;
-const THUMB_FPS = 30; // fixed — doesn't need to match project fps, purely for render duration
+const THUMB_FPS = 30; // fixed - doesn't need to match project fps, purely for render duration
 const THUMB_VERSION = 1;
 
 function cacheDir(): string {
@@ -145,6 +145,7 @@ async function renderThumbStills(
     id: "Infographic",
     inputProps,
     timeoutInMilliseconds: 20_000,
+    browserExecutable: getChromeExecutablePath() ?? undefined,
   });
   const comp = {
     ...composition,
@@ -172,10 +173,12 @@ async function renderThumbStills(
       cancel();
     }, RENDER_TIMEOUT_MS);
 
-    const browser = await openBrowser("chrome");
+    const browser = await openBrowser("chrome", {
+      browserExecutable: getChromeExecutablePath() ?? undefined,
+    });
     try {
       // THUMB_COUNT stills at evenly-spaced frames ("(i + 0.5)/N centered",
-      // matching the client filmstrip layout) — never the full duration.
+      // matching the client filmstrip layout) - never the full duration.
       for (let i = 0; i < THUMB_COUNT; i++) {
         const frame = Math.max(0, Math.min(
           durationInFrames - 1,
@@ -204,7 +207,7 @@ async function renderThumbStills(
     await rename(tmpDir, thumbsDir);
   } catch {
     // Lost a publish race (another worker already produced this hash) or the
-    // dir exists — drop our temp copy and rely on the existing output.
+    // dir exists - drop our temp copy and rely on the existing output.
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
 }

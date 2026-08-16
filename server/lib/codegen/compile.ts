@@ -19,7 +19,7 @@ import { fileURLToPath } from "url";
 import { existsSync, readFileSync, statSync } from "fs";
 import { mkdir, readdir, rm, writeFile } from "fs/promises";
 import { invalidateBundle } from "../remotionBundle";
-// NOTE: do not import db/client at the top level — it has top-level await
+// NOTE: do not import db/client at the top level - it has top-level await
 // (the bun-vs-node driver pick), which would propagate async-init through
 // every importer of this file. esbuild's __esm bundling can't always lift
 // the wrapper to async, so transitive dependents (e.g. remotionBundle) end
@@ -46,7 +46,11 @@ export function infographicsDir(): string {
   if (process.env.INFOGRAPHICS_DIR) return process.env.INFOGRAPHICS_DIR;
   const here = dirname(fileURLToPath(import.meta.url));
   const candidates = [
+    // Dev: server/lib/codegen → ../../../infographics. Packaged Electron:
+    // the server is flattened into electron/dist/main.mjs, so import.meta.url
+    // sits two levels below the app root that contains infographics/.
     resolve(here, "..", "..", "..", "infographics"),
+    resolve(here, "..", "..", "infographics"),
     resolve(process.cwd(), "infographics"),
   ];
   for (const c of candidates) {
@@ -67,7 +71,7 @@ function hashSource(source: string): string {
  * stale cache entries automatically.
  *
  * Returns null when the file is missing or `componentId` doesn't look like
- * a `custom.*` id — callers should treat that as "no source factor" and
+ * a `custom.*` id - callers should treat that as "no source factor" and
  * key only on what they already had.
  */
 const sourceHashCache = new Map<string, { mtimeMs: number; size: number; hash: string }>();
@@ -129,7 +133,7 @@ export async function compileCustomComponent(
 /**
  * Delete a compiled custom component from disk and rewrite the registry so
  * the dead import doesn't poison the next Vite build. Used as cleanup when
- * the smoke render (or any step after compile) fails — the source file
+ * the smoke render (or any step after compile) fails - the source file
  * already passed static validation, so smoke failures are usually runtime
  * bugs we don't want to keep around.
  *
@@ -145,7 +149,7 @@ export async function removeCustomComponent(hash: string): Promise<void> {
 
   // Drop the per-component chat thread, but only if nothing else references
   // this hash anymore. The artifact is gone, so the conversation about it is
-  // dead — but if a sibling overlay or styleguide animation still uses the
+  // dead - but if a sibling overlay or styleguide animation still uses the
   // same hash (rare; ref-counted callers normally check first), keep it.
   try {
     const [{ db, schema }, { eq }] = await Promise.all([
@@ -171,7 +175,7 @@ export async function removeCustomComponent(hash: string): Promise<void> {
 
 /**
  * Rewrite customRegistry.generated.ts to contain one import line per
- * `custom/<hash>/index.tsx` present on disk. Idempotent — safe to call
+ * `custom/<hash>/index.tsx` present on disk. Idempotent - safe to call
  * even when the set hasn't changed.
  */
 export async function rewriteCustomRegistry(root?: string): Promise<void> {
@@ -187,7 +191,7 @@ export async function rewriteCustomRegistry(root?: string): Promise<void> {
     .join("\n");
 
   const body = `/**
- * AUTO-GENERATED — do not edit by hand.
+ * AUTO-GENERATED - do not edit by hand.
  *
  * Rewritten by server/lib/codegen/compile.ts whenever a custom component
  * is created or removed. Each entry maps a \`custom.<hash>\` id to the

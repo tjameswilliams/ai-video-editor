@@ -11,7 +11,7 @@
  * (component, props, durationFrames, pixel size, schemaVersion, encoder). We
  * hash those into a sha256 and store the output at
  * uploads/.remotion-cache/<hash>.mov. On cache hit we skip renderMedia
- * entirely — returning the existing path in a few ms. The cache survives
+ * entirely - returning the existing path in a few ms. The cache survives
  * between exports; it's invalidated by bumping schemaVersion on a
  * component's manifest entry or ENCODER_VERSION when output settings change.
  */
@@ -20,7 +20,7 @@ import { resolve } from "path";
 import { createHash, randomBytes } from "crypto";
 import { existsSync, statSync } from "fs";
 import { mkdir, rename, unlink } from "fs/promises";
-import { getUploadsDir, getApiOrigin } from "./config";
+import { getUploadsDir, getApiOrigin, getChromeExecutablePath } from "./config";
 import { getRemotionBundle } from "./remotionBundle";
 import { withRemotionRender } from "./remotionRenderGate";
 import { customComponentSourceHash } from "./codegen/compile";
@@ -32,7 +32,7 @@ import type { OverlaySpec } from "./video";
 // and floods the logs. The listener count is bounded by the overlay count on
 // a single export (each browser removes its listeners when it closes), so
 // it's safe to raise the cap. Sharing a single browser across renders would
-// also silence the warning but isn't safe — Remotion's cycle-browser-tabs
+// also silence the warning but isn't safe - Remotion's cycle-browser-tabs
 // loop in one render calls Page.bringToFront while a concurrent render has
 // just closed its page, producing "Session closed" errors mid-export.
 if (process.getMaxListeners() < 100) {
@@ -57,14 +57,14 @@ function cacheDir(): string {
 
 // Bump when the encoder settings below change so that stale cache entries
 // (rendered with a different codec/pixel format) get re-rendered rather than
-// silently reused. Also bump when the bundle path changes — pre-scope-cache
+// silently reused. Also bump when the bundle path changes - pre-scope-cache
 // MOVs for custom components were rendered against a /tmp bundle that
 // couldn't resolve react/remotion, leaving broken or "Unknown component"
 // MOVs in the cache that would otherwise be reused forever. Bump again when
-// apiOrigin/<base> injection is added — pre-injection MOVs baked in 404s for
+// apiOrigin/<base> injection is added - pre-injection MOVs baked in 404s for
 // any component that referenced /api/uploads/... and would keep showing
 // broken-image placeholders if reused. Bump again when the apiOrigin source
-// switched from a hardcoded port to the runtime registry — the v6 cache had
+// switched from a hardcoded port to the runtime registry - the v6 cache had
 // MOVs rendered against 127.0.0.1:3084, which is the wrong port in Electron.
 const ENCODER_VERSION = 7;
 
@@ -88,7 +88,7 @@ function hashOverlay(
   h.update(`enc${ENCODER_VERSION}`);
   // For LLM-authored components, fold the current on-disk source hash into
   // the key. The componentId is the *directory name* (a hash of the source
-  // at creation time) — when the file is later edited in place (via the
+  // at creation time) - when the file is later edited in place (via the
   // Edit tool, a manual rewrite, etc.) the directory name doesn't change,
   // so without this factor we'd happily reuse the pre-edit MOV forever.
   const srcHash = customComponentSourceHash(componentId);
@@ -128,7 +128,7 @@ export async function renderOverlayToWebM(
   await mkdir(cacheDir(), { recursive: true });
   const cachedPath = resolve(cacheDir(), `${hash}.mov`);
 
-  // Cache hit: deterministic reuse. Require the file to be non-empty — a
+  // Cache hit: deterministic reuse. Require the file to be non-empty - a
   // zero-byte entry means a previous render crashed mid-write, and reusing it
   // would cause FFmpeg to fail with "EBML header parsing failed" on the next
   // export. Treat empty entries as misses so they get rewritten.
@@ -148,13 +148,13 @@ export async function renderOverlayToWebM(
   // that origin instead of resolving to the API server. Pass the API origin
   // through inputProps so InfographicFrame can install a <base> tag that
   // redirects all relative URL resolution to the API server. Loopback only
-  // — exports run in-process with the API server, never cross-machine. The
+  // - exports run in-process with the API server, never cross-machine. The
   // port is dynamic in Electron (net.createServer().listen(0)), so read it
   // from the registry that server startup populates rather than hardcoding.
   const apiOrigin = process.env.API_ORIGIN ?? getApiOrigin();
   if (!apiOrigin) {
     throw new Error(
-      "[remotion-render] API origin not registered — server bootstrap must call setApiPort() before any export runs.",
+      "[remotion-render] API origin not registered - server bootstrap must call setApiPort() before any export runs.",
     );
   }
   const inputProps = { component: componentId, props, apiOrigin };
@@ -197,9 +197,11 @@ export async function renderOverlayToWebM(
         id: "Infographic",
         inputProps,
         timeoutInMilliseconds: 30_000,
+        browserExecutable: getChromeExecutablePath() ?? undefined,
       });
       await renderMedia({
         serveUrl,
+        browserExecutable: getChromeExecutablePath() ?? undefined,
         composition: {
           ...composition,
           width: pxW,
@@ -210,7 +212,7 @@ export async function renderOverlayToWebM(
         // ProRes 4444 + yuva444p10le (MOV): the only Remotion output where
         // FFmpeg 6.x round-trips alpha cleanly. Both VP8 and VP9 WebM wrap
         // alpha as an `alpha_mode=1` side-data stream that FFmpeg's default
-        // decode path drops — overlays come out fully opaque. ProRes must be
+        // decode path drops - overlays come out fully opaque. ProRes must be
         // paired with `yuva444p10le` (the 10-bit 4:4:4 format with an alpha
         // plane); without the explicit pixel format Remotion defaults to
         // `yuv422p12le`, which has no alpha plane and also produces opaque
