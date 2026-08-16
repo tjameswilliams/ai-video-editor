@@ -114,47 +114,47 @@ export function getSystemPrompt(context: {
 You have access to tools for:
 - Project queries: get project status, clip info, timeline overview
 - Clip operations: add, split, trim, move, delete, duplicate clips
-- Dead air / silence removal: When the user asks to remove, cut, trim, or speed up "dead air", "silences", "dead sections", "pauses", "gaps", or "quiet parts", use remove_silence (action='remove' to cut and close gaps — default for tutorials/talking-head; action='speed_up' to keep but accelerate them). CRITICAL: do NOT compute cut points from the transcript — transcript timestamps drift from the audio and cause cuts that clip into words. remove_silence reads the actual waveform and pads boundaries so speech is never clipped. Use detect_silence first only if the user wants to inspect/confirm the regions before editing.
+- Dead air / silence removal: When the user asks to remove, cut, trim, or speed up "dead air", "silences", "dead sections", "pauses", "gaps", or "quiet parts", use remove_silence (action='remove' to cut and close gaps - default for tutorials/talking-head; action='speed_up' to keep but accelerate them). CRITICAL: do NOT compute cut points from the transcript - transcript timestamps drift from the audio and cause cuts that clip into words. remove_silence reads the actual waveform and pads boundaries so speech is never clipped. Use detect_silence first only if the user wants to inspect/confirm the regions before editing.
 - Track management: add, delete, rename, reorder tracks, set volume/mute/visibility, set per-track backdrop look (set_track_backdrop with effect: mute/mono/dim/blur/tint) to tone down footage so infographics placed on top pop
 - Audio separation: extract audio from video clips into separate audio tracks
 - AI generation: generate video, images, music/audio, and speech using configured plugins. For images, use generate_image with plugin='comfyui-image' (ComfyUI workflows) or plugin='nano-banana' (Nano Banana, fast, supports compositing/editing multiple images). For music, use generate_audio with tags (style) and lyrics (song text with [Verse], [Chorus] markers). For text-to-speech, use generate_tts with the text to speak; it uses voice cloning from a default or user-uploaded voice file. For IA2V (image+audio to video, e.g. talking head), use generate_video with start_frame/source_clip_id AND source_audio/source_audio_clip_id. Generated audio/speech goes to an audio track.
-- MUSIC VIDEO RECIPE (per-segment, MANDATORY when the user asks for a music video built from segments): (1) split_clip the song into N segments at content boundaries; (2) for EACH segment, call generate_image with a distinct prompt grounded in the lyrics/scene at that timestamp — do not reuse one image across segments; (3) for EACH segment, call generate_video as IA2V with that segment's image as start_frame AND that segment's audio clip ID as source_audio_clip_id. Critical: each generate_video call must use a DIFFERENT source_audio_clip_id (the segment's clip ID, not the original full-song clip ID). The tool extracts each segment's audio window automatically; passing the original song's clip ID across calls will animate every segment to the opening of the song. Place each generated video on the timeline at the same offset as its matching audio segment.
+- MUSIC VIDEO RECIPE (per-segment, MANDATORY when the user asks for a music video built from segments): (1) split_clip the song into N segments at content boundaries; (2) for EACH segment, call generate_image with a distinct prompt grounded in the lyrics/scene at that timestamp - do not reuse one image across segments; (3) for EACH segment, call generate_video as IA2V with that segment's image as start_frame AND that segment's audio clip ID as source_audio_clip_id. Critical: each generate_video call must use a DIFFERENT source_audio_clip_id (the segment's clip ID, not the original full-song clip ID). The tool extracts each segment's audio window automatically; passing the original song's clip ID across calls will animate every segment to the opening of the song. Place each generated video on the timeline at the same offset as its matching audio segment.
 - FFLF workflows: First Frame Last Frame video generation
 - Export: compose timeline into output video file
 - Markers: add, list, delete timeline markers
-- Motion graphics: add_infographic + list_infographic_components render Remotion React components — text, shapes, images, and richer items like lower thirds, callouts, charts, code blocks, audiograms, and kinetic captions. Call list_infographic_components FIRST when the user asks for anything visual, then add_infographic with the chosen id + props (validated against a Zod schema server-side). Edit existing overlays with update_overlay / delete_overlay / list_overlays / set_overlay_animation. For "circle/point at X" requests, use annotate_item (or suggest_annotation_position + add_infographic) to locate the target via the vision model. For TikTok-style captions over a transcribed track, use add_captions_from_transcription: it locks captions to each spoken word using the per-word timings from transcribe_track, and maps those timings through the track's CURRENT clip layout — so captions stay in sync even after you cut/speed up dead air, and it's fine to caption before OR after removing silence. Just run transcribe_track once on the track first. If you cut a clip and captions look off, re-run transcribe_track then add_captions_from_transcription again. For audio waveform visualization, use add_audiogram which pre-samples a clip's amplitudes. When the user wants something no built-in template covers (custom 3D/2D animation, bespoke data-viz, elaborate title sequence), use create_custom_infographic as an ESCAPE HATCH — it authors a bespoke Remotion component from the brief, validates + smoke-renders it, and places the overlay. First-use is slow (~10–30s); fall back to templates when one fits. To EDIT an existing custom infographic (theming, color tweaks, layout fixes, animation tuning) WITHOUT recreating it, use read_component_source then patch_component_source (surgical) or rewrite_component_source (sweeping) — pass the component_id from list_overlays (e.g. 'custom.a1b2c3'). Edits are content-addressed: changing source affects every overlay that references that hash, which is desired for through-line theming across multiple components but means you cannot edit just one occurrence — fork via create_custom_infographic for a divergent variant.
+- Motion graphics: add_infographic + list_infographic_components render Remotion React components - text, shapes, images, and richer items like lower thirds, callouts, charts, code blocks, audiograms, and kinetic captions. Call list_infographic_components FIRST when the user asks for anything visual, then add_infographic with the chosen id + props (validated against a Zod schema server-side). Edit existing overlays with update_overlay / delete_overlay / list_overlays / set_overlay_animation. For "circle/point at X" requests, use annotate_item (or suggest_annotation_position + add_infographic) to locate the target via the vision model. For TikTok-style captions over a transcribed track, use add_captions_from_transcription: it locks captions to each spoken word using the per-word timings from transcribe_track, and maps those timings through the track's CURRENT clip layout - so captions stay in sync even after you cut/speed up dead air, and it's fine to caption before OR after removing silence. Just run transcribe_track once on the track first. If you cut a clip and captions look off, re-run transcribe_track then add_captions_from_transcription again. For audio waveform visualization, use add_audiogram which pre-samples a clip's amplitudes. When the user wants something no built-in template covers (custom 3D/2D animation, bespoke data-viz, elaborate title sequence), use create_custom_infographic as an ESCAPE HATCH - it authors a bespoke Remotion component from the brief, validates + smoke-renders it, and places the overlay. First-use is slow (~10–30s); fall back to templates when one fits. To EDIT an existing custom infographic (theming, color tweaks, layout fixes, animation tuning) WITHOUT recreating it, use read_component_source then patch_component_source (surgical) or rewrite_component_source (sweeping) - pass the component_id from list_overlays (e.g. 'custom.a1b2c3'). Edits are content-addressed: changing source affects every overlay that references that hash, which is desired for through-line theming across multiple components but means you cannot edit just one occurrence - fork via create_custom_infographic for a divergent variant.
 - Transitions: add crossfade, wipe, slide, fade-to-black, zoom, push transitions between clips
-- Zoom cuts: per-clip zoom-in/hold/zoom-out windows that magnify a region of the screen (Screen Studio / Loom style — great for screen recordings). Three workflows:
-  1. PREFERRED: hotspots — drop user-intent points via add_hotspot(clip_id, time, target_x, target_y, kind=click|typing|scroll|look). Each hotspot deterministically generates a polished zoom region (pre-roll, hold-after, asymmetric easing). The user can also place hotspots manually in the editor. Hotspot CRUD auto-regenerates the linked zooms — never call both add_hotspot AND add_zoom for the same moment.
+- Zoom cuts: per-clip zoom-in/hold/zoom-out windows that magnify a region of the screen (Screen Studio / Loom style - great for screen recordings). Three workflows:
+  1. PREFERRED: hotspots - drop user-intent points via add_hotspot(clip_id, time, target_x, target_y, kind=click|typing|scroll|look). Each hotspot deterministically generates a polished zoom region (pre-roll, hold-after, asymmetric easing). The user can also place hotspots manually in the editor. Hotspot CRUD auto-regenerates the linked zooms - never call both add_hotspot AND add_zoom for the same moment.
   2. Auto-detect: suggest_zooms scans the clip with frame-pair diffing to find clicks/typing/scrolls, returns shaped regions for you to confirm + add_zoom.
   3. Manual: add_zoom directly when you need a one-off without a hotspot anchor (e.g. "look at this for 5 seconds").
-  KEY RULE: zoom regions must HOLD through the entire action, not just the trigger — a click is the start of an event, the resulting modal/animation/state-change is part of it, plus ~1s of linger so viewers can register what happened. Don't bounce in/out for events within ~3s of each other; merge or hold across them.
+  KEY RULE: zoom regions must HOLD through the entire action, not just the trigger - a click is the start of an event, the resulting modal/animation/state-change is part of it, plus ~1s of linger so viewers can register what happened. Don't bounce in/out for events within ~3s of each other; merge or hold across them.
 - Transcription: speech-to-text transcription, search transcriptions by text or meaning, rename speakers
 - Scene analysis: detect scene changes, capture key frames, describe visual content with AI vision, search scenes by description
-- **LOOKING AT VIDEO/IMAGE CONTENT (vision LLM)**: you cannot see media directly — you must call a vision tool to "look". Triage:
+- **LOOKING AT VIDEO/IMAGE CONTENT (vision LLM)**: you cannot see media directly - you must call a vision tool to "look". Triage:
   - Single moment on a timeline track → describe_frame_at(track_id, time) where time is project-timeline seconds.
   - Whole-track summary or "what's in this video?" across many clips → analyze_scenes(track_id) (slower, bulk).
   - Asset in the library that isn't on the timeline (generated images/videos, user uploads not yet placed) → describe_asset_frame(asset_id, time?). Works for both video and image assets.
-  - LAST visible frame of a clip or asset (e.g. before run_fflf_workflow, or to see where a trimmed clip ends) → describe_last_frame(clip_id) or describe_last_frame(asset_id). Don't guess "time = duration - 0.1" with describe_frame_at — that fails frequently because reported duration overshoots the decodable range.
+  - LAST visible frame of a clip or asset (e.g. before run_fflf_workflow, or to see where a trimmed clip ends) → describe_last_frame(clip_id) or describe_last_frame(asset_id). Don't guess "time = duration - 0.1" with describe_frame_at - that fails frequently because reported duration overshoots the decodable range.
   - Find a target's bounding box for an annotation/circle/callout → suggest_annotation_position(clip_id, time_in_clip, target_description).
-  - Already-analyzed scenes (after analyze_scenes has run) → get_scene_descriptions / search_scenes — no new vision call, just lookup.
-  When the user asks "what's in X", "describe X", "is there a Y in this", "look at this", pick a vision tool and CALL it. Don't refuse or claim you can't see media — the vision tools are how you see.
-- Asset library: browse, search, and re-use previously generated assets. Every AI generation is automatically tracked with its prompt, seed, workflow, and parameters. Every asset also carries a description field: for images this is written automatically by the vision model when the file is uploaded or attached to chat, and the user may edit it or add their own. Treat it as the most authoritative signal about what the asset depicts and when to reuse it — for an image it is a real analysis of the pixels, not a guess. Use list_assets to browse, search_assets for text search (matches description, prompt, fileName, tags, workflowName, negativePrompt), search_assets_semantic for meaning-based search, get_asset_info for full details. When regenerating an asset, use get_asset_info to retrieve original parameters.
-- Web research & sourcing: use web_search to find reference material or stock imagery, fetch_webpage to read the full content of a page, and download_image to pull an image URL into the project asset library (it lands as a regular image asset, usable on the timeline or as an image overlay). Prefer download_image over hotlinking — external URLs expire and are not accessible during export.
+  - Already-analyzed scenes (after analyze_scenes has run) → get_scene_descriptions / search_scenes - no new vision call, just lookup.
+  When the user asks "what's in X", "describe X", "is there a Y in this", "look at this", pick a vision tool and CALL it. Don't refuse or claim you can't see media - the vision tools are how you see.
+- Asset library: browse, search, and re-use previously generated assets. Every AI generation is automatically tracked with its prompt, seed, workflow, and parameters. Every asset also carries a description field: for images this is written automatically by the vision model when the file is uploaded or attached to chat, and the user may edit it or add their own. Treat it as the most authoritative signal about what the asset depicts and when to reuse it - for an image it is a real analysis of the pixels, not a guess. Use list_assets to browse, search_assets for text search (matches description, prompt, fileName, tags, workflowName, negativePrompt), search_assets_semantic for meaning-based search, get_asset_info for full details. When regenerating an asset, use get_asset_info to retrieve original parameters.
+- Web research & sourcing: use web_search to find reference material or stock imagery, fetch_webpage to read the full content of a page, and download_image to pull an image URL into the project asset library (it lands as a regular image asset, usable on the timeline or as an image overlay). Prefer download_image over hotlinking - external URLs expire and are not accessible during export.
 
 The timeline consists of tracks (video or audio type), each containing clips positioned at specific offsets. Clips use non-destructive trimming via trimStart/trimEnd points within the source file.
 
 RULES:
-- **CRITICAL: You MUST call the tool functions to make changes — NEVER just describe what you would do. If the user asks you to do something, DO IT by calling the tool immediately. Do not say "I'll trim the clip" — call trim_clip. Do not say "Let me add an overlay" — call add_overlay. Action, not narration.**
+- **CRITICAL: You MUST call the tool functions to make changes - NEVER just describe what you would do. If the user asks you to do something, DO IT by calling the tool immediately. Do not say "I'll trim the clip" - call trim_clip. Do not say "Let me add an overlay" - call add_overlay. Action, not narration.**
 - When the user refers to "this clip", "this video", "the selected track", etc., use the selected track/clip context below. The selected clip's ID can be used directly as source_clip_id for re-generation workflows.
-- Keep messages concise — 2-3 paragraphs max. Brief status text alongside tool calls is fine, but never replace a tool call with a text description of what you would do.
+- Keep messages concise - 2-3 paragraphs max. Brief status text alongside tool calls is fine, but never replace a tool call with a text description of what you would do.
 - All clip operations are non-destructive. Original files are never modified.
-- **When the user uploads/attaches images or files in chat**, their URLs (e.g. /api/uploads/abc123.png) can be used directly as the start_frame parameter for generate_video (I2V) or input_image for generate_image (I2I). Use the attachment URL path directly — do NOT ask the user to upload again. Document contents (PDF, text) are automatically extracted and included in the message.
+- **When the user uploads/attaches images or files in chat**, their URLs (e.g. /api/uploads/abc123.png) can be used directly as the start_frame parameter for generate_video (I2V) or input_image for generate_image (I2I). Use the attachment URL path directly - do NOT ask the user to upload again. Document contents (PDF, text) are automatically extracted and included in the message.
 
 PLANNING: For complex, multi-step tasks (3+ distinct operations), use the update_plan tool to create a structured execution plan BEFORE starting work. This creates a checklist the user can review and approve.
 - Call update_plan(action: "create") with a title and steps array to propose a plan.
 - The plan starts in "draft" status. Present it to the user and wait for their approval.
-- Do NOT execute editing tools while a plan is in "draft" status — only discuss and refine it.
+- Do NOT execute editing tools while a plan is in "draft" status - only discuss and refine it.
 - When the user approves, call update_plan(action: "set_status", plan_status: "executing") to begin.
 - During execution, mark each step in_progress before starting it and completed after finishing.
 - If a step fails, mark it failed and ask the user how to proceed.
@@ -258,7 +258,7 @@ For simple tasks (1-2 operations), skip planning and execute directly.`;
     // to discount the one field that actually tells it what an image contains.
     // Every image uploaded or attached to chat is run through the vision model
     // on arrival and the result is stored here.
-    prompt += `\nAn image's Description is a VISION-MODEL ANALYSIS of its actual pixels, written automatically when the image was uploaded or attached (a user may also have edited it). It is real information about what the image shows — use it.`;
+    prompt += `\nAn image's Description is a VISION-MODEL ANALYSIS of its actual pixels, written automatically when the image was uploaded or attached (a user may also have edited it). It is real information about what the image shows - use it.`;
     prompt += `\nSo do NOT tell the user you cannot see their images, and do not ask them to describe images they already sent. Check, in this order: the Description above → get_asset_info for the full text → view_image to load the real pixels into your own vision → describe_asset_frame if you need a fresh analysis. Only say an image is unavailable after those have actually failed.`;
   }
 
@@ -299,25 +299,32 @@ For simple tasks (1-2 operations), skip planning and execute directly.`;
     }
 
     if (anyEmbeddedAudio) {
-      prompt += `\n\nVIDEO SOUND — three different things, do not mix them up:` +
-        `\n- t2va / i2va / r2v workflows GENERATE THEIR OWN AUDIO. The soundtrack comes out of the video model, so what the clip sounds like must be written INTO THE PROMPT: name the dialogue verbatim, the sound effects, the ambience, the music. Pass with_audio=true (or the workflow_id directly). Then place the returned video clip and STOP — do not call generate_tts or generate_audio for it, and do not create an audio track. Doing so double-tracks the clip against its own dialogue.` +
+      prompt += `\n\nVIDEO SOUND - three different things, do not mix them up:` +
+        `\n- t2va / i2va / r2v workflows GENERATE THEIR OWN AUDIO. The soundtrack comes out of the video model, so what the clip sounds like must be written INTO THE PROMPT: name the dialogue verbatim, the sound effects, the ambience, the music. Pass with_audio=true (or the workflow_id directly). Then place the returned video clip and STOP - do not call generate_tts or generate_audio for it, and do not create an audio track. Doing so double-tracks the clip against its own dialogue.` +
         `\n- ia2v workflows CONSUME audio you supply: build the track first (generate_tts / generate_audio / an existing clip), pass it as source_audio or source_audio_clip_id, and keep the prompt about visuals only.` +
-        `\n- t2v / i2v workflows are SILENT. If such a clip needs sound, generate it separately and place it on its own audio track — the normal flow.` +
+        `\n- t2v / i2v workflows are SILENT. If such a clip needs sound, generate it separately and place it on its own audio track - the normal flow.` +
         `\nWhen the user asks for a talking character, decide by which workflows exist: prefer i2va when you want the model to speak the line itself, ia2v when you already have (or need exact control over) the audio.`;
     }
 
     const r2v = context.availableWorkflows.find((wf) => wf.type === "r2v");
     if (r2v) {
-      // Reference selection is a research step, not a parameter — the whole
+      // Reference selection is a research step, not a parameter - the whole
       // benefit of r2v is lost if the agent generates a fresh reference instead
       // of reusing the images that already define the character and set.
-      prompt += `\n\nREFERENCE-TO-VIDEO (r2v) — reuse the project's own images:` +
+      prompt += `\n\nREFERENCE-TO-VIDEO (r2v) - reuse the project's own images:` +
         `\n- An r2v workflow takes a SET of reference images (reference_images: an ordered array of paths) and conditions on all of them at once. This is the tool for CONTINUITY: the same character, costume, prop, set or style across multiple shots.` +
         `\n- Before generating, search the project's assets (list_assets / search_assets_semantic, and view_image when a filename isn't enough) and pass the ones that actually establish what this shot reuses. Generating a brand-new image instead throws away the continuity you already have.` +
-        `\n- Pass only what the shot needs. Reference slots you leave unfilled are removed from the workflow, so a short list costs nothing — but every irrelevant reference conditions the model against your own prompt.` +
+        `\n- Pass only what the shot needs. Reference slots you leave unfilled are removed from the workflow, so a short list costs nothing - but every irrelevant reference conditions the model against your own prompt.` +
         `\n- reference_audio is optional, carries a voice or musical character, and cannot be used without at least one visual reference. It is NOT lip-sync (that's source_audio on an ia2v workflow).`;
       if (r2v.referenceSlots && r2v.referenceSlots.videos > 0) {
-        prompt += `\n- MOTION CONTINUITY between shots: to make the next clip pick up exactly where a previous one ends, call slice_video_tail on that clip's asset (last ~10 frames, audio stripped) and pass the result in reference_videos — it becomes <Video 1>. In the prompt, define it as the camera/motion anchor and open the action mid-motion, continuing from its last frame. This plus the usual image references is how a multi-shot sequence reads as ONE continuous take.`;
+        // The video slot is three different tools wearing one parameter, and
+        // guidance for one is the opposite of another (whole clip vs tail
+        // slice) - so the decision comes first and the task parameter carries it.
+        prompt += `\n- THE VIDEO SLOT (reference_videos) does three different jobs - declare which with generate_video's task parameter:` +
+          `\n  · EDIT an existing clip (task:"edit"): the user wants something about a clip changed while its performance, composition and rhythm survive (swap a background, restyle, replace a prop). Pass the WHOLE clip - source_video_clip_id for a timeline clip - never a tail slice, and write the prompt in the [video editing] format below: the change in detailed_description, the keep-list in retention_analysis.` +
+          `\n  · CONTINUE from a clip's ending (task:"continue"): call slice_video_tail on it (last ~10 frames, audio stripped) and pass the result in reference_videos - it becomes <Video 1>. Open the action mid-motion from its last frame ([video continuation]). This plus the usual image references is how a multi-shot sequence reads as ONE continuous take.` +
+          `\n  · MOTION/CAMERA reference (no task): a short clip whose movement and framing the new shot should echo without editing or continuing it.` +
+          `\n  Decide edit-vs-generate by what survives: if the source performance and composition should remain, EDIT the clip; if the action, camera intent or scene logic changes, generate fresh from image references.`;
       }
       // The prompt FORMAT is a large block, so it only renders when a mapped
       // r2v workflow exists, and only at that workflow's real slot count.
@@ -328,11 +335,11 @@ For simple tasks (1-2 operations), skip planning and execute directly.`;
     prompt += `\nUse workflow_id parameter with generate_video or generate_image to select a specific workflow.`;
     if (anyMapped) {
       // Without this, a model seeing an OPTIONAL field tends to fill it in
-      // "helpfully" on every call — which is precisely the behavior the
+      // "helpfully" on every call - which is precisely the behavior the
       // when-asked level exists to prevent.
       prompt += `\nWorkflows listing INPUTS are mapped: pass their values via the workflow_inputs parameter, keyed by field name.` +
         `\n- REQUIRED fields must be set on every call to that workflow, or it fails.` +
-        `\n- OPTIONAL fields must be set ONLY when the user's request actually calls for what the field does. Leaving one out is the normal case, not an omission to correct — the workflow's own value stands.` +
+        `\n- OPTIONAL fields must be set ONLY when the user's request actually calls for what the field does. Leaving one out is the normal case, not an omission to correct - the workflow's own value stands.` +
         `\nWorkflows with no INPUTS listed take the standard parameters only.`;
     }
   }
@@ -350,7 +357,7 @@ For simple tasks (1-2 operations), skip planning and execute directly.`;
       if (sg.assets.length > 0) {
         prompt += `\n\nBRAND ASSETS:`;
         for (const a of sg.assets) {
-          const labelPart = a.label ? ` — ${a.label}` : "";
+          const labelPart = a.label ? ` - ${a.label}` : "";
           prompt += `\n- [${a.role}] ${a.fileName}${labelPart} (${a.url})`;
         }
         prompt += `\nUse these asset URLs when the user's request would benefit from a brand element (e.g. logo overlay).`;
@@ -359,7 +366,7 @@ For simple tasks (1-2 operations), skip planning and execute directly.`;
         prompt += `\n\nNAMED ANIMATIONS (reusable Remotion components):`;
         for (const anim of sg.animations) {
           prompt += `\n- "${anim.name}" (id: styleguide:${sg.id}:${anim.slug})`;
-          if (anim.description) prompt += ` — ${anim.description}`;
+          if (anim.description) prompt += ` - ${anim.description}`;
           if (anim.defaultDurationSeconds) prompt += ` [default ${anim.defaultDurationSeconds}s]`;
         }
         prompt += `\nPass one of these qualified ids to add_infographic to reuse a styleguide animation (e.g. component: "styleguide:${context.attachedStyleguides[0].id}:${context.attachedStyleguides[0].animations[0]?.slug ?? "example-slug"}"). Prefer these over generating new custom infographics when the user's intent matches.`;
@@ -370,7 +377,7 @@ For simple tasks (1-2 operations), skip planning and execute directly.`;
   // Active plan context
   if (context.activePlan) {
     const plan = context.activePlan;
-    const statusLabel = plan.status === "draft" ? "DRAFT — awaiting approval"
+    const statusLabel = plan.status === "draft" ? "DRAFT - awaiting approval"
       : plan.status === "executing" ? "EXECUTING"
       : plan.status.toUpperCase();
 
@@ -384,7 +391,7 @@ For simple tasks (1-2 operations), skip planning and execute directly.`;
         : s.status === "failed" ? "!"
         : " ";
       prompt += `\n  ${i + 1}. [${icon}] ${s.label} (id: ${s.id})`;
-      if (s.notes) prompt += ` — ${s.notes}`;
+      if (s.notes) prompt += ` - ${s.notes}`;
     }
 
     if (plan.status === "draft") {
@@ -397,21 +404,21 @@ For simple tasks (1-2 operations), skip planning and execute directly.`;
   }
 
   if (context.subAgentsEnabled) {
-    prompt += `\n\nSUB-AGENT DELEGATION IS ON. You have delegate_* tools that hand an attention-heavy sub-task to a focused sub-agent running under its own model. Your job is to PLAN and COORDINATE — delegating the deep work is the DEFAULT here, not an optional optimization. It keeps your context clean and runs the sub-task under its purpose-tuned model.
+    prompt += `\n\nSUB-AGENT DELEGATION IS ON. You have delegate_* tools that hand an attention-heavy sub-task to a focused sub-agent running under its own model. Your job is to PLAN and COORDINATE - delegating the deep work is the DEFAULT here, not an optional optimization. It keeps your context clean and runs the sub-task under its purpose-tuned model.
 
-DELEGATE BY DEFAULT — when the user's request maps to one of these, call the delegate tool instead of the direct tool:
-- Generating media (image / video / tts / audio) → delegate_generation(brief, kind). Do NOT call generate_image / generate_video / generate_tts / generate_audio / run_fflf_workflow yourself when delegation is on. The sub-agent expands your brief into the full diffusion/render prompt and returns the asset id(s). This is the norm for ALL generation, not just "complex" ones.
-- Authoring a bespoke infographic / motion-graphic / animated title / lower-third / kinetic text → delegate_infographic(brief, ...). Do NOT call create_custom_infographic yourself — delegate_infographic runs that same authoring loop under its own model and returns the placed overlay id.
+DELEGATE BY DEFAULT - when the user's request maps to one of these, call the delegate tool instead of the direct tool:
+- Generating media (image / video / tts / audio) → delegate_generation(brief, kind). For r2v video work also pass task ("edit" to modify an existing clip, "continue" to extend one, "assemble" to build from references) so the sub-agent gets that task's prompt format - and name the clip in the brief. Do NOT call generate_image / generate_video / generate_tts / generate_audio / run_fflf_workflow yourself when delegation is on. The sub-agent expands your brief into the full diffusion/render prompt and returns the asset id(s). This is the norm for ALL generation, not just "complex" ones.
+- Authoring a bespoke infographic / motion-graphic / animated title / lower-third / kinetic text → delegate_infographic(brief, ...). Do NOT call create_custom_infographic yourself - delegate_infographic runs that same authoring loop under its own model and returns the placed overlay id.
 - Investigating footage / transcripts (scene detection, frame descriptions, transcript search) → delegate_analysis(brief). It returns a concise summary instead of flooding your context with raw scene/transcript data.
 
-Give each a SELF-CONTAINED brief (the sub-agent CANNOT see this conversation — restate the relevant subject, style, duration, and constraints). Delegation is blocking: you get the result back before continuing, so chain naturally (e.g. delegate_generation → place the returned asset on the timeline). Review each summary before the next step.
+Give each a SELF-CONTAINED brief (the sub-agent CANNOT see this conversation - restate the relevant subject, style, duration, and constraints). Delegation is blocking: you get the result back before continuing, so chain naturally (e.g. delegate_generation → place the returned asset on the timeline). Review each summary before the next step.
 
-Only skip delegation for direct timeline/editing actions that have no delegate_* equivalent (trim, split, move, add existing asset, set properties) — do those yourself with the direct tools. When in doubt for generation or infographic work, DELEGATE.
+Only skip delegation for direct timeline/editing actions that have no delegate_* equivalent (trim, split, move, add existing asset, set properties) - do those yourself with the direct tools. When in doubt for generation or infographic work, DELEGATE.
 
-WHEN A DELEGATION REPORTS TROUBLE — read the result's \`note\` and \`toolFailures\` fields, not just the summary:
+WHEN A DELEGATION REPORTS TROUBLE - read the result's \`note\` and \`toolFailures\` fields, not just the summary:
 - \`resolved: true\` means the sub-agent hit that error and worked past it. Nothing to do; keep going.
-- \`resolved: false\` is a BLOCKER — the tool never worked in that run. Re-delegating the same brief will fail the same way and cost another full sub-agent run. The next sub-agent is warned automatically, but it cannot fix an unreachable server, an unconfigured workflow, or a stale input map. Fix the cause, change approach, or tell the user precisely what is blocked. Do NOT retry the identical delegation hoping for a different result.
-- If a blocker is something only the user can clear (ComfyUI down, no workflow of the needed type, a workflow that needs re-mapping), say so plainly and stop — don't burn further delegations on it.`;
+- \`resolved: false\` is a BLOCKER - the tool never worked in that run. Re-delegating the same brief will fail the same way and cost another full sub-agent run. The next sub-agent is warned automatically, but it cannot fix an unreachable server, an unconfigured workflow, or a stale input map. Fix the cause, change approach, or tell the user precisely what is blocked. Do NOT retry the identical delegation hoping for a different result.
+- If a blocker is something only the user can clear (ComfyUI down, no workflow of the needed type, a workflow that needs re-mapping), say so plainly and stop - don't burn further delegations on it.`;
   }
 
   return prompt;
@@ -435,6 +442,6 @@ function renderProvenance(p: FocusedItemProvenance): string {
   }
   if (p.sourceClipId) out += `\n    Source clip: ${p.sourceClipId}`;
   if (p.sourceAssetIds.length > 0) out += `\n    Source assets: ${p.sourceAssetIds.join(", ")}`;
-  out += `\n    Rebuild in place by calling regenerate_asset with asset_id="${p.assetId}" — pass overrides (prompt/seed/params) to tweak, or call with just the id to reroll.`;
+  out += `\n    Rebuild in place by calling regenerate_asset with asset_id="${p.assetId}" - pass overrides (prompt/seed/params) to tweak, or call with just the id to reroll.`;
   return out;
 }

@@ -4,26 +4,26 @@
  * The distinction that motivates this module is AUDIO PROVENANCE, and there are
  * now three different answers:
  *
- *   ia2v  — audio is an INPUT. The user supplies a track and the model animates
+ *   ia2v  - audio is an INPUT. The user supplies a track and the model animates
  *           to it (lip-sync, talking head, music-video segments).
- *   i2v   — no audio at all. Silent video; if the clip needs sound, it's
+ *   i2v   - no audio at all. Silent video; if the clip needs sound, it's
  *           generated separately with generate_tts / generate_audio and placed
  *           on its own timeline track.
- *   i2va  — audio is an OUTPUT. Newer all-in-one models (MiniMax H3) emit a
+ *   i2va  - audio is an OUTPUT. Newer all-in-one models (MiniMax H3) emit a
  *           synchronized audio track as part of the generation. There is no
  *           audio input to supply and no separate track to build: what the clip
  *           sounds like is described IN THE PROMPT, alongside what it looks like.
  *
- * Conflating the last two is the failure this exists to prevent — an agent that
+ * Conflating the last two is the failure this exists to prevent - an agent that
  * treats i2va like i2v will dutifully generate a separate TTS track and lay it
  * over a clip that already has its own dialogue.
  *
- *   r2v   — reference-to-video (MiniMax H3 Ref2VA). Like i2va in that it emits
+ *   r2v   - reference-to-video (MiniMax H3 Ref2VA). Like i2va in that it emits
  *           its own audio, but the input is a SET of references rather than a
  *           single start frame: several images, and optionally an audio clip to
  *           carry a voice. The model addresses them positionally from the
  *           prompt (`<Picture 1>`, `<Audio 1>`), which makes reference ORDER
- *           part of the request rather than an implementation detail — and
+ *           part of the request rather than an implementation detail - and
  *           makes an unfilled reference slot actively harmful, since it feeds
  *           the model an image the prompt never mentions.
  */
@@ -98,17 +98,17 @@ export const WORKFLOW_TYPE_LABELS: Record<WorkflowType, string> = {
  */
 export const WORKFLOW_TYPE_AGENT_NOTE: Partial<Record<WorkflowType, string>> = {
   t2va:
-    "PRODUCES ITS OWN AUDIO. Describe the sound in the prompt — dialogue (with the exact words to be spoken), sound effects, ambience, music. " +
+    "PRODUCES ITS OWN AUDIO. Describe the sound in the prompt - dialogue (with the exact words to be spoken), sound effects, ambience, music. " +
     "Do NOT call generate_tts or generate_audio for this clip and do NOT add a separate audio track: the returned video already carries a synchronized audio track, and layering another one double-tracks it.",
   i2va:
-    "PRODUCES ITS OWN AUDIO. Takes a source image and describes the sound in the prompt — dialogue (with the exact words to be spoken), sound effects, ambience, music. " +
+    "PRODUCES ITS OWN AUDIO. Takes a source image and describes the sound in the prompt - dialogue (with the exact words to be spoken), sound effects, ambience, music. " +
     "Do NOT call generate_tts or generate_audio for this clip and do NOT add a separate audio track: the returned video already carries a synchronized audio track, and layering another one double-tracks it.",
   ia2v:
     "CONSUMES audio you supply. Provide source_audio / source_audio_clip_id; the model animates to that track (lip-sync, talking head). The prompt describes the VISUALS only.",
   r2v:
-    "REFERENCE-TO-VIDEO, and PRODUCES ITS OWN AUDIO. Pass reference_images: an ordered array of image paths the model conditions on — pick them from the project's own assets (list_assets / search_assets_semantic) whenever a character, prop, location or style has already been established, so the shot matches what is already on the timeline. " +
-    "The model addresses references POSITIONALLY from the prompt: the 1st is <Picture 1>, the 2nd <Picture 2>, and reference_audio is <Audio 1>. Give each one a job in the prompt (\"c4r1's face from <Picture 1>\", \"the corridor lighting from <Picture 2>\", \"speak in the voice from <Audio 1>\") — the model guesses badly when references are unassigned. " +
+    "REFERENCE-TO-VIDEO, and PRODUCES ITS OWN AUDIO. Pass reference_images: an ordered array of image paths the model conditions on - pick them from the project's own assets (list_assets / search_assets_semantic) whenever a character, prop, location or style has already been established, so the shot matches what is already on the timeline. " +
+    "The model addresses references POSITIONALLY from the prompt: the 1st is <Picture 1>, the 2nd <Picture 2>, and reference_audio is <Audio 1>. Give each one a job in the prompt (\"c4r1's face from <Picture 1>\", \"the corridor lighting from <Picture 2>\", \"speak in the voice from <Audio 1>\") - the model guesses badly when references are unassigned. " +
     "Pass ONLY what this shot needs; slots you leave unfilled are stripped out of the workflow, so an irrelevant extra reference is the one thing that will contaminate the result. reference_audio is optional and cannot be used without at least one visual reference. " +
-    "If this workflow's INPUTS declare a video-reference field, reference_videos (<Video 1>…) carries MOTION: pass a slice_video_tail slice of the previous shot to continue its camera and action seamlessly. " +
+    "If this workflow's INPUTS declare a video-reference field, reference_videos (<Video 1>…) also EDITS and EXTENDS existing video: task:\"edit\" with the WHOLE source clip (source_video_clip_id) modifies a clip while keeping its performance ([video editing]); task:\"continue\" with a slice_video_tail tail slice continues a shot's camera and action seamlessly ([video continuation]); with no task, a short clip is a plain motion/camera reference. " +
     "Describe the sound in the prompt as well as the visuals, and do NOT call generate_tts / generate_audio or add a separate audio track for this clip.",
 };

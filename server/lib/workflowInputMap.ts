@@ -4,12 +4,12 @@
  *
  * WHY THIS EXISTS. `analyzeWorkflow` guesses roles from node class names and
  * titles against fixed lookup tables. That works for the workflows those tables
- * were written against and silently fails for everything else — the failure
+ * were written against and silently fails for everything else - the failure
  * mode is a null node id, which `prepareWorkflow` skips with a console warning
  * while rendering the prompt that happened to be baked into the JSON at export
- * time. Worse, the distinction this file exists to capture — "always set the
+ * time. Worse, the distinction this file exists to capture - "always set the
  * reference image, but only set the reference audio when the user asks for
- * lip-sync" — is a fact about *intent*, not about graph structure. No table of
+ * lip-sync" - is a fact about *intent*, not about graph structure. No table of
  * class names can recover it, because both slots are a `LoadAudio`/`LoadImage`
  * feeding an optional input group.
  *
@@ -53,14 +53,14 @@ export interface InputTarget {
  * One position in a variadic reference group.
  *
  * ComfyUI's newer multi-input nodes expose a *group* of numbered slots, wired
- * with dotted keys — MiniMax H3's reference-to-video node carries
+ * with dotted keys - MiniMax H3's reference-to-video node carries
  * `ref_images.ref_image_0` … `ref_image_3`, each linked to its own LoadImage.
  * A slot is therefore two places at once: the loader that holds the file, and
  * the link on the consumer that admits it to the group.
  *
  * Both halves matter, and the second is the one a plain `InputTarget` can't
  * express. Filling only slots 0-1 of four and stopping leaves slots 2-3 still
- * wired to whatever images were baked in at export time — the model dutifully
+ * wired to whatever images were baked in at export time - the model dutifully
  * conditions on two strangers' pictures. Pruning means deleting the consumer's
  * link key, which is why a slot has to know where it plugs in, not just where
  * its file lives.
@@ -68,12 +68,26 @@ export interface InputTarget {
 export interface InputSlot {
   /** Loader node holding the file (LoadImage / LoadAudio / LoadVideo). */
   nodeId: string;
-  /** Literal input on the loader — "image" for LoadImage, "audio" for LoadAudio. */
+  /** Literal input on the loader - "image" for LoadImage, "audio" for LoadAudio. */
   input: string;
-  /** Node consuming this slot — the generator the group belongs to. */
+  /** Node consuming this slot - the generator the group belongs to. */
   consumerNodeId: string;
   /** Variadic key on the consumer, e.g. "ref_images.ref_image_2". */
   consumerInput: string;
+  /**
+   * The node whose OUTPUT actually feeds the consumer, when the loader doesn't
+   * wire straight in. Defaults to `nodeId`.
+   *
+   * Image and audio slots are direct: LoadImage → the group key. Video is not.
+   * A LoadVideo emits a VIDEO object, and the reference group wants frames, so
+   * the graph runs LoadVideo → GetVideoComponents → `ref_videos.ref_video_0`.
+   * Without this the slot engine would re-assert the group key as a link to the
+   * LoadVideo itself, handing the generator a VIDEO where it expects IMAGE, and
+   * would leave the orphaned GetVideoComponents behind when pruning.
+   */
+  linkNodeId?: string;
+  /** Output index on `linkNodeId`. Defaults to 0. */
+  linkOutput?: number;
 }
 
 /**
@@ -81,7 +95,7 @@ export interface InputSlot {
  * (121), MiniMax wants seconds (8), and nothing in the graph distinguishes
  * "121" from "121 seconds". Declaring the unit lets us convert whichever the
  * caller supplied into whichever the workflow wants, instead of silently
- * ignoring a mismatch — which is what happened before, in both directions.
+ * ignoring a mismatch - which is what happened before, in both directions.
  */
 export type FieldUnit = "seconds" | "frames";
 
@@ -94,7 +108,7 @@ export interface InputField {
   /**
    * Usually one target. Multiple exist for values a workflow duplicates across
    * nodes (e.g. an fps primitive read by both the video combiner and a math
-   * node) — all targets are written together so they can't drift apart.
+   * node) - all targets are written together so they can't drift apart.
    */
   targets: InputTarget[];
   /**
@@ -108,13 +122,13 @@ export interface InputField {
   /**
    * Cap when growing the group past its exported slots. A workflow exported
    * with four image slots can still accept the model's full nine; setting this
-   * lets the app clone extra loaders. Defaults to `slots.length` — i.e. no
+   * lets the app clone extra loaders. Defaults to `slots.length` - i.e. no
    * growth unless the mapping agent deliberately opts in.
    */
   maxSlots?: number;
   valueType: FieldValueType;
   requirement: FieldRequirement;
-  /** Told verbatim to the generation agent — say *when* to set it, not just what it is. */
+  /** Told verbatim to the generation agent - say *when* to set it, not just what it is. */
   guidance: string;
   /**
    * Unit for `duration` / `frames` fields. Omitted for everything else. When
@@ -162,7 +176,7 @@ export function parseInputMap(raw: string | null | undefined): WorkflowInputMap 
   }
 }
 
-/** True when the map has at least one field — an empty map is not worth using. */
+/** True when the map has at least one field - an empty map is not worth using. */
 export function isUsableMap(map: WorkflowInputMap | null): map is WorkflowInputMap {
   return !!map && Array.isArray(map.fields) && map.fields.length > 0;
 }
@@ -181,7 +195,7 @@ export interface MapIssue {
 
 export interface ValidationResult {
   issues: MapIssue[];
-  /** Fields with no `error` issue — the subset safe to use for injection. */
+  /** Fields with no `error` issue - the subset safe to use for injection. */
   validFields: InputField[];
 }
 
@@ -243,7 +257,7 @@ export function normalizeList(value: unknown): string[] {
     try {
       const parsed = JSON.parse(str);
       if (Array.isArray(parsed)) return parsed.map((v) => String(v).trim()).filter(Boolean);
-    } catch { /* not JSON — treat as a lone path below */ }
+    } catch { /* not JSON - treat as a lone path below */ }
   }
   return [str];
 }
@@ -253,7 +267,7 @@ export function normalizeList(value: unknown): string[] {
  *
  * The check that earns its keep is the link check. In ComfyUI's API format an
  * input is either a literal or a `[nodeId, slot]` link. An LLM reading this
- * graph sees `"prompt"` on the MiniMax node and naturally targets it — but that
+ * graph sees `"prompt"` on the MiniMax node and naturally targets it - but that
  * input is a *link* to the string primitive that actually holds the text.
  * Writing a literal there orphans the upstream node and quietly changes the
  * graph's topology. So we reject it as an error and point at the upstream node,
@@ -288,15 +302,15 @@ export function validateInputMap(map: WorkflowInputMap, workflowJson: string): V
       fieldIssues.push({ severity: "error", fieldKey: field.key, message: `Field "${field.key}" has no targets.` });
     }
 
-    // A length field with no declared unit still works — unitOf() infers from
-    // the role — but the inference is a guess, and a wrong one scales every
+    // A length field with no declared unit still works - unitOf() infers from
+    // the role - but the inference is a guess, and a wrong one scales every
     // length request by the frame rate. Warn so it gets pinned down.
     if (isLengthField(field) && !field.unit) {
       fieldIssues.push({
         severity: "warning",
         fieldKey: field.key,
         message: `"${field.key}" is a length field with no declared unit; assuming ${unitOf(field)} from its "${field.role}" role.`,
-        suggestion: `Set unit explicitly to "seconds" or "frames" — whichever the target input expects.`,
+        suggestion: `Set unit explicitly to "seconds" or "frames" - whichever the target input expects.`,
       });
     }
 
@@ -313,12 +327,12 @@ export function validateInputMap(map: WorkflowInputMap, workflowJson: string): V
       const current = node.inputs?.[target.input];
       if (current === undefined) {
         // Optional inputs are frequently absent from an exported graph, so this
-        // is survivable — ComfyUI accepts the key when we add it. Still worth
+        // is survivable - ComfyUI accepts the key when we add it. Still worth
         // flagging: it's equally often a hallucinated input name.
         fieldIssues.push({
           severity: "warning",
           fieldKey: field.key,
-          message: `Node ${target.nodeId} (${node.class_type}) has no input "${target.input}" in the exported graph. It will be added at render time — confirm the name against the node's schema.`,
+          message: `Node ${target.nodeId} (${node.class_type}) has no input "${target.input}" in the exported graph. It will be added at render time - confirm the name against the node's schema.`,
         });
         continue;
       }
@@ -333,7 +347,7 @@ export function validateInputMap(map: WorkflowInputMap, workflowJson: string): V
           fieldKey: field.key,
           message: `Node ${target.nodeId}.${target.input} is wired from node ${upstreamId} (${upstream?.class_type ?? "unknown"}), not a literal. Writing here would disconnect the graph.`,
           suggestion: upstreamLiteral
-            ? `Target node ${upstreamId}.${upstreamLiteral[0]} instead — that is the literal feeding this input.`
+            ? `Target node ${upstreamId}.${upstreamLiteral[0]} instead - that is the literal feeding this input.`
             : `Target the literal input on node ${upstreamId} instead.`,
         });
       }
@@ -355,7 +369,7 @@ export function validateInputMap(map: WorkflowInputMap, workflowJson: string): V
  *
  * The consumer check is deliberately the inverse of the ordinary target check:
  * a normal field must point at a LITERAL, but a slot's consumer key must be a
- * LINK — that's what wires the loader into the group. A literal there means the
+ * LINK - that's what wires the loader into the group. A literal there means the
  * mapping agent pointed at the wrong half of the slot, and pruning it would
  * change the graph's shape rather than just dropping a reference.
  */
@@ -364,15 +378,15 @@ export function validateInputMap(map: WorkflowInputMap, workflowJson: string): V
  *
  * The graph is zero-indexed (`ref_images.ref_image_0`) while the model addresses
  * references one-indexed from the prompt (`<Picture 1>`). That offset is not a
- * bug on its own — the model numbers by CONNECTION ORDER, so slot 0 is
- * <Picture 1> — but it only holds while the two orderings agree.
+ * bug on its own - the model numbers by CONNECTION ORDER, so slot 0 is
+ * <Picture 1> - but it only holds while the two orderings agree.
  *
  * Nothing else enforces that. `slots` is authored by the mapping agent from a
  * graph whose keys are unordered object properties, and a plausible mistake
  * (listing them as inspected, or sorting `_10` before `_2` as strings) puts
  * reference_images[0] into `ref_image_2`. The model still calls the first
  * connected image <Picture 1>, so every prompt written against the intended
- * numbering now describes the wrong picture — silently, with a perfectly
+ * numbering now describes the wrong picture - silently, with a perfectly
  * valid-looking graph. Hence an error rather than a warning.
  */
 function checkSlotOrder(field: InputField, slots: InputSlot[]): MapIssue[] {
@@ -404,7 +418,7 @@ function checkSlotOrder(field: InputField, slots: InputSlot[]): MapIssue[] {
     issues.push({
       severity: "warning",
       fieldKey: field.key,
-      message: `"${field.key}" starts at group index ${nums[0]} rather than 0. That is usually a missed slot — confirm the group has no earlier position wired in the graph.`,
+      message: `"${field.key}" starts at group index ${nums[0]} rather than 0. That is usually a missed slot - confirm the group has no earlier position wired in the graph.`,
     });
   }
 
@@ -429,7 +443,7 @@ function validateSlots(field: InputField, graph: Graph): MapIssue[] {
       severity: "error",
       fieldKey: field.key,
       message: `Field "${field.key}" is a ${field.valueType} but declares no slots.`,
-      suggestion: `List fields need a "slots" array — one entry per numbered position in the group, each naming the loader node and the consumer's variadic key (e.g. 136 / "ref_images.ref_image_0").`,
+      suggestion: `List fields need a "slots" array - one entry per numbered position in the group, each naming the loader node and the consumer's variadic key (e.g. 136 / "ref_images.ref_image_0").`,
     });
     return issues;
   }
@@ -465,7 +479,7 @@ function validateSlots(field: InputField, graph: Graph): MapIssue[] {
       issues.push({
         severity: "warning",
         fieldKey: field.key,
-        message: `${where}: node ${slot.nodeId} (${loader.class_type}) has no input "${slot.input}" in the exported graph. It will be added at render time — confirm the name.`,
+        message: `${where}: node ${slot.nodeId} (${loader.class_type}) has no input "${slot.input}" in the exported graph. It will be added at render time - confirm the name.`,
       });
     }
 
@@ -474,12 +488,31 @@ function validateSlots(field: InputField, graph: Graph): MapIssue[] {
       issues.push({ severity: "error", fieldKey: field.key, message: `${where} plugs into node ${slot.consumerNodeId}, which does not exist in this workflow.` });
       return;
     }
+    // What the group key is actually wired from: the loader for a direct slot,
+    // the adapter node for a slot that goes through one (LoadVideo →
+    // GetVideoComponents → ref_videos.ref_video_0).
+    const linkNodeId = slot.linkNodeId ?? slot.nodeId;
+    if (slot.linkNodeId && !graph[slot.linkNodeId]) {
+      issues.push({ severity: "error", fieldKey: field.key, message: `${where} links through node ${slot.linkNodeId}, which does not exist in this workflow.` });
+    } else if (slot.linkNodeId && slot.linkNodeId !== slot.nodeId) {
+      const adapter = graph[slot.linkNodeId]!;
+      const readsLoader = Object.values(adapter.inputs ?? {}).some((v) => isLink(v) && v[0] === slot.nodeId);
+      if (!readsLoader) {
+        issues.push({
+          severity: "error",
+          fieldKey: field.key,
+          message: `${where} links through node ${slot.linkNodeId} (${adapter.class_type}), but that node does not read the slot's loader ${slot.nodeId}.`,
+          suggestion: `linkNodeId must be the node that sits BETWEEN the loader and the group key - the one whose output feeds ${slot.consumerNodeId}.${slot.consumerInput}.`,
+        });
+      }
+    }
+
     const consumerValue = consumer.inputs?.[slot.consumerInput];
     if (consumerValue === undefined) {
       issues.push({
         severity: "warning",
         fieldKey: field.key,
-        message: `${where}: node ${slot.consumerNodeId} has no input "${slot.consumerInput}". Nothing will be pruned for this slot — check the key against the graph.`,
+        message: `${where}: node ${slot.consumerNodeId} has no input "${slot.consumerInput}". Nothing will be pruned for this slot - check the key against the graph.`,
       });
     } else if (!isLink(consumerValue)) {
       issues.push({
@@ -487,12 +520,15 @@ function validateSlots(field: InputField, graph: Graph): MapIssue[] {
         fieldKey: field.key,
         message: `${where}: ${slot.consumerNodeId}.${slot.consumerInput} holds a literal, not a link to the loader. A group slot must be wired.`,
       });
-    } else if ((consumerValue as [string, number])[0] !== slot.nodeId) {
+    } else if ((consumerValue as [string, number])[0] !== linkNodeId) {
+      const actual = (consumerValue as [string, number])[0];
       issues.push({
         severity: "error",
         fieldKey: field.key,
-        message: `${where}: ${slot.consumerNodeId}.${slot.consumerInput} is wired from node ${(consumerValue as [string, number])[0]}, not from the slot's loader ${slot.nodeId}.`,
-        suggestion: `Either point this slot's loader at node ${(consumerValue as [string, number])[0]}, or pick the consumer key actually fed by ${slot.nodeId}.`,
+        message: `${where}: ${slot.consumerNodeId}.${slot.consumerInput} is wired from node ${actual} (${graph[actual]?.class_type ?? "unknown"}), not from ${linkNodeId}.`,
+        suggestion: graph[actual] && Object.values(graph[actual]!.inputs ?? {}).some((v) => isLink(v) && v[0] === slot.nodeId)
+          ? `Node ${actual} sits between the loader and the group. Set this slot's linkNodeId to ${actual}.`
+          : `Either point this slot's loader at node ${actual}, or pick the consumer key actually fed by ${slot.nodeId}.`,
       });
     }
 
@@ -513,7 +549,7 @@ function validateSlots(field: InputField, graph: Graph): MapIssue[] {
  * graph interpolates between two supplied frames, so an optional end frame
  * means every render silently keeps whatever last frame was baked in at export
  * time. That produces a plausible-looking but wrong video rather than an error,
- * which is the worst failure shape available. Warnings, not errors — the user
+ * which is the worst failure shape available. Warnings, not errors - the user
  * may have a reason, and the panel shows these next to the field.
  */
 export function checkTypeExpectations(map: WorkflowInputMap, workflowType: string): MapIssue[] {
@@ -550,13 +586,30 @@ export function checkTypeExpectations(map: WorkflowInputMap, workflowType: strin
   }
   if (workflowType === "r2v") {
     expectAlways("reference_images", "r2v", "A reference-to-video model conditions on the images it is given; with none supplied every render reuses the references baked in at export time.");
-    const refs = byRole("reference_images");
-    if (refs && !isListField(refs)) {
+    // Every reference role is fed by a LIST parameter (referenceImagePaths,
+    // referenceAudioPaths, referenceVideoPaths), so declaring one as a single
+    // path is not merely a capacity limit - the field receives an array it
+    // cannot hold, and an unset one is never pruned, leaving the export's own
+    // reference wired into every render. An error, because there is no reading
+    // of a scalar reference field under which the workflow behaves correctly.
+    const REFERENCE_LIST_TYPES: Record<string, FieldValueType> = {
+      reference_images: "image_path_list",
+      reference_audios: "audio_path_list",
+      reference_videos: "video_path_list",
+    };
+    for (const [role, listType] of Object.entries(REFERENCE_LIST_TYPES)) {
+      const field = byRole(role as FieldRole);
+      if (!field || isListField(field)) continue;
       issues.push({
-        severity: "warning",
-        fieldKey: refs.key,
-        message: `"${refs.key}" is the reference-image field for an r2v workflow but its type is ${refs.valueType}, so only one reference can be passed and the workflow's other reference slots are never pruned.`,
-        suggestion: `Set its value type to image_path_list and declare one slot per numbered position in the group.`,
+        severity: "error",
+        fieldKey: field.key,
+        message:
+          `"${field.key}" has the ${role} role but its type is ${field.valueType}, not ${listType}. ` +
+          `The generation agent always passes this as an ARRAY, and its unused positions are never pruned - ` +
+          `so leaving it unset keeps whatever the workflow was exported with wired into every render.`,
+        suggestion:
+          `Set its value type to ${listType} and give it a "slots" array - one entry per numbered position in the group, ` +
+          `each naming the loader node and the consumer's group key.`,
       });
     }
     const audio = byRole("reference_audios");
@@ -600,7 +653,7 @@ const PARAM_ROLE_SOURCES: Array<{ role: FieldRole; param: string }> = [
   { role: "fps", param: "fps" },
 ];
 
-/** Length-valued roles — the ones that need unit handling. */
+/** Length-valued roles - the ones that need unit handling. */
 const LENGTH_ROLES: FieldRole[] = ["duration", "frames"];
 
 export function isLengthField(field: InputField): boolean {
@@ -645,7 +698,7 @@ export function detectFps(workflowJson: string): number | null {
  *
  * The fps-role field beats a blind graph scan: the mapping agent identified
  * that node deliberately, whereas the scan takes the first plausible-looking
- * `fps`/`frame_rate` key it finds — which can belong to an unrelated preview or
+ * `fps`/`frame_rate` key it finds - which can belong to an unrelated preview or
  * encoder node, or be named something the scan doesn't know.
  */
 export function resolveFps(map: WorkflowInputMap, workflowJson?: string | null): number {
@@ -685,7 +738,7 @@ export function convertLength(value: number, from: FieldUnit, to: FieldUnit, fps
  * Build the value-per-field record for one render.
  *
  * Precedence: explicit `workflow_inputs` beats a role-matched named param beats
- * the field's default. `never` fields are dropped outright — that is the whole
+ * the field's default. `never` fields are dropped outright - that is the whole
  * point of the level, so a caller (or a confused agent) passing one must not be
  * able to reach into the graph anyway.
  */
@@ -720,7 +773,7 @@ export function resolveFieldValues(
     }
 
     // `workflow_inputs` is keyed by field key, and the contract states that
-    // field's unit — so an explicit value is already in the target unit.
+    // field's unit - so an explicit value is already in the target unit.
     let value: unknown = workflowInputs?.[field.key];
 
     if (value === undefined) {
@@ -752,7 +805,7 @@ export function resolveFieldValues(
 
     // Reference lists invert the usual rule for an unset optional field.
     //
-    // For a scalar, "not supplied" means "leave the workflow's own value" — a
+    // For a scalar, "not supplied" means "leave the workflow's own value" - a
     // megapixel budget or a sampler name is a setting, and the export's value is
     // a sensible one. A reference is not a setting. Leaving an unset reference
     // group alone means the model still receives whatever images and voice the
@@ -771,11 +824,28 @@ export function resolveFieldValues(
       }
       const capacity = slotCapacity(field);
       if (list.length > capacity) {
-        conversions.push(`${field.key}: ${list.length} supplied, ${capacity} slots available — dropped the last ${list.length - capacity}`);
+        conversions.push(`${field.key}: ${list.length} supplied, ${capacity} slots available - dropped the last ${list.length - capacity}`);
         list = list.slice(0, capacity);
       }
       values[field.key] = list;
       continue;
+    }
+
+    // A scalar field can never hold an array. ComfyUI reads `["a.mp4"]` in an
+    // input as a `[nodeId, slot]` LINK, so an array written to a LoadVideo's
+    // filename doesn't fail at the upload - it silently rewires the graph and
+    // the prompt is rejected as referencing a node that isn't there.
+    //
+    // The way in is a map that declares a REFERENCE role with a single-path
+    // type: `referenceVideoPaths` is a list by construction, so role-matching
+    // hands a list to a field built for one value. Take the first entry (and
+    // say what was dropped) rather than writing a link.
+    if (Array.isArray(value) || (MEDIA_TYPES.includes(field.valueType) && typeof value === "string" && value.trim().startsWith("["))) {
+      const list = normalizeList(value);
+      if (list.length > 1) {
+        conversions.push(`${field.key}: ${list.length} values supplied but the field holds one - used the first, dropped ${list.length - 1}`);
+      }
+      value = list[0];
     }
 
     if (value === undefined || value === null || value === "") {
@@ -862,7 +932,7 @@ export interface SlotPlanLog {
   addedKeys: string[];
   /**
    * What the model will call each filled reference, against the group key and
-   * file it actually landed in — "<Picture 1> = ref_images.ref_image_0 ←
+   * file it actually landed in - "<Picture 1> = ref_images.ref_image_0 ←
    * face.png". The graph is 0-indexed and the prompt is 1-indexed, so this is
    * the line that makes an off-by-one visible instead of inferred.
    */
@@ -871,7 +941,7 @@ export interface SlotPlanLog {
 
 /**
  * Write resolved values into the graph. Mutates `wf` in place and returns a log
- * of what was written, which the dry run renders and `prepareWorkflow` logs —
+ * of what was written, which the dry run renders and `prepareWorkflow` logs -
  * "which nodes did this actually change" is the question that was previously
  * unanswerable without diffing the executed workflow after the fact.
  */
@@ -918,7 +988,7 @@ export async function applyInputMap(
  * of the graph entirely.
  *
  * Pruning is the whole point. A reference group is not like a scalar input,
- * where leaving it alone means "keep the workflow's default" — leaving a
+ * where leaving it alone means "keep the workflow's default" - leaving a
  * reference slot alone means the model receives an extra conditioning image
  * that has nothing to do with this generation. In the MiniMax H3 export two of
  * the four slots even point at the *same* file, so an unpruned render weights
@@ -947,7 +1017,7 @@ async function applyListField(
   const wanted = Math.min(paths.length, slotCapacity(field));
 
   // Grow first so the fill loop sees a uniform slot list. Cloning can fail
-  // (nothing to clone from, unrecognised key shape) — in that case we simply
+  // (nothing to clone from, unrecognised key shape) - in that case we simply
   // fill what exists rather than aborting a generation over a bonus slot.
   const slots = [...declared];
   for (let i = declared.length; i < wanted; i++) {
@@ -967,10 +1037,12 @@ async function applyListField(
     loader.inputs[slot.input] = filename;
     // A cloned slot's link is written by growSlot; for declared slots the link
     // already exists. Re-assert it so a graph edited since mapping still wires.
+    // Video slots reach the group through an adapter node rather than straight
+    // from the loader, so link from whatever the slot says feeds the consumer.
     const consumer = wf[slot.consumerNodeId];
     if (consumer) {
       if (!consumer.inputs) consumer.inputs = {};
-      consumer.inputs[slot.consumerInput] = [slot.nodeId, 0];
+      consumer.inputs[slot.consumerInput] = [slot.linkNodeId ?? slot.nodeId, slot.linkOutput ?? 0];
     }
     applied.push({ fieldKey: field.key, nodeId: slot.nodeId, input: slot.input, value: filename });
     // i is 0-based (the graph's numbering); the model counts from 1.
@@ -985,18 +1057,34 @@ async function applyListField(
       delete consumer.inputs[slot.consumerInput];
       log.prunedKeys.push(`${slot.consumerNodeId}.${slot.consumerInput}`);
     }
-    // Only remove the loader once nothing else reads it. In the MiniMax graph
-    // slot 0's LoadImage also feeds the scale → GetImageSize chain that sets the
+    // Only remove a node once nothing else reads it. In the MiniMax graph slot
+    // 0's LoadImage also feeds the scale → GetImageSize chain that sets the
     // output resolution, so a blanket delete would strand width/height.
-    if (wf[slot.nodeId] && !hasConsumers(wf, slot.nodeId)) {
-      delete wf[slot.nodeId];
-      log.removedNodes.push(slot.nodeId);
-    } else if (wf[slot.nodeId]) {
-      log.keptNodes.push(slot.nodeId);
+    //
+    // Walk the chain consumer-end first: an adapter like GetVideoComponents is
+    // only unreferenced AFTER the group key that read it is gone, and the
+    // loader is only unreferenced after the adapter goes.
+    for (const nodeId of chainNodes(slot)) {
+      if (!wf[nodeId]) continue;
+      if (hasConsumers(wf, nodeId)) {
+        log.keptNodes.push(nodeId);
+        continue;
+      }
+      delete wf[nodeId];
+      log.removedNodes.push(nodeId);
     }
   }
 
   return { applied, log };
+}
+
+/**
+ * The slot's nodes from the consumer end back to the loader, which is the order
+ * they become unreferenced in when the slot is pruned.
+ */
+function chainNodes(slot: InputSlot): string[] {
+  if (slot.linkNodeId && slot.linkNodeId !== slot.nodeId) return [slot.linkNodeId, slot.nodeId];
+  return [slot.nodeId];
 }
 
 /** True when any node in the graph links to `nodeId`. */
@@ -1014,7 +1102,7 @@ function hasConsumers(wf: Record<string, any>, nodeId: string): boolean {
  * Add one slot past the exported end of a group by cloning the last loader and
  * wiring it under the next index.
  *
- * A workflow exported with four image slots is not a workflow limited to four —
+ * A workflow exported with four image slots is not a workflow limited to four -
  * MiniMax H3 takes nine. The group key is a numbered suffix
  * (`ref_images.ref_image_3`), so the next one is derivable. Returns null when
  * the shape isn't recognisable or the loader has wired inputs of its own, since
@@ -1033,21 +1121,51 @@ function growSlot(wf: Record<string, any>, slots: InputSlot[], fieldKey: string)
   if (!consumer || !template) return null;
   if (consumer.inputs?.[nextKey] !== undefined) return null; // already occupied
   // Cloning a loader that is itself fed by other nodes would need the whole
-  // upstream subgraph copied too. Out of scope — fill fewer slots instead.
+  // upstream subgraph copied too. Out of scope - fill fewer slots instead.
   if (Object.values(template.inputs ?? {}).some(isLink)) return null;
 
-  const ids = Object.keys(wf).map(Number).filter((n) => Number.isFinite(n));
-  const newId = String((ids.length ? Math.max(...ids) : 0) + 1);
-
-  wf[newId] = {
-    class_type: template.class_type,
-    inputs: { ...(template.inputs ?? {}) },
-    ...(template._meta ? { _meta: { title: `${template._meta.title ?? template.class_type} (${fieldKey} +)` } } : {}),
+  const nextNodeId = () => {
+    const ids = Object.keys(wf).map(Number).filter((n) => Number.isFinite(n));
+    return String((ids.length ? Math.max(...ids) : 0) + 1);
   };
-  if (!consumer.inputs) consumer.inputs = {};
-  consumer.inputs[nextKey] = [newId, 0];
+  const clone = (source: Record<string, any>, id: string, inputs: Record<string, unknown>) => {
+    wf[id] = {
+      class_type: source.class_type,
+      inputs,
+      ...(source._meta ? { _meta: { title: `${source._meta.title ?? source.class_type} (${fieldKey} +)` } } : {}),
+    };
+  };
 
-  return { nodeId: newId, input: last.input, consumerNodeId: last.consumerNodeId, consumerInput: nextKey };
+  const newLoaderId = nextNodeId();
+  clone(template, newLoaderId, { ...(template.inputs ?? {}) });
+
+  // A video slot reaches the group through an adapter (LoadVideo →
+  // GetVideoComponents), so the clone has to include the adapter and point it at
+  // the new loader. Anything more tangled than a single-link adapter is out of
+  // scope - fill fewer slots rather than half-copy a subgraph.
+  let newLinkId = newLoaderId;
+  if (last.linkNodeId && last.linkNodeId !== last.nodeId) {
+    const adapter = wf[last.linkNodeId];
+    if (!adapter) { delete wf[newLoaderId]; return null; }
+    const linkKeys = Object.entries(adapter.inputs ?? {}).filter(([, v]) => isLink(v));
+    if (linkKeys.length !== 1 || (linkKeys[0][1] as [string, number])[0] !== last.nodeId) {
+      delete wf[newLoaderId];
+      return null;
+    }
+    newLinkId = nextNodeId();
+    clone(adapter, newLinkId, { ...(adapter.inputs ?? {}), [linkKeys[0][0]]: [newLoaderId, 0] });
+  }
+
+  if (!consumer.inputs) consumer.inputs = {};
+  consumer.inputs[nextKey] = [newLinkId, last.linkOutput ?? 0];
+
+  return {
+    nodeId: newLoaderId,
+    input: last.input,
+    consumerNodeId: last.consumerNodeId,
+    consumerInput: nextKey,
+    ...(newLinkId !== newLoaderId ? { linkNodeId: newLinkId, linkOutput: last.linkOutput ?? 0 } : {}),
+  };
 }
 
 // --- Dry run ---
@@ -1158,7 +1276,7 @@ export function renderMapForAgent(map: WorkflowInputMap): string {
       if (isLengthField(f)) hasLengthField = true;
       if (isListField(f)) hasListField = true;
 
-      lines.push(`    ${REQUIREMENT_LABEL[level]} ${f.key}: ${type}${meta} — ${f.guidance}`);
+      lines.push(`    ${REQUIREMENT_LABEL[level]} ${f.key}: ${type}${meta} - ${f.guidance}`);
     }
   }
 
@@ -1167,22 +1285,22 @@ export function renderMapForAgent(map: WorkflowInputMap): string {
     // output: references are addressed positionally from the prompt, and slots
     // you don't fill are deleted rather than left at a default.
     lines.push(
-      `    NOTE: list fields take an ARRAY of paths. The model addresses them positionally from your prompt — the 1st entry is <Picture 1>, the 2nd <Picture 2>, and so on (audio references are <Audio 1>…). ` +
+      `    NOTE: list fields take an ARRAY of paths. The model addresses them positionally from your prompt - the 1st entry is <Picture 1>, the 2nd <Picture 2>, and so on (video references are <Video 1>…, audio references <Audio 1>…). ` +
       `Say in the prompt what each reference is for ("keep the face from <Picture 1>", "match the camera move in <Picture 2>") rather than leaving the model to guess. ` +
       `Pass ONLY the references relevant to this shot: unfilled slots are removed from the workflow, so extra entries are the only way to contaminate the result. ` +
-      `Unlike other OPTIONAL fields, leaving a reference list out does NOT keep the workflow's own value — the whole group is stripped, which is what you want.`,
+      `Unlike other OPTIONAL fields, leaving a reference list out does NOT keep the workflow's own value - the whole group is stripped, which is what you want.`,
     );
   }
 
   if (hasLengthField) {
     const units = [...new Set(settable.filter(isLengthField).map(unitOf))].join("/");
     // Only advertise a rate we actually know. Quoting the 24 fps fallback as if
-    // it were this workflow's rate would be worse than staying quiet — and it
+    // it were this workflow's rate would be worse than staying quiet - and it
     // reads as nonsense on an audio workflow, which has no frame rate at all.
     lines.push(
       map.fps
         ? `    NOTE: this workflow's length field is in ${units}. Pass the value in that unit, or use duration_seconds / frames and it will be converted at ${map.fps} fps.`
-        : `    NOTE: this workflow's length field is in ${units} — pass the value in that unit.`,
+        : `    NOTE: this workflow's length field is in ${units} - pass the value in that unit.`,
     );
   }
   return lines.join("\n");

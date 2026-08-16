@@ -2,7 +2,7 @@
  * The workflow mapping panel: agent transcript on the left, live field table on
  * the right.
  *
- * The table is not a read-only render of the agent's output — it's the second
+ * The table is not a read-only render of the agent's output - it's the second
  * input surface. Changing a requirement dropdown PATCHes the draft and records
  * the change as a message in the transcript, so the agent sees the decision on
  * its next turn and can rewrite that field's guidance to match. That's what
@@ -216,7 +216,7 @@ export function WorkflowMappingPanel({ workflowId, trigger, context, onClose, on
         <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-2.5">
           <div className="min-w-0">
             <div className="truncate text-sm text-zinc-200">
-              Map inputs — {state?.workflowName ?? "…"}
+              Map inputs - {state?.workflowName ?? "…"}
             </div>
             <div className="text-[10px] text-zinc-500">
               {state?.summary ?? "starting session…"}
@@ -339,7 +339,7 @@ export function WorkflowMappingPanel({ workflowId, trigger, context, onClose, on
               )}
               {warnings.length > 0 && errors.length === 0 && (
                 <div className="rounded border border-amber-800/40 bg-amber-950/20 px-2 py-1.5 text-[10px] text-amber-300/90">
-                  {warnings.length} warning{warnings.length === 1 ? "" : "s"} — safe to save, worth a look.
+                  {warnings.length} warning{warnings.length === 1 ? "" : "s"} - safe to save, worth a look.
                 </div>
               )}
               <div className="flex gap-2">
@@ -415,10 +415,10 @@ function FieldRow({ field, issues, disabled, onChange }: {
           {field.slots.map((slot, i) => (
             <li key={`${slot.consumerNodeId}.${slot.consumerInput}`} className="flex items-baseline gap-1.5 font-mono text-[9px] text-zinc-600">
               <span className="text-zinc-500">
-                &lt;{field.valueType === "audio_path_list" ? "Audio" : "Picture"} {i + 1}&gt;
+                &lt;{field.valueType === "audio_path_list" ? "Audio" : field.valueType === "video_path_list" ? "Video" : "Picture"} {i + 1}&gt;
               </span>
               <span className="truncate">
-                {slot.nodeId}.{slot.input} → {slot.consumerNodeId}.{slot.consumerInput}
+                {slot.nodeId}.{slot.input} → {slot.linkNodeId ? `${slot.linkNodeId} → ` : ""}{slot.consumerNodeId}.{slot.consumerInput}
               </span>
             </li>
           ))}
@@ -454,7 +454,7 @@ function FieldRow({ field, issues, disabled, onChange }: {
             } disabled:opacity-50`}
             title={field.unit
               ? `The target input expects ${field.unit}`
-              : "No unit declared — inferred from the role. Pin it down."}
+              : "No unit declared - inferred from the role. Pin it down."}
           >
             <option value="">{inferUnit(field.role)}? (inferred)</option>
             <option value="seconds">seconds</option>
@@ -488,7 +488,7 @@ function FieldRow({ field, issues, disabled, onChange }: {
           className="mt-1 cursor-text text-[10px] leading-snug text-zinc-500 hover:text-zinc-400"
           title="Click to edit the guidance the agent reads"
         >
-          {field.guidance || <span className="italic text-zinc-700">no guidance — click to add</span>}
+          {field.guidance || <span className="italic text-zinc-700">no guidance - click to add</span>}
         </div>
       )}
 
@@ -506,11 +506,11 @@ function DryRunReport({ result }: { result: WorkflowDryRunResult }) {
   return (
     <div className="border-t border-zinc-800 px-3 py-2">
       <div className="mb-1 text-[10px] uppercase tracking-wide text-zinc-500">
-        Dry run — {result.nodesChanged} node{result.nodesChanged === 1 ? "" : "s"} would change
+        Dry run - {result.nodesChanged} node{result.nodesChanged === 1 ? "" : "s"} would change
       </div>
       {result.fieldsThatWroteNothing.length > 0 && (
         <div className="mb-1 rounded border border-red-800/50 bg-red-950/30 px-2 py-1 text-[10px] text-red-300">
-          Wrote nothing: {result.fieldsThatWroteNothing.join(", ")} — these targets hit no node.
+          Wrote nothing: {result.fieldsThatWroteNothing.join(", ")} - these targets hit no node.
         </div>
       )}
       <div className="space-y-0.5">

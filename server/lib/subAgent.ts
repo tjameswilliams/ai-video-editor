@@ -1,8 +1,8 @@
 /**
  * Sub-agents: focused, delegatable loops the main orchestrating agent can hand
  * an attention-heavy task off to, so the main thread stays on planning and
- * coordination. Delegation is BLOCKING — the orchestrator's tool call awaits the
- * sub-agent and gets back a summary — so results (e.g. an infographic's overlay
+ * coordination. Delegation is BLOCKING - the orchestrator's tool call awaits the
+ * sub-agent and gets back a summary - so results (e.g. an infographic's overlay
  * id) are available inline. Parallelism across projects comes for free from the
  * detached run registry, not from within a single turn.
  *
@@ -90,7 +90,7 @@ export function getDelegateToolDefinitions() {
       function: {
         name: "delegate_infographic",
         description:
-          "Delegate authoring of ONE bespoke Remotion motion-graphic to the infographic sub-agent. It generates, validates, compiles and smoke-renders the component under its own model, then places an overlay on the timeline and reports back the overlay id. Use this instead of hand-authoring components — it keeps your context clean. Give a self-contained brief.",
+          "Delegate authoring of ONE bespoke Remotion motion-graphic to the infographic sub-agent. It generates, validates, compiles and smoke-renders the component under its own model, then places an overlay on the timeline and reports back the overlay id. Use this instead of hand-authoring components - it keeps your context clean. Give a self-contained brief.",
         parameters: {
           type: "object",
           properties: {
@@ -113,8 +113,9 @@ export function getDelegateToolDefinitions() {
         parameters: {
           type: "object",
           properties: {
-            brief: { type: "string", description: "What to generate and any constraints (subject, style, mood, duration, aspect)." },
+            brief: { type: "string", description: "What to generate and any constraints (subject, style, mood, duration, aspect). For task 'edit' or 'continue', name the clip/asset being edited or continued - the sub-agent cannot see this conversation." },
             kind: { type: "string", enum: ["image", "video", "tts", "audio"], description: "Media type to produce." },
+            task: { type: "string", enum: ["assemble", "edit", "continue"], description: "Video-only r2v intent: 'edit' modifies an existing clip while keeping its performance ([video editing]), 'continue' extends one past its ending ([video continuation]), 'assemble' builds a new clip from references. The sub-agent receives only that task's prompt guidance. Omit for non-video briefs or when unsure." },
           },
           required: ["brief"],
         },
@@ -140,12 +141,12 @@ export function getDelegateToolDefinitions() {
       function: {
         name: "delegate_clip_hunt",
         description:
-          "Delegate 'find real footage of someone saying something' to the clip-hunt sub-agent. It web-searches for videos, reads their subtitles to locate the exact moment, downloads just that span, and places the candidates on a '🔎 Clip Review' track for the user to keep or discard — reporting back what it placed. It downloads whole transcripts and video, so this keeps that churn out of your context. Call it ONCE PER SUBJECT (e.g. one call for Elon Musk, one for Dario Amodei) so each hunt stays focused.",
+          "Delegate 'find real footage of someone saying something' to the clip-hunt sub-agent. It web-searches for videos, reads their subtitles to locate the exact moment, downloads just that span, and places the candidates on a '🔎 Clip Review' track for the user to keep or discard - reporting back what it placed. It downloads whole transcripts and video, so this keeps that churn out of your context. Call it ONCE PER SUBJECT (e.g. one call for Elon Musk, one for Dario Amodei) so each hunt stays focused.",
         parameters: {
           type: "object",
           properties: {
             subject: { type: "string", description: "The person or source to find on camera (e.g. 'Elon Musk')." },
-            quote: { type: "string", description: "What they should be saying — the claim/topic to match (e.g. 'AI will end the need for software engineers'). Paraphrase is fine." },
+            quote: { type: "string", description: "What they should be saying - the claim/topic to match (e.g. 'AI will end the need for software engineers'). Paraphrase is fine." },
             max_candidates: { type: "number", description: "How many clips to place for this subject (default 2)." },
             notes: { type: "string", description: "Optional extra guidance (preferred sources, recency, context to avoid, etc.)." },
           },
@@ -156,7 +157,7 @@ export function getDelegateToolDefinitions() {
   ];
 }
 
-// Restricted toolsets — each sub-agent sees ONLY the tools its task needs, so
+// Restricted toolsets - each sub-agent sees ONLY the tools its task needs, so
 // its context isn't diluted with irrelevant schemas it might mis-fire. Names
 // mirror the tool-bucket groupings in toolBuckets.ts.
 //
@@ -178,7 +179,7 @@ const ANALYSIS_SUBAGENT_TOOLS = [
 ];
 
 // Clip hunt: research the web, read subtitles, download the needed span, and
-// place candidates on the review track. Timeline reach is intentionally narrow —
+// place candidates on the review track. Timeline reach is intentionally narrow -
 // add_clip (onto the review track) + add_marker to annotate. It does NOT touch
 // the user's existing tracks or arrange layouts; that's the orchestrator's job.
 const CLIP_HUNT_SUBAGENT_TOOLS = [
@@ -224,7 +225,7 @@ async function runScopedSubAgent(opts: {
     send(event, data) {
       const text = String((data as Record<string, unknown> | undefined)?.text ?? "");
       if (event === "content") finalText += text;
-      // A new tool round means the model isn't done — keep only the last turn's
+      // A new tool round means the model isn't done - keep only the last turn's
       // narration as the summary handed back to the orchestrator.
       else if (event === "tool_call_result") finalText = "";
       // Mirror the sub-agent's activity up to the parent run for the live UI.
@@ -286,24 +287,27 @@ const GENERATION_SYSTEM = `You are a MEDIA GENERATION sub-agent for a video edit
 - Expand the brief into a COMPLETE, detailed generation prompt (subject, composition, style, lighting, mood; for video also motion; for tts the exact text and voice).
 - Pick and run the right generation tool (generate_image / generate_video / generate_tts / generate_audio / run_fflf_workflow). Inspect existing assets first if that helps.
 
-WHERE A VIDEO CLIP'S SOUND COMES FROM — check the workflow list before assuming:
-- If a t2va / i2va workflow is available, that model GENERATES ITS OWN synchronized audio. Call generate_video with with_audio=true and write the sound INTO the prompt: the dialogue verbatim, the sound effects, the ambience, the music. Then you are DONE — do not call generate_tts or generate_audio for that clip. It already has an audio track, and adding another one double-tracks it against its own dialogue.
+WHERE A VIDEO CLIP'S SOUND COMES FROM - check the workflow list before assuming:
+- If a t2va / i2va workflow is available, that model GENERATES ITS OWN synchronized audio. Call generate_video with with_audio=true and write the sound INTO the prompt: the dialogue verbatim, the sound effects, the ambience, the music. Then you are DONE - do not call generate_tts or generate_audio for that clip. It already has an audio track, and adding another one double-tracks it against its own dialogue.
 - If the workflow is ia2v, the audio is an INPUT: create or locate the track first, pass it as source_audio / source_audio_clip_id, and keep the prompt purely visual.
-- If the workflow is t2v / i2v, the clip is SILENT. Generate any needed sound separately — that's the normal flow, and the orchestrator places it on its own track.
+- If the workflow is t2v / i2v, the clip is SILENT. Generate any needed sound separately - that's the normal flow, and the orchestrator places it on its own track.
 - The generate_video result tells you which happened: an \`embeddedAudio: true\` field means the clip already has sound. Trust it over your expectations, and say so in your summary so the orchestrator doesn't add a redundant track.
 
-REFERENCE-TO-VIDEO (r2v) — when the workflow list offers one, CHOOSING THE REFERENCES IS THE JOB:
+REFERENCE-TO-VIDEO (r2v) - when the workflow list offers one, CHOOSING THE REFERENCES IS THE JOB:
 - An r2v workflow conditions on a SET of images you pick, which is how a sequence keeps the same character, wardrobe, set and style from shot to shot. It also generates its own audio (treat it like i2va for sound).
-- Before generating, LOOK AT THE LIBRARY. Call list_assets, and search_assets_semantic with the subject of the brief, to find images that already establish anything this shot reuses — the character's face, a costume, a prop, the location, the visual style. Use view_image / get_asset_info when a filename alone doesn't tell you whether a candidate actually shows what you need.
-- Pass what you found as reference_images, MOST IMPORTANT FIRST — the order you choose becomes the <Picture N> numbering your prompt has to write against.
+- Before generating, LOOK AT THE LIBRARY. Call list_assets, and search_assets_semantic with the subject of the brief, to find images that already establish anything this shot reuses - the character's face, a costume, a prop, the location, the visual style. Use view_image / get_asset_info when a filename alone doesn't tell you whether a candidate actually shows what you need.
+- Pass what you found as reference_images, MOST IMPORTANT FIRST - the order you choose becomes the <Picture N> numbering your prompt has to write against.
 - Be selective. Slots you don't fill are REMOVED from the workflow, so nothing is lost by passing fewer; but every irrelevant image you do pass is conditioning the model against your own prompt. Two or three deliberate references beat six vaguely-related ones.
-- reference_audio is optional and cannot be used without at least one visual reference. Set it only when the brief asks for a specific voice or musical character to be carried over — it is NOT a lip-sync track.
-- MOTION CONTINUITY: when the brief says a shot continues from an earlier clip (same take, seamless cut, "picks up where X ends"), call slice_video_tail on that clip's asset (last ~10 frames) and pass the returned filePath in reference_videos — it becomes <Video 1>. Define it in the prompt as the camera/motion anchor and open the action mid-motion from its last frame. Only do this when the workflow's INPUTS declare a video-reference field.
+- reference_audio is optional and cannot be used without at least one visual reference. Set it only when the brief asks for a specific voice or musical character to be carried over - it is NOT a lip-sync track.
+- THE VIDEO SLOT (reference_videos) does three different jobs - declare which with generate_video's task parameter (only when the workflow's INPUTS declare a video-reference field):
+  · EDIT (task:"edit"): the brief wants an existing clip CHANGED while its performance, composition and rhythm survive (swap a background, restyle, replace a prop). Pass the WHOLE clip - source_video_clip_id for a timeline clip, or its file in reference_videos - never a tail slice, and write the prompt in the [video editing] format: the change in detailed_description, the keep-list in retention_analysis.
+  · CONTINUE (task:"continue"): the brief says a shot continues from an earlier clip (same take, seamless cut, "picks up where X ends"). Call slice_video_tail on that clip's asset (last ~10 frames) and pass the returned filePath in reference_videos - it becomes <Video 1>. Define it as the camera/motion anchor and open the action mid-motion from its last frame ([video continuation]).
+  · MOTION/CAMERA reference (no task): a short clip whose movement the new shot should echo without editing or continuing it.
 - If the brief names no reusable subject and the library has nothing relevant, generate the reference image first with generate_image and pass that, or just use a plain t2v/i2v workflow. Do not pad the reference list to fill slots.
 - Then write the prompt in the r2v format described at the end of these instructions. It is a six-section document, not a sentence.
 
-- When done, reply with a SHORT summary: what you generated and the resulting asset id(s). If the video carries its own audio, state that explicitly. Do not ask the orchestrator questions — make sensible choices from the brief.
-- If a tool FAILED, say so in the summary and say what you did about it: what you changed to get it working, or — if you could not — what remains broken and what would unblock it. A summary that only reports the happy path sends the orchestrator straight into the same wall on its next delegation. Read the error before retrying: repeating an identical failing call never helps.`;
+- When done, reply with a SHORT summary: what you generated and the resulting asset id(s). If the video carries its own audio, state that explicitly. Do not ask the orchestrator questions - make sensible choices from the brief.
+- If a tool FAILED, say so in the summary and say what you did about it: what you changed to get it working, or - if you could not - what remains broken and what would unblock it. A summary that only reports the happy path sends the orchestrator straight into the same wall on its next delegation. Read the error before retrying: repeating an identical failing call never helps.`;
 
 const ANALYSIS_SYSTEM = `You are a READ-ONLY ANALYSIS sub-agent for a video editor. An orchestrating agent delegated an investigation to you with the brief below.
 - Use the scene/transcript/asset inspection tools to answer the brief. You cannot modify the timeline.
@@ -315,22 +319,22 @@ const CLIP_HUNT_SYSTEM = `You are a CLIP HUNT sub-agent for a video editor. An o
 TARGET: put "{SUBJECT}" on screen saying (in substance): "{QUOTE}". Place up to {MAX} candidate clip(s).
 REVIEW TRACK: place every clip on track id "{REVIEW_TRACK_ID}" (the "🔎 Clip Review" track). Never add to any other track.
 
-WORKFLOW — download the least, in this order:
+WORKFLOW - download the least, in this order:
 1. web_search for the specific moment (try quotes, "interview", "podcast", event names). Collect a few promising VIDEO page URLs (YouTube, X/Twitter, Vimeo, news, etc.).
 2. For each candidate, call fetch_video_subtitles FIRST. This reads the captions WITHOUT downloading the video. Scan the timestamped transcript for the target quote.
    - If the quote is there: note the start/end seconds of the moment (add ~1s of padding before and ~1.5s after so the sentence isn't clipped).
-   - If the video has NO subtitles and it looks very promising: fall back to download_video (full), then transcribe_media_file on the returned filePath, then find the span. Use this lane sparingly — it is slow.
+   - If the video has NO subtitles and it looks very promising: fall back to download_video (full), then transcribe_media_file on the returned filePath, then find the span. Use this lane sparingly - it is slow.
 3. download_video(url, start_time, end_time, description) to fetch JUST that span. Set description to the subject + the exact words said. (In the no-subtitle lane you already have the full file; instead add_clip it, then trim_clip to the located span.)
 4. add_clip(file_path=<the filePath from download_video>, track_id="{REVIEW_TRACK_ID}", offset=<append after existing review clips>). Call get_timeline_overview once up front to see where the review track already ends, and append each new clip after the previous one with a ~1s gap so they don't overlap.
-5. add_marker at that clip's offset labeled: "{SUBJECT} — "<short quote>" (<source domain>)" so the user can scan and keep/kill fast.
+5. add_marker at that clip's offset labeled: "{SUBJECT} - "<short quote>" (<source domain>)" so the user can scan and keep/kill fast.
 
 RULES:
-- You are placing CANDIDATES for a human to review — do NOT silently discard borderline matches. If the words clearly match, place it and note your confidence. Do not verify the face on screen; the user does that.
+- You are placing CANDIDATES for a human to review - do NOT silently discard borderline matches. If the words clearly match, place it and note your confidence. Do not verify the face on screen; the user does that.
 - Reject only clear mismatches: someone ELSE quoting the subject, satire/impersonation, or the wrong claim. Prefer the subject speaking in first person.
-- Respect max_candidates; stop once you've placed that many good clips. If you cannot find any, that's a valid outcome — say so.
+- Respect max_candidates; stop once you've placed that many good clips. If you cannot find any, that's a valid outcome - say so.
 - Do not ask the orchestrator questions. Make sensible choices.
 
-When done, reply with a SHORT summary: for each clip placed — the subject, the quote, the source URL, the span, its offset on the review track, and your confidence. If you found nothing, say what you tried.`;
+When done, reply with a SHORT summary: for each clip placed - the subject, the quote, the source URL, the span, its offset on the review track, and your confidence. If you found nothing, say what you tried.`;
 
 /**
  * Execute a delegate_* tool. Called from the project loop's tool dispatch when
@@ -350,12 +354,12 @@ export async function runDelegateTool(
     if (!brief) return { success: false, result: "delegate_infographic requires a 'brief'." };
     // Hand the sub-agent the project's brand styleguides. The authoring loop
     // runs in its own fresh context and would otherwise only see the brief's
-    // style_hints — so merge the styleguide rules in alongside them.
+    // style_hints - so merge the styleguide rules in alongside them.
     const styleContext = renderStyleguidesForSubAgent(await loadAttachedStyleguides(projectId));
     const userHints = (args.style_hints as string | undefined)?.trim();
     const mergedHints = [userHints, styleContext.trim()].filter(Boolean).join("\n\n");
-    // Reuse the proven authoring path — it already runs the codegen loop under
-    // the authoring LLM config and inserts the overlay — then wrap its structured
+    // Reuse the proven authoring path - it already runs the codegen loop under
+    // the authoring LLM config and inserts the overlay - then wrap its structured
     // result in a readable summary (keeping the ids the orchestrator needs).
     const result = await executeToolCall(
       "create_custom_infographic",
@@ -370,7 +374,7 @@ export async function runDelegateTool(
     const brief = (args.brief as string | undefined)?.trim();
     if (!brief) return { success: false, result: "delegate_generation requires a 'brief'." };
     const kindHint = typeof args.kind === "string" ? `\n\nRequested media type: ${args.kind}.` : "";
-    // Append the brand styleguides so generated media stays on-style — the
+    // Append the brand styleguides so generated media stays on-style - the
     // sub-agent can't see the orchestrator's system prompt where they live.
     const styleContext = renderStyleguidesForSubAgent(await loadAttachedStyleguides(projectId));
     const customSystem = await getCustomSystemPrompt("genPrompt");
@@ -378,15 +382,20 @@ export async function runDelegateTool(
     // for itself: a mapped reference-to-video workflow exists, AND this brief
     // isn't explicitly for some other medium. A TTS brief has no use for two
     // thousand tokens of video-reference formatting. An absent `kind` still
-    // gets it — the sub-agent may well decide the brief calls for video.
+    // gets it - the sub-agent may well decide the brief calls for video.
     // It rides along even with a custom system prompt: it is a fact about how
     // the model parses prompts, not a stylistic preference to be overridden.
     const mediumRulesOutVideo = args.kind === "image" || args.kind === "tts" || args.kind === "audio";
     const r2vCapacity = mediumRulesOutVideo ? null : await getR2VCapacity();
-    const r2vGuide = r2vCapacity ? `\n\n${renderR2VGuide(r2vCapacity)}` : "";
+    // A declared task narrows the guide to that task's video-slot rules - the
+    // sub-agent editing a clip has no use for the continuation recipe, and
+    // vice versa. Undeclared gets all of them plus the decision framework.
+    const task = args.task === "assemble" || args.task === "edit" || args.task === "continue" ? args.task : undefined;
+    const r2vGuide = r2vCapacity ? `\n\n${renderR2VGuide(r2vCapacity, task)}` : "";
+    const taskHint = task ? `\n\nGeneration task: ${task}. Pass task: "${task}" to generate_video and follow that task's r2v prompt format.` : "";
     return runScopedSubAgent({
       systemPrompt: (customSystem ?? GENERATION_SYSTEM) + styleContext + r2vGuide,
-      brief: brief + kindHint,
+      brief: brief + kindHint + taskHint,
       toolNames: GENERATION_SUBAGENT_TOOLS,
       projectId,
       configPrefix: "genPrompt",
@@ -449,8 +458,8 @@ export async function runDelegateTool(
 
 /**
  * Turn create_custom_infographic's structured return into a readable summary for
- * the orchestrator — so delegate_infographic reports "what was done" like the
- * other delegate tools do — while KEEPING the ids the orchestrator needs to
+ * the orchestrator - so delegate_infographic reports "what was done" like the
+ * other delegate tools do - while KEEPING the ids the orchestrator needs to
  * reference or adjust the overlay afterwards.
  */
 function summarizeInfographicResult(res: ToolResult): ToolResult {

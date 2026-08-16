@@ -52,7 +52,7 @@ export class ComfyUIVideoPlugin implements VideoGeneratorPlugin {
     const wantsEmbeddedAudio = !!params.withAudio && !hasAudio;
 
     // A caller that passes references is asking for reference-to-video, full
-    // stop — there is no other workflow type that can honour a set of them.
+    // stop - there is no other workflow type that can honour a set of them.
     // start_frame folds in as the FIRST reference when no explicit list is
     // given, so an agent that reached for the familiar parameter still gets a
     // sensible <Picture 1> rather than an error.
@@ -69,11 +69,27 @@ export class ComfyUIVideoPlugin implements VideoGeneratorPlugin {
     // Note this deliberately reads the SUPPLIED audio, not the filtered list:
     // a caller who passed only a voice reference is still asking for r2v, and
     // must not be silently rerouted to t2v because we dropped it.
-    const wantsReferences = !!params.referenceImages?.length || suppliedAudio.length > 0 || referenceVideos.length > 0;
+    // A declared task is likewise an r2v request even before its inputs are
+    // validated - routing it anywhere else would silently change the job.
+    const task = params.task;
+    const wantsReferences = !!params.referenceImages?.length || suppliedAudio.length > 0 || referenceVideos.length > 0 || !!task;
+
+    // Edit and continue are meaningless without the video they act on. Failing
+    // here names the parameter to fix; falling through would render a fresh
+    // assembly and quietly discard the user's actual intent.
+    if ((task === "edit" || task === "continue") && referenceVideos.length === 0) {
+      return {
+        success: false,
+        error:
+          task === "edit"
+            ? `task:"edit" needs the video being edited. Pass source_video_clip_id (a timeline clip) or the clip's file in reference_videos, then describe the change with the [video editing] prompt format.`
+            : `task:"continue" needs the ending to continue from. Call slice_video_tail on the previous clip and pass the returned filePath in reference_videos, then use the [video continuation] prompt format.`,
+      };
+    }
 
     // FFLF takes precedence when both ends are provided. If the caller asks
     // for FFLF (via run_fflf_workflow) but no fflf workflow is configured,
-    // fall back to i2v with a warning rather than failing — the start frame
+    // fall back to i2v with a warning rather than failing - the start frame
     // is still useful, the end frame just won't be honored.
     const preferredType = wantsReferences
       ? "r2v"
@@ -90,7 +106,7 @@ export class ComfyUIVideoPlugin implements VideoGeneratorPlugin {
       console.warn(`[comfyui-video] No fflf workflow configured; falling back to i2v (end frame will be ignored)`);
       workflow = await resolveWorkflow("comfyui", "i2v", params.workflowId);
     }
-    // No VA workflow configured — degrade to the silent equivalent, but say so
+    // No VA workflow configured - degrade to the silent equivalent, but say so
     // loudly in the returned error path's stead: the caller asked for a clip
     // with its own soundtrack and is about to get a silent one, which it would
     // otherwise discover only by watching the result.
@@ -98,12 +114,12 @@ export class ComfyUIVideoPlugin implements VideoGeneratorPlugin {
       const fallback = hasSource ? "i2v" : "t2v";
       workflow = await resolveWorkflow("comfyui", fallback, params.workflowId);
       if (workflow) {
-        console.warn(`[comfyui-video] No ${preferredType} workflow configured; falling back to ${fallback} — the result will be SILENT.`);
+        console.warn(`[comfyui-video] No ${preferredType} workflow configured; falling back to ${fallback} - the result will be SILENT.`);
       }
     }
 
     // Falling back from r2v would quietly drop every reference past the first,
-    // which is a materially different shot rather than a degraded one — so this
+    // which is a materially different shot rather than a degraded one - so this
     // one fails loudly instead of degrading like the cases above.
     if (!workflow && preferredType === "r2v") {
       return {
@@ -126,7 +142,7 @@ export class ComfyUIVideoPlugin implements VideoGeneratorPlugin {
     //
     // These are type-level guesses: "an ia2v workflow must need audio". A
     // confirmed input map states the truth per field, and it is frequently
-    // NARROWER — MiniMax H3 reference-to-video is typed ia2v but its audio slot
+    // NARROWER - MiniMax H3 reference-to-video is typed ia2v but its audio slot
     // is genuinely optional (lip-sync only). Deferring to the map for any role
     // it declares is what makes "only set it when I ask" actually work; without
     // this, the check below would reject every call that correctly omitted it.
@@ -156,14 +172,14 @@ export class ComfyUIVideoPlugin implements VideoGeneratorPlugin {
         success: false,
         error:
           `Workflow "${workflow.name}" is type r2v and needs at least one visual reference. ` +
-          `Provide reference_images (an array of image paths — pick the assets relevant to this shot), reference_videos, or start_frame. ` +
+          `Provide reference_images (an array of image paths - pick the assets relevant to this shot), reference_videos, or start_frame. ` +
           `Reference audio alone is not enough: the model has nothing to look at.`,
       };
     }
     if (wfType === "r2v" && !hasVisualReference && referenceAudio.length > 0) {
       return {
         success: false,
-        error: `reference_audio was supplied without any reference_images or reference_videos. MiniMax-style reference-to-video cannot run on audio alone — add at least one visual reference.`,
+        error: `reference_audio was supplied without any reference_images or reference_videos. MiniMax-style reference-to-video cannot run on audio alone - add at least one visual reference.`,
       };
     }
     if (wfType === "ia2v" && !params.sourceAudio && !mapDeclares("audio")) {
@@ -194,14 +210,14 @@ export class ComfyUIVideoPlugin implements VideoGeneratorPlugin {
       workflowInputs: params.workflowInputs,
     }, workflow);
 
-    // Always carry the workflow identity, even on failure — the chat UI uses it
+    // Always carry the workflow identity, even on failure - the chat UI uses it
     // to offer a re-map when the failure is a mapping problem.
     const metadata: Record<string, unknown> = {
       workflowId: workflow.id,
       workflowName: workflow.name,
       workflowType: wfType,
       // Read by generate_video to tell the agent, in the tool result, that this
-      // clip already has sound — the moment it would otherwise decide to build
+      // clip already has sound - the moment it would otherwise decide to build
       // a separate audio track for it.
       embeddedAudio: producesEmbeddedAudio(wfType),
       // Told back to the agent so it learns the rule rather than silently
@@ -214,6 +230,7 @@ export class ComfyUIVideoPlugin implements VideoGeneratorPlugin {
               `Either give the character a <d> line, or leave reference_audio out of a wordless shot.`,
           }
         : {}),
+      ...(taskTagNote(task, params.prompt) ? { taskTagMismatch: taskTagNote(task, params.prompt) } : {}),
       ...(result.executedWorkflow ? { executedWorkflow: result.executedWorkflow } : {}),
     };
 
@@ -226,8 +243,30 @@ export class ComfyUIVideoPlugin implements VideoGeneratorPlugin {
 }
 
 /**
+ * A warning when the declared task and the prompt's task tag disagree - the
+ * tag, not the parameter, is what actually switches the model into a mode, so
+ * a mismatch means the render probably ignored the caller's intent. Reported
+ * as metadata (like droppedVoiceReference) rather than failing the call: the
+ * generation may still be usable, and the note teaches the fix for the retry.
+ */
+export function taskTagNote(task: "assemble" | "edit" | "continue" | undefined, prompt: string): string | undefined {
+  if (!task) return undefined;
+  const text = (prompt || "").toLowerCase();
+  const ok =
+    task === "edit" ? text.includes("[video editing")
+    : task === "continue" ? text.includes("[video continuation")
+    : text.includes("[reference generation") || text.includes("[keyframe completion");
+  if (ok) return undefined;
+  const tag = task === "edit" ? "[video editing]" : task === "continue" ? "[video continuation]" : "[reference generation]";
+  return (
+    `task:"${task}" was requested but the prompt's summary section does not open with the matching ${tag} task tag. ` +
+    `The tag is what switches the model into that mode - if the result ignored your intent, regenerate with the summary opening on ${tag}.`
+  );
+}
+
+/**
  * True when the prompt binds an audio reference to a SPEAKER but never gives
- * that speaker a line — the combination that makes these clips babble.
+ * that speaker a line - the combination that makes these clips babble.
  *
  * WHY THIS IS ENFORCED IN CODE. A voice reference is standing permission to
  * produce vocal noise. Given a bound voice, a visible mouth and no `<d>` block
@@ -237,7 +276,7 @@ export class ComfyUIVideoPlugin implements VideoGeneratorPlugin {
  * lives in a different part of the request, so no amount of prompt guidance
  * reliably catches the pair.
  *
- * Deliberately conservative. An audio reference is NOT always a voice — it can
+ * Deliberately conservative. An audio reference is NOT always a voice - it can
  * carry a musical style or an ambience, and those are perfectly legitimate in a
  * wordless clip. So this only fires when the prompt itself says the audio is a
  * voice (a speaker id, or "voice"/"vocal" near an <Audio N> label) AND there is
@@ -261,7 +300,7 @@ export function dropsUnusedVoiceReference(prompt: string, referenceAudio: string
 
 /**
  * Re-encode the downloaded video without its final `trimEndFrames` frames.
- * Returns the original filename if trimming is disabled or fails — we never
+ * Returns the original filename if trimming is disabled or fails - we never
  * want a trim failure to throw away an otherwise-successful generation.
  */
 async function applyTrimEndFrames(filename: string, trimEndFrames: number): Promise<string> {
@@ -279,7 +318,7 @@ async function applyTrimEndFrames(filename: string, trimEndFrames: number): Prom
     return filename;
   }
 
-  // Trim succeeded — delete the original so we don't accumulate orphaned files
+  // Trim succeeded - delete the original so we don't accumulate orphaned files
   // in the uploads dir. A failure here is benign (the new file is what we
   // return), but log it so the leak is visible if it ever happens.
   try { unlinkSync(inputPath); } catch (err) {

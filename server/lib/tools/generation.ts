@@ -2,7 +2,7 @@ import type { ToolHandler } from "../types";
 import { pluginRegistry } from "../plugins/registry";
 import { db, schema } from "../../db/client";
 import { eq } from "drizzle-orm";
-import { getFilePath, getMediaInfo, runFFmpeg, extractTailFrames } from "../video";
+import { getFilePath, getMediaInfo, runFFmpeg, extractTailFrames, trimVideo } from "../video";
 import { extractFrameAtTime } from "../sceneDetection";
 import { resolve } from "path";
 import { getUploadsDir } from "../config";
@@ -18,7 +18,7 @@ function getFrameCacheDir(): string {
 
 /**
  * Extract a [start, end) audio segment to a temp WAV. Used when an LLM passes
- * `source_audio_clip_id` for a *trimmed* clip — without this, generate_video
+ * `source_audio_clip_id` for a *trimmed* clip - without this, generate_video
  * would hand ComfyUI's IA2V loader the original full audio file, which always
  * reads `audio_duration` seconds from the *start* of that file. Result: every
  * segment of a music video gets animated to the opening of the song.
@@ -113,7 +113,7 @@ async function trackAsset(
 /**
  * Patterns that mean "this generation failed because the workflow's inputs are
  * wrong, not because the request was". These are the errors a mapping session
- * can actually fix, so only these get the re-map affordance — offering it on a
+ * can actually fix, so only these get the re-map affordance - offering it on a
  * CUDA OOM or a dead server would just be noise.
  */
 const MAPPING_FAILURE_PATTERNS = [
@@ -166,7 +166,7 @@ function resolveMediaPath(raw: string): string {
 /**
  * Normalize a reference-list argument. Models pass a bare string as readily as
  * an array when a shot needs one reference, and some tool-call serializers hand
- * back a JSON-encoded array — accepting all three here means a mis-shaped
+ * back a JSON-encoded array - accepting all three here means a mis-shaped
  * argument costs a coercion instead of a silently reference-free render.
  */
 function resolveMediaList(raw: unknown): string[] {
@@ -196,13 +196,55 @@ export const generationTools: Record<string, ToolHandler> = {
     const plugin = pluginRegistry.getVideoGenerator();
     if (!plugin) return { success: false, result: "No video generation plugin configured" };
 
-    // Reference sets for r2v. Order is preserved end to end — it is what the
+    // Reference sets for r2v. Order is preserved end to end - it is what the
     // prompt's <Picture 1> / <Audio 1> / <Video 1> tags refer to.
     const referenceImages = resolveMediaList(args.reference_images);
     const referenceAudio = resolveMediaList(args.reference_audio);
     const referenceVideos = resolveMediaList(args.reference_videos);
 
-    // Resolve start_frame path — handle upload URLs, relative paths, and absolute paths
+    // R2V task intent. "edit" takes the whole source clip as <Video 1>, and
+    // source_video_clip_id resolves a timeline clip into that slot (trim-aware,
+    // like the audio path below) so the agent isn't left hunting for the
+    // underlying file or re-cutting the segment itself.
+    let task = args.task === "assemble" || args.task === "edit" || args.task === "continue"
+      ? (args.task as "assemble" | "edit" | "continue")
+      : undefined;
+    if (args.source_video_clip_id) {
+      const [srcClip] = await db.select().from(schema.clips).where(eq(schema.clips.id, args.source_video_clip_id as string));
+      if (!srcClip) return { success: false, result: `Clip ${args.source_video_clip_id} not found` };
+      const srcPath = getFilePath(srcClip.filePath);
+      if (!existsSync(srcPath)) {
+        return { success: false, result: `Clip ${args.source_video_clip_id}'s video file is missing on disk (${srcPath}).` };
+      }
+      const info = await getMediaInfo(srcPath);
+      const trimStart = srcClip.trimStart ?? 0;
+      const trimEnd = srcClip.trimEnd ?? info.duration;
+      const segDur = Math.max(0, trimEnd - trimStart);
+      // The model's ceiling is ~15s. An over-long edit source fails only after
+      // the whole upload+render round-trip - refuse up front with the fix.
+      if (segDur > 16) {
+        return {
+          success: false,
+          result:
+            `Clip ${args.source_video_clip_id} is ${segDur.toFixed(1)}s - too long for an r2v edit source (the model handles up to ~15s). ` +
+            `split_clip it and edit the segments separately, or trim it first.`,
+        };
+      }
+      const isTrimmed = trimStart > 0.01 || (info.duration - trimEnd) > 0.01;
+      let editSource = srcPath;
+      if (isTrimmed && segDur > 0) {
+        const segName = `editsrc_${newId()}.mp4`;
+        const segPath = resolve(getUploadsDir(), segName);
+        const cut = await trimVideo(srcPath, segPath, trimStart, trimEnd);
+        if (!cut.success) return { success: false, result: `Failed to extract the clip's trimmed segment: ${cut.error}` };
+        editSource = segPath;
+      }
+      // The edit source is <Video 1>; any other video reference follows it.
+      if (!referenceVideos.includes(editSource)) referenceVideos.unshift(editSource);
+      if (!task) task = "edit";
+    }
+
+    // Resolve start_frame path - handle upload URLs, relative paths, and absolute paths
     let startFrame = args.start_frame as string | undefined;
     if (startFrame) {
       // Strip /api/uploads/ prefix if it's a chat attachment URL
@@ -212,7 +254,7 @@ export const generationTools: Record<string, ToolHandler> = {
 
     // end_frame gets the identical treatment. It previously reached the plugin
     // raw, so a bare filename (exactly what generate_image returns) resolved
-    // against the process CWD and blew up on read — which only ever surfaced if
+    // against the process CWD and blew up on read - which only ever surfaced if
     // the model guessed the parameter existed at all, since it wasn't declared.
     let endFrameArg = args.end_frame as string | undefined;
     if (endFrameArg) {
@@ -220,7 +262,7 @@ export const generationTools: Record<string, ToolHandler> = {
       else if (!endFrameArg.startsWith("/")) endFrameArg = getFilePath(endFrameArg);
     }
 
-    // If source_clip_id provided, extract last frame for I2V — respecting the
+    // If source_clip_id provided, extract last frame for I2V - respecting the
     // clip's trim window. A split video clip's "last frame" is at trimEnd, NOT
     // at the source file's end; using info.duration here would give every split
     // segment of the same source the same final frame.
@@ -247,7 +289,7 @@ export const generationTools: Record<string, ToolHandler> = {
       else if (!sourceAudio.startsWith("/")) sourceAudio = getFilePath(sourceAudio);
     }
 
-    // If source_audio_clip_id provided, resolve to the audio file — extracting
+    // If source_audio_clip_id provided, resolve to the audio file - extracting
     // the trimmed segment when the clip is a slice of a longer source. Without
     // this, every IA2V call against split segments of the same song would
     // animate to the opening of the file (ComfyUI's audio loader reads
@@ -272,7 +314,7 @@ export const generationTools: Record<string, ToolHandler> = {
     }
 
     // For IA2V (image+audio→video), ComfyUI does NOT auto-derive video length from audio.
-    // The caller MUST specify `audio_duration` (seconds) — the workflow's audio loader uses
+    // The caller MUST specify `audio_duration` (seconds) - the workflow's audio loader uses
     // this to clip the audio, and downstream nodes derive the frame count from it.
     // When source_audio_clip_id resolved to a trimmed segment, default to that segment's length.
     let audioDuration = args.audio_duration as number | undefined;
@@ -287,7 +329,7 @@ export const generationTools: Record<string, ToolHandler> = {
         } catch { /* ignore probe failure */ }
         return {
           success: false,
-          result: `generate_video (IA2V) requires the 'audio_duration' parameter (in seconds) — ComfyUI will not automatically match the video length to the source audio, so you must specify the audio duration explicitly and the workflow will derive the frame count from it.${suggestion}`,
+          result: `generate_video (IA2V) requires the 'audio_duration' parameter (in seconds) - ComfyUI will not automatically match the video length to the source audio, so you must specify the audio duration explicitly and the workflow will derive the frame count from it.${suggestion}`,
         };
       }
     }
@@ -308,6 +350,7 @@ export const generationTools: Record<string, ToolHandler> = {
       referenceImages,
       referenceAudio,
       referenceVideos,
+      task,
       seed: args.seed as number | undefined,
       workflowId: args.workflow_id as string | undefined,
       workflowInputs: args.workflow_inputs as Record<string, unknown> | undefined,
@@ -328,18 +371,20 @@ export const generationTools: Record<string, ToolHandler> = {
           audio_duration: audioDuration,
           workflow_type: result.metadata?.workflowType,
           embedded_audio: result.metadata?.embeddedAudio || undefined,
-          // Stored so a regenerate reproduces the same reference set — without
+          // Stored so a regenerate reproduces the same reference set - without
           // it, re-running an r2v asset would fall back to a bare t2v prompt.
           ...(referenceImages.length ? { reference_images: referenceImages } : {}),
           ...(referenceAudio.length ? { reference_audio: referenceAudio } : {}),
           ...(referenceVideos.length ? { reference_videos: referenceVideos } : {}),
+          ...(task ? { task } : {}),
+          ...(args.source_video_clip_id ? { source_video_clip_id: args.source_video_clip_id } : {}),
         },
         executedWorkflow: result.metadata?.executedWorkflow as Record<string, unknown> | undefined,
       });
 
       // Say it at the moment it matters. The agent decides whether to build an
       // audio track right after this call returns, and a *va clip already has
-      // one — reporting it here is far more reliable than hoping the system
+      // one - reporting it here is far more reliable than hoping the system
       // prompt's workflow list was still salient.
       const embeddedAudio = !!result.metadata?.embeddedAudio;
       const requestedAudio = !!args.with_audio;
@@ -351,7 +396,7 @@ export const generationTools: Record<string, ToolHandler> = {
           ...(embeddedAudio
             ? {
                 embeddedAudio: true,
-                note: "This clip ALREADY CONTAINS a synchronized audio track produced by the video model. Do not generate speech or music for it and do not add a separate audio track — place the video clip alone.",
+                note: "This clip ALREADY CONTAINS a synchronized audio track produced by the video model. Do not generate speech or music for it and do not add a separate audio track - place the video clip alone.",
               }
             : requestedAudio
               ? {
@@ -363,6 +408,9 @@ export const generationTools: Record<string, ToolHandler> = {
           // than competing with it for the single `note` slot.
           ...(result.metadata?.droppedVoiceReference
             ? { droppedVoiceReference: result.metadata.droppedVoiceReference }
+            : {}),
+          ...(result.metadata?.taskTagMismatch
+            ? { taskTagMismatch: result.metadata.taskTagMismatch }
             : {}),
         },
       };
@@ -514,7 +562,7 @@ export const generationTools: Record<string, ToolHandler> = {
       frames: args.frames as number | undefined,
       fps: args.fps as number | undefined,
       // Without these, this tool could neither target a specific fflf workflow
-      // nor reach a mapped workflow's declared fields — so the one tool that
+      // nor reach a mapped workflow's declared fields - so the one tool that
       // does expose end_frame was also the one that ignored the map.
       workflowId: args.workflow_id as string | undefined,
       workflowInputs: args.workflow_inputs as Record<string, unknown> | undefined,
@@ -566,10 +614,10 @@ export const generationTools: Record<string, ToolHandler> = {
   slice_video_tail: async (args, projectId) => {
     const frames = typeof args.frames === "number" && args.frames > 0 ? Math.round(args.frames) : 10;
 
-    // Resolve the source: an asset id (what generate_video returns — the normal
+    // Resolve the source: an asset id (what generate_video returns - the normal
     // continuity flow) or a timeline clip id. For a trimmed clip the tail ends
     // at its trimEnd (absolute source timestamp, same reading as generate_video's
-    // I2V path) — the source file's real end may belong to a different segment.
+    // I2V path) - the source file's real end may belong to a different segment.
     let srcPath: string;
     let endTime: number | undefined;
     let sourceAssetIds: string[] | undefined;
@@ -580,7 +628,7 @@ export const generationTools: Record<string, ToolHandler> = {
       const [asset] = await db.select().from(schema.assets).where(eq(schema.assets.id, args.asset_id as string));
       if (!asset) return { success: false, result: `Asset ${args.asset_id} not found` };
       if (asset.type !== "video") {
-        return { success: false, result: `Asset ${args.asset_id} is type "${asset.type}" — slice_video_tail needs a video asset.` };
+        return { success: false, result: `Asset ${args.asset_id} is type "${asset.type}" - slice_video_tail needs a video asset.` };
       }
       srcPath = getFilePath(asset.filePath);
       sourceAssetIds = [asset.id];
@@ -637,11 +685,12 @@ export const generationTools: Record<string, ToolHandler> = {
         seconds: Math.round(seconds * 100) / 100,
         fps: sliced.frameRate,
         note:
-          "Pass this filePath in generate_video's reference_videos to carry this shot's motion into the next one. " +
-          "In the prompt, define it (e.g. \"<Video 1> is the final moments of the previous shot — motion and camera reference\") " +
-          "and describe the new clip as continuing exactly from its last frame: same subjects mid-motion, same camera trajectory. " +
-          "Audio was stripped — it is a visual motion reference, not a soundtrack. " +
-          "If the workflow rejects a very short reference video, re-slice with more frames (e.g. 48 ≈ 2s at 24fps).",
+          "Pass this filePath in generate_video's reference_videos with task:'continue' to carry this shot's motion into the next one. " +
+          "In the prompt, tag the summary [video continuation] and define it (e.g. \"<Video 1> is the final moments of the previous shot - motion and camera reference\"), " +
+          "then describe the new clip as continuing exactly from its last frame: same subjects mid-motion, same camera trajectory. " +
+          "Audio was stripped - it is a visual motion reference, not a soundtrack. " +
+          "If the workflow rejects a very short reference video, re-slice with more frames (e.g. 48 ≈ 2s at 24fps). " +
+          "This slice is NOT an edit source - to EDIT a clip ([video editing]) pass the whole clip via source_video_clip_id instead.",
       },
     };
   },

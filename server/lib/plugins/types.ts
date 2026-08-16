@@ -13,11 +13,11 @@ export interface VideoGenerationParams {
   height?: number;
   /** Length in FRAMES. */
   frames?: number;
-  /** Length in SECONDS — converted to frames when the workflow's map wants frames. */
+  /** Length in SECONDS - converted to frames when the workflow's map wants frames. */
   durationSeconds?: number;
   /**
    * Prefer a workflow whose model emits its own synchronized audio track
-   * (t2va/i2va). Ignored when sourceAudio is supplied — that's an ia2v request.
+   * (t2va/i2va). Ignored when sourceAudio is supplied - that's an ia2v request.
    */
   withAudio?: boolean;
   fps?: number;
@@ -27,18 +27,25 @@ export interface VideoGenerationParams {
   audioDuration?: number;
   /**
    * Ordered reference sets for a reference-to-video (r2v) workflow. Supplying
-   * any reference image routes to r2v. Order is meaningful — the model
-   * addresses them as <Picture 1>, <Audio 1> from the prompt — and slots left
+   * any reference image routes to r2v. Order is meaningful - the model
+   * addresses them as <Picture 1>, <Audio 1> from the prompt - and slots left
    * unfilled are pruned out of the graph rather than kept at export defaults.
    */
   referenceImages?: string[];
   referenceAudio?: string[];
   /**
-   * Ordered video references (<Video 1>…) for r2v. A video reference carries
-   * MOTION and camera behavior — its canonical use is a tail slice of the
-   * previous shot (slice_video_tail) so the next shot continues seamlessly.
+   * Ordered video references (<Video 1>…) for r2v. A video reference is a
+   * whole-video relationship whose job is declared by `task`: the edit source
+   * (the whole clip being modified), a continuation anchor (a tail slice of
+   * the previous shot), or a plain motion/camera reference.
    */
   referenceVideos?: string[];
+  /**
+   * Which r2v task this generation is. "edit" and "continue" require a video
+   * in referenceVideos (validated by the plugin); any task routes the call to
+   * the r2v workflow. Absent means infer from the supplied references.
+   */
+  task?: "assemble" | "edit" | "continue";
   seed?: number;
   workflowId?: string;
   cfg?: number;

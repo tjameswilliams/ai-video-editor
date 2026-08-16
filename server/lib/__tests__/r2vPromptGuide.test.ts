@@ -121,15 +121,48 @@ describe("renderR2VGuide", () => {
 
   test("omits every <Video N> rule when the workflow has no video slot", () => {
     expect(guide).not.toContain("<Video");
-    expect(guide).not.toContain("MOTION CONTINUITY");
+    expect(guide).not.toContain("[video editing]");
+    expect(guide).not.toContain("[video continuation]");
+    expect(guide).not.toContain("THREE TASKS");
   });
 
-  test("adds the motion-continuity block when the workflow has a video slot", () => {
+  test("adds the edit, continuation and task-decision blocks when the workflow has a video slot", () => {
     const withVideo = renderR2VGuide({ images: 4, audios: 1, videos: 1 });
     expect(withVideo).toContain("1 video slot");
     expect(withVideo).toContain("reference_videos[0] is <Video 1>");
-    expect(withVideo).toContain("MOTION CONTINUITY WITH A <Video N> REFERENCE");
+    expect(withVideo).toContain("THREE TASKS");
+    expect(withVideo).toContain("EDITING AN EXISTING CLIP - [video editing]");
+    expect(withVideo).toContain("source video for the target video edit");
+    expect(withVideo).toContain("CONTINUING A CLIP FROM ITS ENDING - [video continuation]");
     expect(withVideo).toContain("slice_video_tail");
+  });
+
+  test("a declared task narrows the video-slot guidance to that task", () => {
+    const cap = { images: 4, audios: 1, videos: 1 };
+    const edit = renderR2VGuide(cap, "edit");
+    // The continuation recipe ("never pass a whole clip") is the OPPOSITE of
+    // the edit rule - it must not ride along on an edit-scoped guide.
+    expect(edit).toContain("EDITING AN EXISTING CLIP - [video editing]");
+    expect(edit).not.toContain("CONTINUING A CLIP FROM ITS ENDING");
+    expect(edit).not.toContain("THREE TASKS");
+    expect(edit).toContain("open the summary section with the [video editing] task tag");
+
+    const cont = renderR2VGuide(cap, "continue");
+    expect(cont).toContain("CONTINUING A CLIP FROM ITS ENDING - [video continuation]");
+    expect(cont).not.toContain("EDITING AN EXISTING CLIP");
+
+    const assemble = renderR2VGuide(cap, "assemble");
+    expect(assemble).not.toContain("EDITING AN EXISTING CLIP");
+    expect(assemble).not.toContain("CONTINUING A CLIP FROM ITS ENDING");
+  });
+
+  test("the edit section carries the whole-clip rule and the keep-list", () => {
+    const withVideo = renderR2VGuide({ images: 4, audios: 1, videos: 1 });
+    expect(withVideo).toContain("Pass the WHOLE source clip");
+    expect(withVideo).toContain("Never tail-slice an edit source");
+    expect(withVideo).toContain("KEEP-LIST");
+    expect(withVideo).toContain("ONE EDIT PER GENERATION");
+    expect(withVideo).toContain("[video editing + audio reuse]");
   });
 
   test("teaches that unwritten silence gets filled with babble", () => {

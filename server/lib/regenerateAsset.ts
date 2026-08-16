@@ -24,7 +24,7 @@ export interface RegenerateOutcome {
 
 /**
  * The generation tools that support in-place regeneration. These are the
- * prompt/workflow-driven generators — `extract_last_frame` is deliberately
+ * prompt/workflow-driven generators - `extract_last_frame` is deliberately
  * excluded: it's a clip operation, not a prompt-driven generator, so the
  * useful path is re-running the chat tool against the source clip, not
  * regenerating the asset in place.
@@ -60,7 +60,7 @@ function toAbsolute(maybeRelative: string): string {
 function replaceFileInPlace(newAbsPath: string, destRelative: string): { ok: boolean; error?: string; size?: number } {
   if (!existsSync(newAbsPath)) return { ok: false, error: `Generated file missing: ${newAbsPath}` };
   const destAbs = toAbsolute(destRelative);
-  // Same path? Generator wrote directly over our slot — nothing to do.
+  // Same path? Generator wrote directly over our slot - nothing to do.
   if (resolve(newAbsPath) === resolve(destAbs)) {
     try { return { ok: true, size: statSync(destAbs).size }; }
     catch { return { ok: true }; }
@@ -155,7 +155,7 @@ export async function regenerateAsset(
   // overwritten bytes.
   await db.update(schema.clips).set({ updatedAt: now })
     .where(eq(schema.clips.filePath, asset.filePath));
-  // Image overlays store filePath inside the JSON `properties` blob — match
+  // Image overlays store filePath inside the JSON `properties` blob - match
   // with a LIKE on the serialized JSON. False positives are harmless (we
   // just bump updatedAt; nothing semantic changes).
   await db.update(schema.overlays).set({ updatedAt: now })
@@ -203,6 +203,11 @@ function readString(params: Record<string, unknown>, key: string): string | unde
   const v = params[key];
   return typeof v === "string" ? v : undefined;
 }
+/** The stored r2v task, if it is one of the values the plugin understands. */
+function readTask(params: Record<string, unknown>): "assemble" | "edit" | "continue" | undefined {
+  const v = params.task;
+  return v === "assemble" || v === "edit" || v === "continue" ? v : undefined;
+}
 /** Reference sets are stored as arrays of already-resolved absolute paths. */
 function readStringList(params: Record<string, unknown>, key: string): string[] | undefined {
   const v = params[key];
@@ -228,10 +233,11 @@ async function runVideo({ prompt, negativePrompt, seed, workflowId, params }: Di
     endFrame: readString(params, "end_frame"),
     sourceAudio: readString(params, "source_audio"),
     // Without these a reroll of an r2v asset would lose every reference and
-    // route to plain t2v — same prompt, entirely different shot.
+    // route to plain t2v - same prompt, entirely different shot.
     referenceImages: readStringList(params, "reference_images"),
     referenceAudio: readStringList(params, "reference_audio"),
     referenceVideos: readStringList(params, "reference_videos"),
+    task: readTask(params),
     cfg: readNumber(params, "cfg"),
   });
 }

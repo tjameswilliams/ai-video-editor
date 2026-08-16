@@ -125,7 +125,7 @@ describe("normalizeList", () => {
   });
 });
 
-describe("validateInputMap — reference slots", () => {
+describe("validateInputMap - reference slots", () => {
   test("accepts the H3 graph's group as mapped", () => {
     const { issues, validFields } = validateInputMap(R2V_MAP, H3_R2V);
     expect(issues.filter((i) => i.severity === "error")).toEqual([]);
@@ -152,7 +152,7 @@ describe("validateInputMap — reference slots", () => {
 
   test("rejects slots listed out of their group's numeric order", () => {
     // The graph is 0-indexed and the prompt is 1-indexed, which is fine while
-    // the two agree — the model numbers by connection order, so slot 0 is
+    // the two agree - the model numbers by connection order, so slot 0 is
     // <Picture 1>. But nothing else enforces that the ARRAY order matches the
     // group order, and a mis-ordered list points every prompt reference at the
     // wrong image while producing a perfectly valid graph.
@@ -213,7 +213,7 @@ describe("validateInputMap — reference slots", () => {
   });
 });
 
-describe("resolveFieldValues — reference lists", () => {
+describe("resolveFieldValues - reference lists", () => {
   test("routes the named referenceImagePaths param onto the role", () => {
     const { values } = resolveFieldValues(
       R2V_MAP,
@@ -222,7 +222,7 @@ describe("resolveFieldValues — reference lists", () => {
       24,
     );
     expect(values.reference_images).toEqual(["/a.png", "/b.png"]);
-    // Resolved to [] rather than omitted — see the stripping test below.
+    // Resolved to [] rather than omitted - see the stripping test below.
     expect(values.reference_audio).toEqual([]);
   });
 
@@ -248,7 +248,7 @@ describe("resolveFieldValues — reference lists", () => {
   });
 });
 
-describe("applyInputMap — filling and pruning a reference group", () => {
+describe("applyInputMap - filling and pruning a reference group", () => {
   test("fills the supplied references in order and prunes the rest", async () => {
     const wf = JSON.parse(H3_R2V);
     const { slotPlans } = await applyInputMap(
@@ -261,7 +261,7 @@ describe("applyInputMap — filling and pruning a reference group", () => {
     expect(wf["137"].inputs.image).toBe("up-face.png");
     expect(wf["139"].inputs.image).toBe("up-set.png");
 
-    // The unused half of the group is gone — both the group keys and the
+    // The unused half of the group is gone - both the group keys and the
     // loaders that would otherwise still be validated against ComfyUI's
     // input dir.
     expect(wf["136"].inputs["ref_images.ref_image_2"]).toBeUndefined();
@@ -276,7 +276,7 @@ describe("applyInputMap — filling and pruning a reference group", () => {
   });
 
   test("reports the 0-indexed slot against the 1-indexed prompt tag", async () => {
-    // The offset is correct — slot 0 is <Picture 1> — but it is worth being
+    // The offset is correct - slot 0 is <Picture 1> - but it is worth being
     // able to SEE that, rather than inferring it when a prompt describes the
     // wrong reference.
     const wf = JSON.parse(H3_R2V);
@@ -298,7 +298,7 @@ describe("applyInputMap — filling and pruning a reference group", () => {
 
   test("keeps slot 0's loader when it also drives the resolution chain", async () => {
     const wf = JSON.parse(H3_R2V);
-    // Nothing supplied for the group at all — the extreme case for pruning.
+    // Nothing supplied for the group at all - the extreme case for pruning.
     const { slotPlans } = await applyInputMap(
       wf, { version: 1, fields: [refImages] }, { reference_images: [] }, uploader,
     );
@@ -370,7 +370,7 @@ describe("applyInputMap — filling and pruning a reference group", () => {
   });
 });
 
-describe("diffWorkflow — removals", () => {
+describe("diffWorkflow - removals", () => {
   test("reports pruned group keys and deleted loader nodes", async () => {
     const before = JSON.parse(H3_R2V);
     const after = JSON.parse(H3_R2V);
@@ -388,7 +388,7 @@ describe("diffWorkflow — removals", () => {
   });
 });
 
-describe("analyzeWorkflow — typing an uploaded r2v graph", () => {
+describe("analyzeWorkflow - typing an uploaded r2v graph", () => {
   test("detects the reference group and does not mistake it for fflf", () => {
     const analysis = analyzeWorkflow(H3_R2V);
     // Four LoadImage nodes feeding one generator used to satisfy the fflf rule
@@ -452,7 +452,7 @@ describe("prepareWorkflow end to end", () => {
     mapStatus: "confirmed",
     inputMap: JSON.stringify(R2V_MAP),
     // The heuristics claim 137 as the image node and 147 as both the audio and
-    // the voice node — exactly the nodes the reference group owns.
+    // the voice node - exactly the nodes the reference group owns.
     imageInputNodeId: "137",
     audioInputNodeId: "147",
     voiceInputNodeId: "147",
@@ -523,7 +523,7 @@ describe("agent-facing surface", () => {
       }],
     };
     const issues = checkTypeExpectations(single, "r2v");
-    expect(issues.some((i) => /only one reference can be passed/.test(i.message))).toBe(true);
+    expect(issues.some((i) => i.severity === "error" && /not image_path_list/.test(i.message))).toBe(true);
   });
 
   test("flags reference audio marked Always", () => {
