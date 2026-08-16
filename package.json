@@ -1,6 +1,6 @@
 {
   "name": "ai-video-editor",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "main": "electron/dist/main.mjs",
@@ -24,7 +24,9 @@
     "package:win": "echo 'Windows packaging is not wired up yet — see scripts/package-mac.sh for the staging pipeline to replicate' && exit 1",
     "package:linux": "bash scripts/package-linux.sh"
   },
-  "workspaces": ["client"],
+  "workspaces": [
+    "client"
+  ],
   "dependencies": {
     "@hono/node-server": "^1.13.0",
     "@modelcontextprotocol/sdk": "^1.27.1",
