@@ -83,7 +83,7 @@ const USER_PROMPT_PRIMITIVE_TYPES = new Set([
 ]);
 
 // Match titles the workflow author uses to mark the editable user prompt.
-// Accepts "Prompt", "User Prompt", "Positive Prompt", "Main Prompt" — but
+// Accepts "Prompt", "User Prompt", "Positive Prompt", "Main Prompt" - but
 // not "Negative Prompt", which we never want to overwrite.
 const USER_PROMPT_TITLE_RE = /^\s*(?:user|positive|main)?\s*prompt\s*$/i;
 
@@ -91,7 +91,7 @@ const USER_PROMPT_TITLE_RE = /^\s*(?:user|positive|main)?\s*prompt\s*$/i;
 // itself, instead of routing it through a separate text-encode node. The newer
 // all-in-one video nodes work this way (MiniMaxH3ImageToVideo, WAN/LTX combined
 // nodes), so such a graph can contain no CLIPTextEncode at all and still take a
-// prompt. Ordered by preference — never include a `negative_*` key here.
+// prompt. Ordered by preference - never include a `negative_*` key here.
 const INLINE_PROMPT_INPUT_KEYS = ["prompt", "positive_prompt", "text_prompt"];
 
 // Titles workflow authors give to the duration / frame-rate primitives that
@@ -107,7 +107,7 @@ const FRAME_RATE_TITLES = new Set([
 /**
  * Parse a ComfyMathExpression of the form `a*b`, `a*b+N`, or `a*b-N` and
  * return the additive offset (so `frames = duration * fps + offset`). Returns
- * null for any expression we don't recognize — the caller falls back to
+ * null for any expression we don't recognize - the caller falls back to
  * leaving frames unchanged rather than guessing.
  */
 function parseFrameMathExpression(expr: string): { offset: number } | null {
@@ -177,7 +177,7 @@ const DISABLED_WORKFLOWS_KEY = "disabledWorkflowIds";
 /**
  * Trim a user-entered ComfyUI base URL down to a bare origin. A trailing slash
  * is the failure this exists for: `${baseUrl}/prompt` then builds `//prompt`,
- * which aiohttp answers with a bare "405: Method Not Allowed" — no hint that
+ * which aiohttp answers with a bare "405: Method Not Allowed" - no hint that
  * the URL is at fault. Also tolerates a pasted endpoint path (".../prompt").
  */
 export function normalizeBaseUrl(url: string): string {
@@ -263,12 +263,12 @@ export function analyzeWorkflow(workflowJson: string): WorkflowAnalysis {
   let hasAudioOutput = false;
   let hasAudioPromptNode = false;
   let hasTTSNode = false;
-  // True when the graph DECODES audio and muxes it into the video — i.e. the
+  // True when the graph DECODES audio and muxes it into the video - i.e. the
   // model emits its own soundtrack (MiniMax H3 and friends). Distinct from
   // hasAudioInput, which means the user supplies a track to animate to.
   let hasEmbeddedAudioOutput = false;
   // Track every image-input node we encounter so FFLF workflows (which carry
-  // two LoadImage nodes — one for the first frame, one for the last) can be
+  // two LoadImage nodes - one for the first frame, one for the last) can be
   // classified by node count rather than by node-title heuristics.
   const imageInputNodeIds: string[] = [];
 
@@ -283,7 +283,7 @@ export function analyzeWorkflow(workflowJson: string): WorkflowAnalysis {
 
   // Highest-priority prompt signal: a string-primitive node whose title the
   // author set to "Prompt" (or "User Prompt", "Positive Prompt", etc.). When
-  // present, these are the workflow's intended user-facing prompt slot — the
+  // present, these are the workflow's intended user-facing prompt slot - the
   // CLIPTextEncode `text` inputs are usually hardcoded scaffolding the author
   // doesn't expect callers to edit, so we want to inject the user's prompt
   // here even when the primitive isn't wired into a CLIP encoder in the JSON
@@ -334,7 +334,7 @@ export function analyzeWorkflow(workflowJson: string): WorkflowAnalysis {
       details.push(`Audio prompt: ${node.class_type} (node ${nodeId})`);
     }
 
-    // Standard prompt nodes — prefer nodes connected to a "positive" input,
+    // Standard prompt nodes - prefer nodes connected to a "positive" input,
     // skip nodes connected only to a "negative" input
     if (PROMPT_NODE_TYPES.has(node.class_type) && !promptNodeId) {
       if (!negativePromptNodeIds.has(nodeId) || positivePromptNodeIds.has(nodeId)) {
@@ -357,7 +357,7 @@ export function analyzeWorkflow(workflowJson: string): WorkflowAnalysis {
       details.push(`Output: ${node.class_type} (node ${nodeId})`);
     }
 
-    // TTS nodes (VibeVoice, Fish S2, etc.) — these have a text field, not a CLIP
+    // TTS nodes (VibeVoice, Fish S2, etc.) - these have a text field, not a CLIP
     // prompt. Mark the workflow as TTS whenever such a node is present, even if
     // the prompt slot was already resolved via a titled "Prompt" primitive
     // (a common authoring pattern where the text is wired in from a separate
@@ -424,7 +424,7 @@ export function analyzeWorkflow(workflowJson: string): WorkflowAnalysis {
     if (unique.length === 1) {
       cfg = unique[0];
     } else {
-      details.push(`Multi-sampler workflow with differing CFG values [${cfgValues.join(", ")}] — leaving defaultCfg unset`);
+      details.push(`Multi-sampler workflow with differing CFG values [${cfgValues.join(", ")}] - leaving defaultCfg unset`);
     }
   }
 
@@ -498,7 +498,7 @@ export function analyzeWorkflow(workflowJson: string): WorkflowAnalysis {
   // Reference-group heuristic, checked BEFORE fflf. A node whose inputs include
   // a numbered dotted group (`ref_images.ref_image_0`, `ref_images.ref_image_1`,
   // …) takes a SET of references, and a MiniMax-style export wires four
-  // LoadImage nodes into one — which the fflf rule below would otherwise read as
+  // LoadImage nodes into one - which the fflf rule below would otherwise read as
   // "two image inputs, must be first-frame/last-frame" and mistype outright.
   let referenceGroupNodeId: string | null = null;
   for (const [nodeId, node] of Object.entries(workflow)) {
@@ -512,7 +512,7 @@ export function analyzeWorkflow(workflowJson: string): WorkflowAnalysis {
     const imageGroup = [...groups.entries()].find(([name, count]) => count >= 2 && /image|ref/.test(name));
     if (imageGroup) {
       referenceGroupNodeId = nodeId;
-      details.push(`Reference group: node ${nodeId} (${node.class_type}) takes ${imageGroup[1]} "${imageGroup[0]}" slots — reference-to-video (r2v)`);
+      details.push(`Reference group: node ${nodeId} (${node.class_type}) takes ${imageGroup[1]} "${imageGroup[0]}" slots - reference-to-video (r2v)`);
       break;
     }
   }
@@ -580,13 +580,13 @@ export interface GenerationParams {
   /**
    * r2v-specific: the ordered reference sets. These fill a variadic slot group
    * (see InputSlot) rather than a single named input, and their ORDER is part
-   * of the request — the model addresses them as <Picture 1>, <Audio 1> from
+   * of the request - the model addresses them as <Picture 1>, <Audio 1> from
    * the prompt. Slots left over after the list is exhausted are pruned out of
    * the graph, not left at their exported values.
    */
   referenceImagePaths?: string[];
   referenceAudioPaths?: string[];
-  /** Ordered <Video N> references — motion/camera anchors, e.g. the tail slice
+  /** Ordered <Video N> references - motion/camera anchors, e.g. the tail slice
    *  of the previous shot for seamless continuation. */
   referenceVideoPaths?: string[];
   /**
@@ -653,7 +653,7 @@ export function injectPrompt(
     nodeInputs.text = fullPrompt;
   } else {
     // All-in-one generating nodes name the slot `prompt` (etc.) and often carry
-    // a sibling `negative_prompt`. Match the known keys by name first — falling
+    // a sibling `negative_prompt`. Match the known keys by name first - falling
     // straight through to "first string input" can clobber the negative slot,
     // since JSON key order is the author's, not ours.
     const inlineKey = INLINE_PROMPT_INPUT_KEYS.find((k) => typeof nodeInputs[k] === "string");
@@ -708,7 +708,7 @@ export function overrideFrames(
     }
   }
   // Also check primitive node references. Two shapes:
-  //   (a) Direct primitive: latent.length → PrimitiveInt.value — set value.
+  //   (a) Direct primitive: latent.length → PrimitiveInt.value - set value.
   //   (b) Math chain: latent.length → ComfyMathExpression(a*b[+N])
   //       where a = Duration primitive, b = Frame Rate primitive. Invert the
   //       expression and set Duration so both video and audio latents
@@ -725,14 +725,14 @@ export function overrideFrames(
       const refNode = wf[val[0]];
       if (!refNode) continue;
 
-      // (a) Direct primitive — keep the original behavior (only on video-latent
+      // (a) Direct primitive - keep the original behavior (only on video-latent
       //     parents, matching the prior scope).
       if (isVideoLatent && refNode.inputs && typeof refNode.inputs.value === "number") {
         refNode.inputs.value = frames;
         continue;
       }
 
-      // (b) Math chain — applies whether the parent is a video or audio latent.
+      // (b) Math chain - applies whether the parent is a video or audio latent.
       if (refNode.class_type === "ComfyMathExpression" && !seenMathNodes.has(val[0])) {
         const resolved = resolveMathChain(wf, val[0]);
         if (!resolved) continue;
@@ -802,7 +802,7 @@ export function resolveNodeIds(
   let voiceInputNodeId = workflowRow.voiceInputNodeId ?? null;
 
   // Re-analyze to backfill ANY missing node id (stored ids always win via the
-  // `if (!x)` guards below). Analysis is cheap — one JSON parse + a single pass.
+  // `if (!x)` guards below). Analysis is cheap - one JSON parse + a single pass.
   // Critically, rows added before end-frame detection (or saved partially) often
   // lack endImageInputNodeId; without this, FFLF end frames were silently
   // dropped while the first frame still injected fine.
@@ -842,7 +842,7 @@ export interface WorkflowRowForPrepare {
  * Resolve the confirmed input map for a row, or null.
  *
  * Only "confirmed" maps count. A draft belongs to an in-progress mapping
- * session and must never affect a render — otherwise abandoning a session
+ * session and must never affect a render - otherwise abandoning a session
  * halfway would silently change how the workflow generates.
  */
 export function getConfirmedMap(workflowRow: WorkflowRowForPrepare): WorkflowInputMap | null {
@@ -868,14 +868,14 @@ export async function prepareWorkflow(
   const skip = (role: FieldRole) => declared.has(role);
 
   // Role-skipping isn't enough on its own. The heuristics happily claim ONE
-  // node for two roles — a lone LoadAudio is registered as both the audio input
-  // and the voice input — so a map that declares only `audio` would still let
+  // node for two roles - a lone LoadAudio is registered as both the audio input
+  // and the voice input - so a map that declares only `audio` would still let
   // the legacy voice branch write a default voice file into that same node
   // whenever the optional audio field was left unset. Guard on the concrete
   // nodes the map owns, not just the roles it names.
   // Slot loaders count as map-owned too. A list field carries no `targets`, so
   // without this the heuristic image path would happily upload the start frame
-  // into the very LoadImage the reference group is about to fill — a wasted
+  // into the very LoadImage the reference group is about to fill - a wasted
   // upload at best, and a fight over slot 0 at worst.
   const mappedNodes = new Set<string>(
     map
@@ -924,7 +924,7 @@ export async function prepareWorkflow(
       durationSeconds: params.durationSeconds,
     };
     // resolveFps prefers the map's declared rate, then the fps-role field's
-    // actual value in the graph, then a scan — so maps written before units
+    // actual value in the graph, then a scan - so maps written before units
     // existed still convert correctly instead of assuming 24.
     const resolved = resolveFieldValues(map, named, params.workflowInputs, resolveFps(map, workflowJson));
     if (resolved.missingRequired.length > 0) {
@@ -943,7 +943,7 @@ export async function prepareWorkflow(
     mappedValues = resolved.values;
 
     // Prompt-role values still get the row's style postfix and smart-quote
-    // sanitizing — that's a property of how this app writes prompts, not of the
+    // sanitizing - that's a property of how this app writes prompts, not of the
     // mapping, so it must survive the switch to map-driven injection.
     for (const field of map.fields) {
       const value = mappedValues[field.key];
@@ -972,7 +972,7 @@ export async function prepareWorkflow(
       duration: params.duration,
     });
   } else if (!skip("prompt")) {
-    console.warn(`[comfyui] No prompt node resolved — the caller's prompt was NOT injected; this render will use the prompt baked into the workflow JSON. Map this workflow's inputs in Settings (or set promptNodeId).`);
+    console.warn(`[comfyui] No prompt node resolved - the caller's prompt was NOT injected; this render will use the prompt baked into the workflow JSON. Map this workflow's inputs in Settings (or set promptNodeId).`);
   }
 
   // Inject negative prompt into all negative-connected CLIPTextEncode nodes
@@ -1010,7 +1010,7 @@ export async function prepareWorkflow(
     overrideResolution(wf, params.width, params.height);
   }
 
-  // Override frames. A map that declares `duration` owns the frame count too —
+  // Override frames. A map that declares `duration` owns the frame count too -
   // these workflows derive frames from duration through a math node, so letting
   // the blanket frame override also run would fight the map's own value.
   if (params.frames && !skip("frames") && !skip("duration")) {
@@ -1020,7 +1020,7 @@ export async function prepareWorkflow(
   // Override CFG, steps, and seed
   // CFG is overridden ONLY when the caller explicitly passes one (e.g. a
   // regenerate with an override field). We deliberately do NOT fall back to
-  // `workflowRow.defaultCfg` here — that silent fallback would force every
+  // `workflowRow.defaultCfg` here - that silent fallback would force every
   // sampler in the workflow to a single value and break multi-stage
   // pipelines whose stages run at intentionally different CFGs (e.g. CHROMA
   // base at 4 + ZIT refiner at 1). The workflow JSON's own per-sampler cfg
@@ -1057,10 +1057,10 @@ export async function prepareWorkflow(
       console.log(`[comfyui] Injected end-frame image "${comfyFilename}" into node ${endImageInputNodeId}`);
     }
   } else if (params.endImagePath && !endImageInputNodeId) {
-    // An end frame was requested but we couldn't find a node to hold it — the
+    // An end frame was requested but we couldn't find a node to hold it - the
     // video would render as plain i2v with no last-frame guidance. Surface it
     // loudly instead of producing a silently wrong result.
-    console.warn(`[comfyui] end-frame image provided but no end-image input node resolved — the last frame will be IGNORED. Set the workflow's endImageInputNodeId (it should have a second LoadImage node titled e.g. "Load Last Frame").`);
+    console.warn(`[comfyui] end-frame image provided but no end-image input node resolved - the last frame will be IGNORED. Set the workflow's endImageInputNodeId (it should have a second LoadImage node titled e.g. "Load Last Frame").`);
   }
 
   // Upload source audio for ia2v workflows
@@ -1109,7 +1109,7 @@ export async function prepareWorkflow(
       if (plan.prunedKeys.length) bits.push(`pruned ${plan.prunedKeys.join(", ")}`);
       if (plan.removedNodes.length) bits.push(`removed nodes ${plan.removedNodes.join(", ")}`);
       if (plan.keptNodes.length) bits.push(`kept nodes ${plan.keptNodes.join(", ")} (still referenced elsewhere)`);
-      console.log(`[comfyui] map: ${plan.fieldKey} slots — ${bits.join("; ")}`);
+      console.log(`[comfyui] map: ${plan.fieldKey} slots - ${bits.join("; ")}`);
       // The 0-indexed graph key next to the 1-indexed tag the prompt uses. If a
       // prompt ever describes the wrong reference, this line settles whether the
       // numbering or the prompt was at fault.
@@ -1141,7 +1141,7 @@ export async function uploadImage(baseUrl: string, imagePath: string): Promise<s
   // A 200 with no `name` (empty/rejected file) would otherwise inject `null`
   // into the LoadImage node and fail deep in the render with an opaque message.
   if (!result?.name) {
-    throw new Error(`ComfyUI accepted the upload of "${imagePath}" but returned no filename — the file may be empty or an unsupported format.`);
+    throw new Error(`ComfyUI accepted the upload of "${imagePath}" but returned no filename - the file may be empty or an unsupported format.`);
   }
   return result.name;
 }
@@ -1159,7 +1159,7 @@ export async function uploadAudio(baseUrl: string, audioPath: string): Promise<s
   if (!res.ok) throw new Error(`ComfyUI audio upload failed: ${await res.text()}`);
   const result = await res.json();
   if (!result?.name) {
-    throw new Error(`ComfyUI accepted the upload of "${audioPath}" but returned no filename — the file may be empty or an unsupported format.`);
+    throw new Error(`ComfyUI accepted the upload of "${audioPath}" but returned no filename - the file may be empty or an unsupported format.`);
   }
   return result.name;
 }
@@ -1179,7 +1179,7 @@ export async function uploadVideo(baseUrl: string, videoPath: string): Promise<s
   if (!res.ok) throw new Error(`ComfyUI video upload failed: ${await res.text()}`);
   const result = await res.json();
   if (!result?.name) {
-    throw new Error(`ComfyUI accepted the upload of "${videoPath}" but returned no filename — the file may be empty or an unsupported format.`);
+    throw new Error(`ComfyUI accepted the upload of "${videoPath}" but returned no filename - the file may be empty or an unsupported format.`);
   }
   return result.name;
 }
@@ -1212,6 +1212,13 @@ export async function pollForCompletion(
 ): Promise<{ filename: string; subfolder: string; type: string }> {
   const startTime = Date.now();
   let pollCount = 0;
+  // A transient network blip shouldn't kill an hour-long render, but if
+  // ComfyUI stops answering entirely the old behavior was to spin silently
+  // for the full timeout and then report a generic "timed out". Bail after
+  // a sustained stretch of consecutive failures instead (~2 min at the 2s
+  // cadence) with a message that names the actual problem.
+  const MAX_CONSECUTIVE_FAILURES = 60;
+  let consecutiveFailures = 0;
 
   while (Date.now() - startTime < timeout) {
     await new Promise((r) => setTimeout(r, 2000));
@@ -1224,7 +1231,16 @@ export async function pollForCompletion(
     let historyRes: Response;
     try {
       historyRes = await fetch(`${baseUrl}/history/${promptId}`, { signal: AbortSignal.timeout(10000) });
-    } catch { continue; }
+    } catch {
+      consecutiveFailures++;
+      if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+        throw new Error(
+          `Lost contact with ComfyUI at ${baseUrl} - it stopped responding mid-generation (${consecutiveFailures} failed polls over ~${Math.round((consecutiveFailures * 2) / 60)} min). Check that ComfyUI is still running.`,
+        );
+      }
+      continue;
+    }
+    consecutiveFailures = 0;
     if (!historyRes.ok) continue;
 
     const history = await historyRes.json();
@@ -1320,7 +1336,10 @@ export async function executeWorkflow(
   } catch (err) {
     // Return the prepared workflow even on failure so the UI can show what we
     // tried to run when debugging quality regressions or queue rejections.
-    return { success: false, error: (err as Error).message, executedWorkflow: prepared };
+    // Connection-level failures are translated ("fetch failed" → "is ComfyUI
+    // running at <url>?") so the user gets something actionable.
+    const { diagnoseConnectionError } = await import("./connectionDiagnostics");
+    return { success: false, error: diagnoseConnectionError(err, baseUrl), executedWorkflow: prepared };
   }
 }
 

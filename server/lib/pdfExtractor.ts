@@ -10,7 +10,7 @@ import { getFfmpegPath } from "./config";
 // pdfjs-dist requires browser globals (DOMMatrix, Path2D, ImageData) even for text-only extraction.
 // Provide minimal stubs so it can initialize in Node.js / Electron main process without @napi-rs/canvas.
 if (typeof globalThis.DOMMatrix === "undefined") {
-  // Minimal 6-value DOMMatrix stub — pdfjs uses it for transform calculations during text extraction
+  // Minimal 6-value DOMMatrix stub - pdfjs uses it for transform calculations during text extraction
   class DOMMatrixStub {
     a: number; b: number; c: number; d: number; e: number; f: number;
     constructor(init?: number[] | string) {
@@ -59,7 +59,7 @@ if (typeof globalThis.Path2D === "undefined") {
   };
 }
 
-const MIN_TEXT_PER_PAGE = 20; // characters — below this, page is likely scanned
+const MIN_TEXT_PER_PAGE = 20; // characters - below this, page is likely scanned
 
 function getPdfTempDir(): string {
   const dir = resolve(getUploadsDir(), ".pdftmp");
@@ -136,7 +136,7 @@ export async function extractPdfText(filePath: string, fileName: string): Promis
 
   const fullText = pageTexts.filter(Boolean).join("\n\n");
   if (fullText.length < 50) {
-    return `[PDF document: "${fileName}" — could not extract meaningful text from ${numPages} pages.]`;
+    return `[PDF document: "${fileName}" - could not extract meaningful text from ${numPages} pages.]`;
   }
 
   return fullText;
@@ -150,7 +150,27 @@ async function renderPdfPageToImage(pdfPath: string, pageNumber: number): Promis
   const tempDir = getPdfTempDir();
   const outputPath = resolve(tempDir, `page_${newId()}.jpg`);
 
-  // Try pdftoppm (poppler-utils) — most reliable
+  // On macOS, sips ships with the OS - try it first for page 1 so a stock
+  // machine needs no installs at all (sips can only render a PDF's first
+  // page, so later pages still need poppler/ImageMagick).
+  if (process.platform === "darwin" && pageNumber === 1) {
+    try {
+      const proc = spawnProcess("sips", [
+        "-s", "format", "jpeg",
+        "-s", "formatOptions", "85",
+        pdfPath,
+        "--out", outputPath,
+      ]);
+      await proc.exited;
+      if (existsSync(outputPath)) {
+        const data = readFileSync(outputPath);
+        try { unlinkSync(outputPath); } catch {}
+        return data;
+      }
+    } catch {}
+  }
+
+  // Try pdftoppm (poppler-utils) - most reliable
   try {
     const proc = spawnProcess("pdftoppm", [
       "-jpeg", "-r", "150",
@@ -183,7 +203,7 @@ async function renderPdfPageToImage(pdfPath: string, pageNumber: number): Promis
     }
   } catch {}
 
-  // Try sips (macOS) — only works for single-page PDFs
+  // Try sips (macOS) - only works for single-page PDFs
   try {
     const proc = spawnProcess("sips", [
       "-s", "format", "jpeg",
@@ -199,7 +219,7 @@ async function renderPdfPageToImage(pdfPath: string, pageNumber: number): Promis
     }
   } catch {}
 
-  console.warn(`[pdf] Could not render page ${pageNumber} to image — install poppler-utils (pdftoppm) for best results`);
+  console.warn(`[pdf] Could not render page ${pageNumber} to image - install poppler-utils (pdftoppm) for best results`);
   return null;
 }
 
@@ -213,7 +233,7 @@ async function ocrImageWithVision(imageBuffer: Buffer, context: string): Promise
   const result = await chatCompletion([
     {
       role: "system",
-      content: "You are an OCR assistant. Extract ALL text from the provided document image exactly as it appears. Preserve the structure (headings, paragraphs, lists, tables). Do not summarize or interpret — output the raw text content.",
+      content: "You are an OCR assistant. Extract ALL text from the provided document image exactly as it appears. Preserve the structure (headings, paragraphs, lists, tables). Do not summarize or interpret - output the raw text content.",
     },
     {
       role: "user",
@@ -251,7 +271,7 @@ async function ocrEntirePdf(filePath: string, fileName: string): Promise<string>
   }
 
   if (pages.length === 0) {
-    return `[PDF document: "${fileName}" — could not extract text. Install poppler-utils for scanned PDF support, or share the content as text.]`;
+    return `[PDF document: "${fileName}" - could not extract text. Install poppler-utils for scanned PDF support, or share the content as text.]`;
   }
 
   return pages.join("\n\n");

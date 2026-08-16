@@ -10,7 +10,7 @@
  *   3. Otherwise, canvas. This keeps the legacy four components fast on exports
  *      that use only preset fades/slides.
  *
- * REMOTION_OVERLAYS=1 forces every overlay through Remotion — useful for
+ * REMOTION_OVERLAYS=1 forces every overlay through Remotion - useful for
  * debugging the parity test without editing manifests.
  */
 
@@ -45,7 +45,7 @@ function shouldUseRemotion(overlay: OverlaySpec): boolean {
   if (!componentId) return false;
 
   // LLM-authored components live under `custom.<hash>` and are always
-  // Remotion-only — no manifest entry, no canvas fallback.
+  // Remotion-only - no manifest entry, no canvas fallback.
   if (componentId.startsWith("custom.")) return true;
 
   const manifest = MANIFEST[componentId];
@@ -68,7 +68,7 @@ export async function prepareOverlays(
   // omitted or equal to `resolution`, renders match the export canvas
   // exactly. When different (e.g. exporting a 1920x1080 project at
   // 1080x1920), overlays render at their design pixel size and FFmpeg
-  // scales to the export overlay box — keeping text proportional.
+  // scales to the export overlay box - keeping text proportional.
   designResolution: { width: number; height: number } = resolution,
 ): Promise<PreparedOverlays> {
   const remotionIndices: number[] = [];
@@ -125,7 +125,7 @@ export async function prepareOverlays(
   // Dispatch all Remotion renders; true concurrency is enforced by the
   // shared remotionRenderGate (see server/lib/remotionRenderGate.ts), which
   // also coordinates with timeline thumbnail renders. Releasing all jobs at
-  // once here is fine — queueing happens at the gate, and renders not yet
+  // once here is fine - queueing happens at the gate, and renders not yet
   // started consume nothing but a promise.
   await Promise.all(remotionIndices.map(async (i) => {
     const overlay = overlays[i];
@@ -149,11 +149,24 @@ export async function prepareOverlays(
         );
       } else {
         console.warn(
-          `[overlay-router] [${i}] remotion returned null (componentId missing) — using untransformed spec`,
+          `[overlay-router] [${i}] remotion returned null (componentId missing) - using untransformed spec`,
         );
         outSpecs[i] = overlay;
       }
     } catch (err) {
+      // The canvas renderer can only draw text/shape/image overlays. For
+      // anything else (infographics, custom components, kinetic captions)
+      // "falling back" used to mean silently exporting a fully transparent
+      // PNG - the export succeeded and the overlay just vanished. Fail the
+      // export loudly instead so the user learns the renderer is broken.
+      const canvasCanRender =
+        overlay.type === "text" || overlay.type === "shape" || overlay.type === "image";
+      if (!canvasCanRender) {
+        throw new Error(
+          `Rendering failed for overlay component "${overlay.component}": ${(err as Error).message}. ` +
+            `This overlay needs the Chrome-based renderer, which isn't working - run the health check in Settings, then retry the export.`,
+        );
+      }
       console.error(
         `[overlay-router] [${i}] remotion FAILED for component=${overlay.component} after ${Date.now() - overlayT0}ms, falling back to canvas: ${(err as Error).message}`,
       );

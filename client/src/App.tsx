@@ -7,6 +7,8 @@ import { SettingsModal } from "./components/SettingsModal";
 import { ProjectSettingsModal } from "./components/ProjectSettingsModal";
 import { ExportDialog } from "./components/ExportDialog";
 import { StyleguidePickerButton } from "./components/styleguide/StyleguidePickerPopover";
+import { OnboardingWizard } from "./components/OnboardingWizard";
+import { PreflightStatus } from "./components/PreflightStatus";
 import { IconButton } from "./components/ui/IconButton";
 import { Icon } from "./components/ui/Icon";
 
@@ -23,7 +25,23 @@ export default function App() {
   const showProjectSettings = useStore((s) => s.showProjectSettings);
   const showExportDialog = useStore((s) => s.showExportDialog);
   const loadSettings = useStore((s) => s.loadSettings);
+  const settings = useStore((s) => s.settings);
+  const settingsLoaded = useStore((s) => s.settingsLoaded);
   const initializedRef = useRef(false);
+
+  // First run: no LLM has ever been configured and the wizard was never
+  // completed. Existing installs (any saved apiKey/apiBaseUrl) skip it.
+  // Latched into state because the wizard's own credential save flips the
+  // condition mid-flow - it stays mounted until it reports done.
+  const needsOnboarding =
+    settingsLoaded &&
+    settings.onboardingComplete !== "true" &&
+    !settings.apiKey &&
+    !settings.apiBaseUrl;
+  const [onboarding, setOnboarding] = useState(false);
+  useEffect(() => {
+    if (needsOnboarding) setOnboarding(true);
+  }, [needsOnboarding]);
 
   const [sidebarWidth, setSidebarWidth] = useState(220);
   const [chatWidth, setChatWidth] = useState(380);
@@ -144,6 +162,7 @@ export default function App() {
             onClick={() => useStore.getState().setShowProjectSettings(true)}
           />
         )}
+        <PreflightStatus />
         <IconButton
           icon="settings"
           tooltip="Settings"
@@ -182,6 +201,7 @@ export default function App() {
         </div>
       </div>
 
+      {onboarding && <OnboardingWizard onDone={() => setOnboarding(false)} />}
       {showSettings && <SettingsModal />}
       {showProjectSettings && <ProjectSettingsModal />}
       {showExportDialog && <ExportDialog />}

@@ -171,7 +171,7 @@ export interface ClipZoom {
   scale: number | null;
   easing: string | null;
   order: number | null;
-  /** JSON array of hotspot IDs (string) — null = manually placed, not derived. */
+  /** JSON array of hotspot IDs (string) - null = manually placed, not derived. */
   sourceHotspotIds: string | null;
   createdAt: string;
   updatedAt: string;
@@ -388,9 +388,23 @@ export interface ComfyWorkflowSummary {
   overrideBaseUrl: string | null;
   isDefault: number | null;
   enabled: boolean;
-  /** none | draft | confirmed — drives the "unmapped"/"draft" badge in Settings. */
+  /** none | draft | confirmed - drives the "unmapped"/"draft" badge in Settings. */
   mapStatus: string | null;
   trimEndFrames: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface McpServerInfo {
+  id: string;
+  name: string;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  enabled: boolean;
+  connected: boolean;
+  /** Tools discovered from the connected server; null when disconnected. */
+  tools: Array<{ name: string; description?: string }> | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -410,6 +424,9 @@ export interface WorkflowInputSlot {
   input: string;
   consumerNodeId: string;
   consumerInput: string;
+  /** Adapter between loader and group, when there is one (LoadVideo → GetVideoComponents). */
+  linkNodeId?: string;
+  linkOutput?: number;
 }
 
 export interface WorkflowInputField {

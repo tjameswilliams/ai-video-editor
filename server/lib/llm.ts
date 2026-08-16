@@ -17,7 +17,7 @@ type MessageContent =
       | { type: "image_url"; image_url: { url: string } }
     >;
 
-interface ChatMessage {
+export interface ChatMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: MessageContent;
   tool_calls?: ToolCallRequest[];
@@ -39,7 +39,7 @@ interface LLMConfig {
   model: string;
   temperature: number;
   maxOutputTokens: number;
-  /** "auto" | "anthropic" | "openai" — auto routes by base URL. */
+  /** "auto" | "anthropic" | "openai" - auto routes by base URL. */
   provider: string;
 }
 
@@ -86,7 +86,7 @@ export async function getLLMConfig(): Promise<LLMConfig> {
  * Optional override for code-generation tasks (currently the custom-
  * infographic authoring loop). Mirrors the vision config: setting only
  * `authoringModel` swaps the model on the same provider; setting URL/key
- * too lets you point authoring at a totally different provider — useful
+ * too lets you point authoring at a totally different provider - useful
  * because thinking-tuned models like Kimi-k2.6 are great at the planning
  * agent layer but burn minutes of CoT when asked to generate code.
  *
@@ -118,14 +118,16 @@ export async function getSubAgentsEnabled(): Promise<boolean> {
   const rows = await db.select().from(schema.settings);
   const map: Record<string, string> = {};
   for (const row of rows) map[row.key] = row.value;
-  return map.subAgentsEnabled === "true";
+  // Default ON: delegation is the intended out-of-box experience. The
+  // Settings checkbox writes an explicit "false" to opt out.
+  return map.subAgentsEnabled !== "false";
 }
 
 /**
  * Build a Partial<LLMConfig> override for a sub-agent from settings keyed by
  * `<prefix>Model` / `<prefix>ApiBaseUrl` / `<prefix>ApiKey` / `<prefix>Provider`.
  * Only non-empty fields are returned, so streamChat merges them over the main
- * config — i.e. blank fields inherit the main model/endpoint/key. This is the
+ * config - i.e. blank fields inherit the main model/endpoint/key. This is the
  * same fall-through shape as getAuthoringLLMConfig.
  */
 export async function getSubAgentConfigOverride(prefix: string): Promise<Partial<LLMConfig>> {
@@ -170,7 +172,7 @@ function isOpenAIEndpoint(apiBaseUrl: string): boolean {
 
 /**
  * Build the full /chat/completions URL from a user-supplied base. If the base
- * is a bare host (no path beyond `/`), inject `/v1` — LMStudio rejects
+ * is a bare host (no path beyond `/`), inject `/v1` - LMStudio rejects
  * `POST /chat/completions` with "Unexpected endpoint or method" and only
  * answers on `/v1/chat/completions`. Other OpenAI-compatible servers (Ollama,
  * OpenAI, DeepSeek, vLLM) all accept the `/v1`-prefixed path too, so this is
@@ -494,7 +496,7 @@ export function getToolDefinitions() {
       type: "function" as const,
       function: {
         name: "set_track_backdrop",
-        description: "Apply a track-level visual treatment to every video clip on a track so infographics placed on higher tracks read more clearly. Presets: 'mute' (desaturate + dim), 'mono' (grayscale), 'dim' (darken), 'blur' (defocus), 'tint' (color wash — uses `color`), 'none' (clear). Intensity 0..1 controls strength.",
+        description: "Apply a track-level visual treatment to every video clip on a track so infographics placed on higher tracks read more clearly. Presets: 'mute' (desaturate + dim), 'mono' (grayscale), 'dim' (darken), 'blur' (defocus), 'tint' (color wash - uses `color`), 'none' (clear). Intensity 0..1 controls strength.",
         parameters: {
           type: "object",
           properties: {
@@ -526,7 +528,7 @@ export function getToolDefinitions() {
       type: "function" as const,
       function: {
         name: "generate_video",
-        description: "Generate a video using ComfyUI. For T2V (text-to-video) just provide a prompt. For I2V (image-to-video), provide start_frame (image path) or source_clip_id (extracts last frame, respecting clip trim bounds — a split clip's last frame is at its trimEnd, not the source file's end). For IA2V (image+audio-to-video, e.g. talking head/lip-sync, music-video segments), you MUST provide BOTH an image (start_frame or source_clip_id) AND audio (source_audio or source_audio_clip_id). When you pass source_audio_clip_id for a TRIMMED clip (a segment created by split_clip), the tool extracts that segment's audio window — so each music-video segment animates to its OWN audio, not the start of the original file. audio_duration defaults to the segment's length when source_audio_clip_id resolves to a trimmed segment; otherwise it is REQUIRED in seconds (ComfyUI does NOT auto-derive video length from audio file size; the workflow's audio loader uses audio_duration to clip the audio and downstream nodes derive the frame count from it). MUSIC VIDEO RECIPE: split_clip the song into N segments → for each segment generate a distinct image with generate_image (different prompt per scene) → for each segment call generate_video with that segment's image as start_frame AND that segment's clip ID as source_audio_clip_id. Do NOT reuse the same source_audio_clip_id (or the original full-song clip ID) across multiple calls — every call would receive the same opening audio. If you generated an image with generate_image, pass its filePath as start_frame. If you generated audio with generate_tts/generate_audio, pass its filePath as source_audio. For R2V (reference-to-video, e.g. MiniMax H3), pass reference_images: an ordered array of image paths chosen from the project's assets — the model conditions on all of them at once and carries character identity, wardrobe, location and style across shots, which is what keeps a sequence consistent. Reference-to-video also produces its OWN audio, so do not build a separate track for it.",
+        description: "Generate a video using ComfyUI. For T2V (text-to-video) just provide a prompt. For I2V (image-to-video), provide start_frame (image path) or source_clip_id (extracts last frame, respecting clip trim bounds - a split clip's last frame is at its trimEnd, not the source file's end). For IA2V (image+audio-to-video, e.g. talking head/lip-sync, music-video segments), you MUST provide BOTH an image (start_frame or source_clip_id) AND audio (source_audio or source_audio_clip_id). When you pass source_audio_clip_id for a TRIMMED clip (a segment created by split_clip), the tool extracts that segment's audio window - so each music-video segment animates to its OWN audio, not the start of the original file. audio_duration defaults to the segment's length when source_audio_clip_id resolves to a trimmed segment; otherwise it is REQUIRED in seconds (ComfyUI does NOT auto-derive video length from audio file size; the workflow's audio loader uses audio_duration to clip the audio and downstream nodes derive the frame count from it). MUSIC VIDEO RECIPE: split_clip the song into N segments → for each segment generate a distinct image with generate_image (different prompt per scene) → for each segment call generate_video with that segment's image as start_frame AND that segment's clip ID as source_audio_clip_id. Do NOT reuse the same source_audio_clip_id (or the original full-song clip ID) across multiple calls - every call would receive the same opening audio. If you generated an image with generate_image, pass its filePath as start_frame. If you generated audio with generate_tts/generate_audio, pass its filePath as source_audio. For R2V (reference-to-video, e.g. MiniMax H3), pass reference_images: an ordered array of image paths chosen from the project's assets - the model conditions on all of them at once and carries character identity, wardrobe, location and style across shots, which is what keeps a sequence consistent. Reference-to-video also produces its OWN audio, so do not build a separate track for it. R2V workflows with a video-reference slot can also EDIT an existing video (task:'edit' + source_video_clip_id: change something about a clip while its performance and composition survive) or CONTINUE one past its ending (task:'continue' + a slice_video_tail slice) - declare the intent with the task parameter and follow the matching prompt format from the r2v guide in your context.",
         parameters: {
           type: "object",
           properties: {
@@ -534,27 +536,36 @@ export function getToolDefinitions() {
             negative_prompt: { type: "string" },
             width: { type: "number" },
             height: { type: "number" },
-            frames: { type: "number", description: "Clip length in FRAMES (T2V/I2V only — for IA2V the frame count is derived from audio_duration). Use this only when the chosen workflow's INPUTS say its length field is in FRAMES; otherwise prefer duration_seconds." },
-            duration_seconds: { type: "number", description: "Clip length in SECONDS. Workflows disagree on units — some take a frame count, some take seconds — so prefer this and the app converts to whatever the chosen workflow wants using its frame rate. Each mapped workflow's INPUTS list states its length field's unit explicitly; passing either unit works, but passing the stated one avoids a rounding step." },
-            with_audio: { type: "boolean", description: "Ask for a clip that carries its OWN synchronized audio track, generated by the video model (routes to a t2va/i2va workflow). When true you MUST describe the sound in the `prompt` alongside the visuals — dialogue with the exact words spoken, sound effects, ambience, music — and you must NOT call generate_tts/generate_audio or add a separate audio track for this clip. Leave false/absent for silent video you will score separately, and do not use it together with source_audio (that is an ia2v lip-sync request, where the prompt describes visuals only)." },
+            frames: { type: "number", description: "Clip length in FRAMES (T2V/I2V only - for IA2V the frame count is derived from audio_duration). Use this only when the chosen workflow's INPUTS say its length field is in FRAMES; otherwise prefer duration_seconds." },
+            duration_seconds: { type: "number", description: "Clip length in SECONDS. Workflows disagree on units - some take a frame count, some take seconds - so prefer this and the app converts to whatever the chosen workflow wants using its frame rate. Each mapped workflow's INPUTS list states its length field's unit explicitly; passing either unit works, but passing the stated one avoids a rounding step." },
+            with_audio: { type: "boolean", description: "Ask for a clip that carries its OWN synchronized audio track, generated by the video model (routes to a t2va/i2va workflow). When true you MUST describe the sound in the `prompt` alongside the visuals - dialogue with the exact words spoken, sound effects, ambience, music - and you must NOT call generate_tts/generate_audio or add a separate audio track for this clip. Leave false/absent for silent video you will score separately, and do not use it together with source_audio (that is an ia2v lip-sync request, where the prompt describes visuals only)." },
             fps: { type: "number" },
             source_clip_id: { type: "string", description: "Clip ID to extract last frame from for I2V generation" },
             start_frame: { type: "string", description: "Direct path to starting frame image" },
-            end_frame: { type: "string", description: "Path to the final image for FFLF (first-frame/last-frame) generation. Accepts a bare filename returned by generate_image, an /api/uploads/ URL, or an absolute path. Set this whenever the chosen workflow is type fflf or its INPUTS list an end-frame field — otherwise the workflow renders with whatever last frame was baked into it." },
+            end_frame: { type: "string", description: "Path to the final image for FFLF (first-frame/last-frame) generation. Accepts a bare filename returned by generate_image, an /api/uploads/ URL, or an absolute path. Set this whenever the chosen workflow is type fflf or its INPUTS list an end-frame field - otherwise the workflow renders with whatever last frame was baked into it." },
             reference_images: {
               type: "array",
               items: { type: "string" },
-              description: "R2V (reference-to-video, e.g. MiniMax H3): an ORDERED array of image paths the model conditions on. Routes the call to the r2v workflow. Pick these from the project's own assets — call list_assets / search_assets_semantic first and choose the images that actually depict this shot's character, prop, location or style, so the clip matches what is already on the timeline. Order is meaningful: the model addresses them from your prompt as <Picture 1>, <Picture 2>, … in the order you pass them, and you should say in the prompt what each one is for (\"keep her face from <Picture 1>\", \"match the lighting in <Picture 2>\"). Pass ONLY the references this shot needs — unused slots are stripped out of the workflow, so an irrelevant extra is the one thing that can contaminate the result. Accepts bare filenames from generate_image, /api/uploads/ URLs, or absolute paths.",
+              description: "R2V (reference-to-video, e.g. MiniMax H3): an ORDERED array of image paths the model conditions on. Routes the call to the r2v workflow. Pick these from the project's own assets - call list_assets / search_assets_semantic first and choose the images that actually depict this shot's character, prop, location or style, so the clip matches what is already on the timeline. Order is meaningful: the model addresses them from your prompt as <Picture 1>, <Picture 2>, … in the order you pass them, and you should say in the prompt what each one is for (\"keep her face from <Picture 1>\", \"match the lighting in <Picture 2>\"). Pass ONLY the references this shot needs - unused slots are stripped out of the workflow, so an irrelevant extra is the one thing that can contaminate the result. Accepts bare filenames from generate_image, /api/uploads/ URLs, or absolute paths.",
             },
             reference_audio: {
               type: "array",
               items: { type: "string" },
-              description: "R2V only: optional audio reference(s) for the model to carry a voice or musical character from, addressed in the prompt as <Audio 1>. Set this ONLY when the user asked for a specific voice/sound to be matched — it cannot be used without at least one visual reference (reference_images or reference_videos), and it is NOT a lip-sync track (that is source_audio on an ia2v workflow). Leave it out and the model invents the audio from your prompt.",
+              description: "R2V only: optional audio reference(s) for the model to carry a voice or musical character from, addressed in the prompt as <Audio 1>. Set this ONLY when the user asked for a specific voice/sound to be matched - it cannot be used without at least one visual reference (reference_images or reference_videos), and it is NOT a lip-sync track (that is source_audio on an ia2v workflow). Leave it out and the model invents the audio from your prompt.",
             },
             reference_videos: {
               type: "array",
               items: { type: "string" },
-              description: "R2V only: optional ordered video reference(s), addressed in the prompt as <Video 1>, <Video 2>, …. A video reference carries MOTION and camera behavior, not just appearance. Its canonical use is SHOT-TO-SHOT CONTINUITY: call slice_video_tail on the previous shot's asset (last ~10 frames) and pass the returned filePath here, then write in the prompt that the new clip picks up exactly where <Video 1> ends — same subjects mid-motion, same camera trajectory. Requires a workflow whose INPUTS declare a video-reference field; keep each reference short (a tail slice, not a whole clip). Accepts bare filenames, /api/uploads/ URLs, or absolute paths.",
+              description: "R2V only: optional ordered video reference(s), addressed in the prompt as <Video 1>, <Video 2>, …. A video reference is a WHOLE-VIDEO relationship whose job must match the task parameter: the EDIT SOURCE (task:'edit' - the whole clip being modified; prefer source_video_clip_id for timeline clips), a CONTINUATION anchor (task:'continue' - a slice_video_tail tail slice, never a whole clip), or, with no task, a motion/camera reference the new shot echoes. Requires a workflow whose INPUTS declare a video-reference field. Accepts bare filenames, /api/uploads/ URLs, or absolute paths.",
+            },
+            task: {
+              type: "string",
+              enum: ["assemble", "edit", "continue"],
+              description: "R2V intent. 'edit': modify an existing video - pass it via source_video_clip_id or as reference_videos[0], open the prompt's summary with [video editing], and put the keep-list in retention_analysis. 'continue': extend a clip from its ending - pass a slice_video_tail slice and open with [video continuation]. 'assemble': build a new clip from references ([reference generation]; the default when references are passed without a task). Declaring the task routes the call to the r2v workflow and validates that the matching video input was supplied.",
+            },
+            source_video_clip_id: {
+              type: "string",
+              description: "Timeline clip whose video becomes the r2v EDIT SOURCE (<Video 1>): the clip's trimmed segment is resolved to a file and prepended to reference_videos, and task defaults to 'edit'. Use for 'change X about this clip' requests. Do not also pass a slice_video_tail slice of the same clip.",
             },
             source_audio: { type: "string", description: "Path to audio file for IA2V (image+audio to video) generation" },
             source_audio_clip_id: { type: "string", description: "Audio clip ID to use for IA2V generation" },
@@ -631,7 +642,7 @@ export function getToolDefinitions() {
       type: "function" as const,
       function: {
         name: "run_fflf_workflow",
-        description: "Generate a video by interpolating motion between a first frame and a last frame (FFLF). Both end frames are REQUIRED — provide start_frame + end_frame as paths (the bare filenames returned by generate_image work directly), OR provide source_clip_id (uses the clip's last frame as start_frame) together with end_frame. Routes to a workflow whose Type is set to fflf in Settings.",
+        description: "Generate a video by interpolating motion between a first frame and a last frame (FFLF). Both end frames are REQUIRED - provide start_frame + end_frame as paths (the bare filenames returned by generate_image work directly), OR provide source_clip_id (uses the clip's last frame as start_frame) together with end_frame. Routes to a workflow whose Type is set to fflf in Settings.",
         parameters: {
           type: "object",
           properties: {
@@ -667,11 +678,11 @@ export function getToolDefinitions() {
       type: "function" as const,
       function: {
         name: "slice_video_tail",
-        description: "Slice the LAST N frames of a video into a new short clip asset (audio stripped) for use as a MOTION-CONTINUITY reference in reference-to-video (r2v) generation. THE CONTINUOUS-SHOT RECIPE: after generating shot A, call slice_video_tail on its asset (default 10 frames), then call generate_video for shot B with reference_videos: [the returned filePath] alongside your usual reference_images — and write in the prompt that the clip continues exactly from that video reference's last frame (same subjects mid-motion, same camera trajectory). The tool result names the tag to cite (<Video 1> when it is the first/only entry). Requires an r2v workflow whose INPUTS declare a video-reference field. If the workflow rejects a very short reference, re-slice with more frames (48 ≈ 2s at 24fps).",
+        description: "Slice the LAST N frames of a video into a new short clip asset (audio stripped) for use as a CONTINUATION reference in reference-to-video (r2v) generation. THE CONTINUOUS-SHOT RECIPE: after generating shot A, call slice_video_tail on its asset (default 10 frames), then call generate_video for shot B with task:'continue' and reference_videos: [the returned filePath] alongside your usual reference_images - and write in the prompt (task tag [video continuation]) that the clip continues exactly from that video reference's last frame (same subjects mid-motion, same camera trajectory). The tool result names the tag to cite (<Video 1> when it is the first/only entry). Requires an r2v workflow whose INPUTS declare a video-reference field. If the workflow rejects a very short reference, re-slice with more frames (48 ≈ 2s at 24fps). Do NOT use this to prepare an EDIT source - [video editing] takes the whole clip (source_video_clip_id), not its tail.",
         parameters: {
           type: "object",
           properties: {
-            asset_id: { type: "string", description: "Video asset to slice — pass the assetId returned by generate_video. Mutually exclusive with clip_id." },
+            asset_id: { type: "string", description: "Video asset to slice - pass the assetId returned by generate_video. Mutually exclusive with clip_id." },
             clip_id: { type: "string", description: "Timeline clip to slice instead of an asset. The tail is taken at the clip's trimEnd, so a split segment slices ITS OWN ending, not the source file's." },
             frames: { type: "number", description: "How many final frames to keep (default 10). Use more (e.g. 48 ≈ 2s at 24fps) if the r2v workflow rejects very short reference videos." },
           },
@@ -751,7 +762,7 @@ export function getToolDefinitions() {
         parameters: {
           type: "object",
           properties: {
-            asset_id: { type: "string", description: "The asset's ID. A filename, a stored file path, or an /api/uploads/… URL is also accepted and resolved to the matching asset. If it doesn't resolve, the error lists the project's actual asset IDs — pick from those rather than calling again with the same value." },
+            asset_id: { type: "string", description: "The asset's ID. A filename, a stored file path, or an /api/uploads/… URL is also accepted and resolved to the matching asset. If it doesn't resolve, the error lists the project's actual asset IDs - pick from those rather than calling again with the same value." },
           },
           required: ["asset_id"],
         },
@@ -776,7 +787,7 @@ export function getToolDefinitions() {
       type: "function" as const,
       function: {
         name: "regenerate_asset",
-        description: "Re-run the original generator (generate_video / generate_image / generate_tts / generate_audio / run_fflf_workflow) for an existing asset and overwrite its file in place. Timeline clips and image overlays that reference the asset's file path automatically pick up the new bytes — position, trim, effects, and overlay properties are preserved. Use this when the user asks to redo, tweak, iterate on, or rebuild the focused/selected item, or any asset returned by list_assets / get_asset_info. Omitted overrides fall back to the asset's stored prompt/seed/params, so calling with just asset_id rerolls with the same recipe.",
+        description: "Re-run the original generator (generate_video / generate_image / generate_tts / generate_audio / run_fflf_workflow) for an existing asset and overwrite its file in place. Timeline clips and image overlays that reference the asset's file path automatically pick up the new bytes - position, trim, effects, and overlay properties are preserved. Use this when the user asks to redo, tweak, iterate on, or rebuild the focused/selected item, or any asset returned by list_assets / get_asset_info. Omitted overrides fall back to the asset's stored prompt/seed/params, so calling with just asset_id rerolls with the same recipe.",
         parameters: {
           type: "object",
           properties: {
@@ -813,7 +824,7 @@ export function getToolDefinitions() {
       type: "function" as const,
       function: {
         name: "detect_silence",
-        description: "Analyze a clip's ACTUAL audio waveform (via ffmpeg silencedetect) to find dead/silent sections. Use this instead of the transcript for cutting — transcript timestamps drift and cause cuts that clip into words. Returns clip-relative silent regions whose boundaries are already padded inward so they sit inside the silence, not on speech. To actually trim/speed these, prefer remove_silence.",
+        description: "Analyze a clip's ACTUAL audio waveform (via ffmpeg silencedetect) to find dead/silent sections. Use this instead of the transcript for cutting - transcript timestamps drift and cause cuts that clip into words. Returns clip-relative silent regions whose boundaries are already padded inward so they sit inside the silence, not on speech. To actually trim/speed these, prefer remove_silence.",
         parameters: {
           type: "object",
           properties: {
@@ -830,7 +841,7 @@ export function getToolDefinitions() {
       type: "function" as const,
       function: {
         name: "remove_silence",
-        description: "Detect dead/silent sections in a clip from its real audio waveform and either CUT them out (rippling the timeline closed) or SPEED them up — splitting at silence boundaries that are padded so speech is never clipped. This is the correct tool for 'trim/remove dead air', 'cut the silences', 'speed up the quiet parts', 'tighten this'. Cascades to locked linked audio. Requires the clip to be at 1x speed with no ramps. Cuts are computed from audio, not the transcript.",
+        description: "Detect dead/silent sections in a clip from its real audio waveform and either CUT them out (rippling the timeline closed) or SPEED them up - splitting at silence boundaries that are padded so speech is never clipped. This is the correct tool for 'trim/remove dead air', 'cut the silences', 'speed up the quiet parts', 'tighten this'. Cascades to locked linked audio. Requires the clip to be at 1x speed with no ramps. Cuts are computed from audio, not the transcript.",
         parameters: {
           type: "object",
           properties: {
@@ -943,7 +954,7 @@ export function getToolDefinitions() {
           type: "object",
           properties: {
             format: { type: "string", enum: ["mp4", "mov", "webm", "mkv"], description: "Output format (default: mp4)" },
-            quality: { type: "string", enum: ["low", "medium", "high"], description: "Output quality — low (CRF 28), medium (CRF 23), high (CRF 18). Default: medium" },
+            quality: { type: "string", enum: ["low", "medium", "high"], description: "Output quality - low (CRF 28), medium (CRF 23), high (CRF 18). Default: medium" },
             resolution: { type: "string", description: "Output resolution override, e.g. '1920x1080', '1080x1080', '720x1280'. Defaults to project resolution." },
           },
         },
@@ -1012,7 +1023,7 @@ export function getToolDefinitions() {
       type: "function" as const,
       function: {
         name: "add_infographic",
-        description: "Add a motion-graphic overlay rendered by a React/Remotion component. First call list_infographic_components to pick a component id and see its props schema. Props are validated against the component's Zod schema on the server — invalid fields come back as a structured error. Covers all overlay use cases: text, shapes, images, callouts, charts, lower thirds, etc.",
+        description: "Add a motion-graphic overlay rendered by a React/Remotion component. First call list_infographic_components to pick a component id and see its props schema. Props are validated against the component's Zod schema on the server - invalid fields come back as a structured error. Covers all overlay use cases: text, shapes, images, callouts, charts, lower thirds, etc.",
         parameters: {
           type: "object",
           properties: {
@@ -1041,17 +1052,17 @@ export function getToolDefinitions() {
       type: "function" as const,
       function: {
         name: "create_custom_infographic",
-        description: "ESCAPE HATCH — only use when no built-in component from list_infographic_components fits the brief. Generates a bespoke Remotion React component from a natural-language description, validates/compiles/smoke-renders it, and places the resulting overlay on the timeline. Slow on first use (~10–30s while the LLM authors + Remotion bundles + Chromium renders a test frame). Returns overlay + component id. Failures come back with the specific validation or runtime errors so you can decide whether to retry with a clearer brief or fall back to a template.",
+        description: "ESCAPE HATCH - only use when no built-in component from list_infographic_components fits the brief. Generates a bespoke Remotion React component from a natural-language description, validates/compiles/smoke-renders it, and places the resulting overlay on the timeline. Slow on first use (~10–30s while the LLM authors + Remotion bundles + Chromium renders a test frame). Returns overlay + component id. Failures come back with the specific validation or runtime errors so you can decide whether to retry with a clearer brief or fall back to a template.",
         parameters: {
           type: "object",
           properties: {
             brief: {
               type: "string",
-              description: "Natural-language description of the motion graphic: content, style, key animations. The component cannot accept user-editable props — bake your content into the brief (exact text, numbers, colors).",
+              description: "Natural-language description of the motion graphic: content, style, key animations. The component cannot accept user-editable props - bake your content into the brief (exact text, numbers, colors).",
             },
             style_hints: {
               type: "string",
-              description: "Optional extra guidance — color palette, typography, inspiration ('like an Apple keynote stat reveal').",
+              description: "Optional extra guidance - color palette, typography, inspiration ('like an Apple keynote stat reveal').",
             },
             start_time: { type: "number", description: "Timeline start in seconds." },
             end_time: { type: "number", description: "Timeline end in seconds. Defaults to start_time + 4." },
@@ -1077,7 +1088,7 @@ export function getToolDefinitions() {
       function: {
         name: "read_component_source",
         description:
-          "Read the current TSX source of an existing custom infographic. Use this BEFORE patch_component_source so you know exactly what substring to target. Returns { source, brief, length, affectedOverlays }. The component_id is the value shown as 'component' on overlays from list_overlays (e.g. 'custom.a1b2c3'). Only works for components authored via create_custom_infographic — built-in templates and styleguide animations are not editable.",
+          "Read the current TSX source of an existing custom infographic. Use this BEFORE patch_component_source so you know exactly what substring to target. Returns { source, brief, length, affectedOverlays }. The component_id is the value shown as 'component' on overlays from list_overlays (e.g. 'custom.a1b2c3'). Only works for components authored via create_custom_infographic - built-in templates and styleguide animations are not editable.",
         parameters: {
           type: "object",
           properties: {
@@ -1095,7 +1106,7 @@ export function getToolDefinitions() {
       function: {
         name: "patch_component_source",
         description:
-          "Edit the source of an existing custom infographic by finding a unique substring and replacing it. Use this for theming, color tweaks, layout fixes, animation timing changes — anything where you want to preserve the existing visual rather than recreate it. Fails if the search string is missing or appears more than once; in that case make it more specific. After a successful write the server validates, refreshes the registry, and runs a smoke render — the result includes `smoke: { ok, error?, frame? }`. IMPORTANT: edits are content-addressed, so changing source affects every overlay backed by this component_id (`affectedOverlays` in the result tells you the count in this project). To diverge a single occurrence, use create_custom_infographic instead.",
+          "Edit the source of an existing custom infographic by finding a unique substring and replacing it. Use this for theming, color tweaks, layout fixes, animation timing changes - anything where you want to preserve the existing visual rather than recreate it. Fails if the search string is missing or appears more than once; in that case make it more specific. After a successful write the server validates, refreshes the registry, and runs a smoke render - the result includes `smoke: { ok, error?, frame? }`. IMPORTANT: edits are content-addressed, so changing source affects every overlay backed by this component_id (`affectedOverlays` in the result tells you the count in this project). To diverge a single occurrence, use create_custom_infographic instead.",
         parameters: {
           type: "object",
           properties: {
@@ -1121,7 +1132,7 @@ export function getToolDefinitions() {
       function: {
         name: "rewrite_component_source",
         description:
-          "Replace the entire TSX source of an existing custom infographic. Use for sweeping rewrites or restructures; for small targeted changes prefer patch_component_source. Server validates (TS parse, default export, allowed imports only — react, remotion, @remotion/*) — on failure the result includes `errors: string[]`. On success a smoke render runs and the result includes `smoke: { ok, error?, frame? }`. Edits are content-addressed and affect every overlay backed by this component_id.",
+          "Replace the entire TSX source of an existing custom infographic. Use for sweeping rewrites or restructures; for small targeted changes prefer patch_component_source. Server validates (TS parse, default export, allowed imports only - react, remotion, @remotion/*) - on failure the result includes `errors: string[]`. On success a smoke render runs and the result includes `smoke: { ok, error?, frame? }`. Edits are content-addressed and affect every overlay backed by this component_id.",
         parameters: {
           type: "object",
           properties: {
@@ -1424,12 +1435,12 @@ export function getToolDefinitions() {
         description: [
           "Add a zoom-cut region to a video clip. Animates a zoom into (target_x, target_y) at the given scale, holds, then zooms back out. Times are in clip output seconds (post-speed-ramp), relative to the clip's start.",
           "",
-          "BEST PRACTICES — follow these unless the user asks otherwise:",
+          "BEST PRACTICES - follow these unless the user asks otherwise:",
           "• Hold the zoom through the WHOLE action, not just the trigger. A click usually has a UI response (modal, animation, state change) lasting 0.5-2s. Keep the zoom in until that response settles, plus ~1s of linger so viewers can register what changed. Total region length 2.5-5s is typical.",
           "• Pre-roll: start the region ~0.4-0.6s BEFORE the action so the camera is already there when it happens. This is what makes zooms feel intentional vs. reactive.",
           "• Asymmetric easing: use transition_in around 0.3s (snappy) and transition_out around 0.5s (gentler). Quick in feels intentional; slow out feels organic.",
           "• Don't bounce: if two events are within ~3s of each other, do NOT zoom out and back in. Either extend ONE region across both events, hold at a wider scale that covers both target regions, or skip the second.",
-          "• Minimum 2s total region length — anything shorter feels jarring.",
+          "• Minimum 2s total region length - anything shorter feels jarring.",
           "• Cooldown: leave at least ~1s between regions for breathing room.",
           "• Scale by event type:",
           "    - Click / micro-interaction (single button, link, dropdown): 2.0-2.5",
@@ -1437,7 +1448,7 @@ export function getToolDefinitions() {
           "    - Scrolling / panning content: 1.3-1.5",
           "    - Section reveal / 'look here' callout: 1.5-1.8",
           "",
-          "If unsure where the action is, call suggest_zooms first — it returns regions already shaped according to these rules.",
+          "If unsure where the action is, call suggest_zooms first - it returns regions already shaped according to these rules.",
         ].join("\n"),
         parameters: {
           type: "object",
@@ -1518,7 +1529,7 @@ export function getToolDefinitions() {
           "",
           "Each suggested region includes 0.5s pre-roll, 1.5s hold-after (so the zoom stays in for the UI response, not just the trigger), 0.3s zoom-in / 0.5s zoom-out, and is merged with neighbors that fall within ~2.5s to avoid back-to-back stutter. Sub-2s regions are dropped.",
           "",
-          "Returns suggested ZoomRegion objects WITHOUT inserting them — call add_zoom for each you want to keep. Each suggestion has a `reason` field describing the detected event.",
+          "Returns suggested ZoomRegion objects WITHOUT inserting them - call add_zoom for each you want to keep. Each suggestion has a `reason` field describing the detected event.",
         ].join("\n"),
         parameters: {
           type: "object",
@@ -1535,15 +1546,15 @@ export function getToolDefinitions() {
       function: {
         name: "add_hotspot",
         description: [
-          "Add a hotspot to a video clip — a single point at (time, target_x, target_y) tagged with a kind. Hotspots are the SOURCE OF TRUTH for derived zoom regions: adding a hotspot automatically generates a polished zoom region (pre-roll, hold-after, asymmetric easing, merge-with-neighbors all applied per best practice). The user can drop hotspots manually in the editor; you can also place them via this tool when the user describes where the action is.",
+          "Add a hotspot to a video clip - a single point at (time, target_x, target_y) tagged with a kind. Hotspots are the SOURCE OF TRUTH for derived zoom regions: adding a hotspot automatically generates a polished zoom region (pre-roll, hold-after, asymmetric easing, merge-with-neighbors all applied per best practice). The user can drop hotspots manually in the editor; you can also place them via this tool when the user describes where the action is.",
           "",
           "Pick `kind` based on what's happening:",
-          "  - `click`  → button press, link, dropdown — tight 2.3x zoom, ~2s region",
-          "  - `typing` → input fields, code editing, sustained input — 1.8x zoom, longer hold (~2.5s)",
-          "  - `scroll` → page/list scrolling — light 1.4x zoom, preserves orientation",
-          "  - `look`   → 'look here' callout for ambient emphasis — 1.5x soft zoom",
+          "  - `click`  → button press, link, dropdown - tight 2.3x zoom, ~2s region",
+          "  - `typing` → input fields, code editing, sustained input - 1.8x zoom, longer hold (~2.5s)",
+          "  - `scroll` → page/list scrolling - light 1.4x zoom, preserves orientation",
+          "  - `look`   → 'look here' callout for ambient emphasis - 1.5x soft zoom",
           "",
-          "If you want non-default scale/holdAfter etc, supply them; otherwise the kind's defaults are used. After insert, derived zoom regions are regenerated automatically — you do NOT need to also call add_zoom.",
+          "If you want non-default scale/holdAfter etc, supply them; otherwise the kind's defaults are used. After insert, derived zoom regions are regenerated automatically - you do NOT need to also call add_zoom.",
         ].join("\n"),
         parameters: {
           type: "object",
@@ -1569,7 +1580,7 @@ export function getToolDefinitions() {
       type: "function" as const,
       function: {
         name: "update_hotspot",
-        description: "Update a hotspot's params (kind, scale, holdAfter, etc.). The derived zoom region is automatically regenerated. Switching `kind` resets unspecified params to that kind's defaults — clean for 'change this click to a typing zoom'.",
+        description: "Update a hotspot's params (kind, scale, holdAfter, etc.). The derived zoom region is automatically regenerated. Switching `kind` resets unspecified params to that kind's defaults - clean for 'change this click to a typing zoom'.",
         parameters: {
           type: "object",
           properties: {
@@ -1624,7 +1635,7 @@ export function getToolDefinitions() {
       type: "function" as const,
       function: {
         name: "analyze_scenes",
-        description: "VISION TOOL: Detect scene changes across every clip on a video track, capture a key frame at each boundary, and describe each frame using the vision LLM. Use this when you need to understand the visual contents of a track end-to-end — e.g. 'what's in this video?', 'summarize the footage', 'find all scenes with X'. Bulk operation: can be slow on long tracks. For a single moment, prefer describe_frame_at; for a not-yet-placed asset, prefer describe_asset_frame.",
+        description: "VISION TOOL: Detect scene changes across every clip on a video track, capture a key frame at each boundary, and describe each frame using the vision LLM. Use this when you need to understand the visual contents of a track end-to-end - e.g. 'what's in this video?', 'summarize the footage', 'find all scenes with X'. Bulk operation: can be slow on long tracks. For a single moment, prefer describe_frame_at; for a not-yet-placed asset, prefer describe_asset_frame.",
         parameters: {
           type: "object",
           properties: {
@@ -1688,7 +1699,7 @@ export function getToolDefinitions() {
       type: "function" as const,
       function: {
         name: "describe_asset_frame",
-        description: "VISION TOOL: Describe a frame from a video or image asset in the project's asset library, without placing it on the timeline. Use this when the user asks about something in the asset browser, a generated image/video, or any asset they haven't dragged to the timeline yet (e.g. 'what's in that generated clip?', 'does this image have a person?'). For images, the file is described directly. For videos, defaults to the midpoint frame — pass `time` to pick a different moment.",
+        description: "VISION TOOL: Describe a frame from a video or image asset in the project's asset library, without placing it on the timeline. Use this when the user asks about something in the asset browser, a generated image/video, or any asset they haven't dragged to the timeline yet (e.g. 'what's in that generated clip?', 'does this image have a person?'). For images, the file is described directly. For videos, defaults to the midpoint frame - pass `time` to pick a different moment.",
         parameters: {
           type: "object",
           properties: {
@@ -1706,7 +1717,7 @@ export function getToolDefinitions() {
       type: "function" as const,
       function: {
         name: "describe_last_frame",
-        description: "VISION TOOL: Describe the LAST visible frame of a video clip (timeline-aware: respects trimEnd and split clips) or a video asset. Use this instead of guessing a near-end timestamp with describe_frame_at / describe_asset_frame — those frequently fail near the end because reported duration can overshoot the decodable range. Especially useful before run_fflf_workflow when you need to know what the start frame should connect *from*.",
+        description: "VISION TOOL: Describe the LAST visible frame of a video clip (timeline-aware: respects trimEnd and split clips) or a video asset. Use this instead of guessing a near-end timestamp with describe_frame_at / describe_asset_frame - those frequently fail near the end because reported duration can overshoot the decodable range. Especially useful before run_fflf_workflow when you need to know what the start frame should connect *from*.",
         parameters: {
           type: "object",
           properties: {
@@ -1772,7 +1783,7 @@ export function getToolDefinitions() {
           type: "object",
           properties: {
             url: { type: "string", description: "Image URL or local path" },
-            description: { type: "string", description: "Short description of the image — stored as the asset's prompt and used for semantic search. Should capture what the image shows." },
+            description: { type: "string", description: "Short description of the image - stored as the asset's prompt and used for semantic search. Should capture what the image shows." },
             source_page_url: { type: "string", description: "Optional: the page the image was found on (for provenance)" },
           },
           required: ["url"],
@@ -1784,7 +1795,7 @@ export function getToolDefinitions() {
       function: {
         name: "fetch_video_subtitles",
         description:
-          "Read a video's subtitles/captions from a URL (YouTube, X/Twitter, Vimeo, news embeds, etc.) WITHOUT downloading the video. Returns a timestamped transcript so you can locate exactly when a quote is said, then pass that span to download_video. Cheap first step — always try this before downloading. If the video has no captions, it says so and you fall back to download_video (full) + transcribe_media_file.",
+          "Read a video's subtitles/captions from a URL (YouTube, X/Twitter, Vimeo, news embeds, etc.) WITHOUT downloading the video. Returns a timestamped transcript so you can locate exactly when a quote is said, then pass that span to download_video. Cheap first step - always try this before downloading. If the video has no captions, it says so and you fall back to download_video (full) + transcribe_media_file.",
         parameters: {
           type: "object",
           properties: {
@@ -1807,7 +1818,7 @@ export function getToolDefinitions() {
             url: { type: "string", description: "The video page URL." },
             start_time: { type: "number", description: "Span start in seconds. Omit to download the whole video." },
             end_time: { type: "number", description: "Span end in seconds. Omit to download the whole video." },
-            description: { type: "string", description: "What the clip shows / the quote said — stored as the asset's description for search and review." },
+            description: { type: "string", description: "What the clip shows / the quote said - stored as the asset's description for search and review." },
             source_page_url: { type: "string", description: "Optional provenance URL (if different from url)." },
           },
           required: ["url"],
@@ -2019,7 +2030,7 @@ export async function streamChat(
       }
     );
 
-    // 5 minute timeout — LLM inference with vision can take a long time
+    // 5 minute timeout - LLM inference with vision can take a long time
     req.setTimeout(300_000, () => {
       req.destroy(new Error("LLM request timed out (5 min)"));
     });
@@ -2060,14 +2071,14 @@ export async function chatCompletion(
     /**
      * OpenAI-compatible `tool_choice`. Use an object like
      * `{ type: "function", function: { name: "submit_x" } }` to force
-     * the model into a specific function call — shuts down preamble and
+     * the model into a specific function call - shuts down preamble and
      * (on most providers) the reasoning_content block too.
      */
     toolChoice?: "auto" | "required" | "none" | { type: "function"; function: { name: string } };
     /**
      * Override the mid-stream idle timeout. Default 90s. Bump this for
      * workloads where the model legitimately pauses between chunks for
-     * long stretches — e.g. local LMStudio serving a thinking-heavy
+     * long stretches - e.g. local LMStudio serving a thinking-heavy
      * model can go quiet for minutes between phases of generation.
      */
     idleTimeoutMs?: number;
@@ -2089,7 +2100,7 @@ export async function chatCompletion(
       messages: messages as unknown as OAIMessage[],
       tools: tools as unknown as OAITool[] | undefined,
       // Anthropic has thinking off by default and we never opt in here,
-      // so there's nothing to disable — left as a no-op.
+      // so there's nothing to disable - left as a no-op.
     });
   }
 
@@ -2101,7 +2112,7 @@ export async function chatCompletion(
     messages,
     temperature: config.temperature,
     [tokenLimitKey]: overrides?.maxOutputTokens ?? config.maxOutputTokens,
-    // Streaming is an internal implementation detail here — we assemble the
+    // Streaming is an internal implementation detail here - we assemble the
     // full response and return the same OAIChatResponse-shaped object that
     // the old non-streaming path did. The reason to stream: a non-streaming
     // request blocks on the full generation before any bytes come back, and
@@ -2125,19 +2136,19 @@ export async function chatCompletion(
     // Per-provider flags to minimize server-side chain-of-thought. The
     // providers use overlapping-but-not-identical enums for `reasoning_effort`,
     // so we pick the lowest value that's safe across all of them:
-    //   OpenAI  (gpt-5.x): `none|low|medium|high|xhigh` — use "none", but
+    //   OpenAI  (gpt-5.x): `none|low|medium|high|xhigh` - use "none", but
     //   /v1/chat/completions rejects the key whenever function tools are
     //   attached ("Function tools with reasoning_effort are not supported
     //   … Please use /v1/responses instead"), so we skip it in that case
     //   and accept the model's default reasoning behavior.
-    //   Moonshot/Kimi: `minimal|low|medium|high` — accepts "low".
-    //   vLLM (Qwen, etc.): `none|low|medium|high` — 400s on "minimal"
+    //   Moonshot/Kimi: `minimal|low|medium|high` - accepts "low".
+    //   vLLM (Qwen, etc.): `none|low|medium|high` - 400s on "minimal"
     //   ("Input should be 'none', 'low', 'medium' or 'high'").
     //   "low" is the lowest value the Moonshot/vLLM branch can both accept;
     //   for Moonshot the reduction below "minimal" doesn't matter in
     //   practice since `enable_thinking=false` is the hard off switch.
     //   OpenAI 400s on `enable_thinking`, so it only goes to non-OpenAI.
-    // We intentionally skip `thinking: false` — Moonshot/Anthropic both
+    // We intentionally skip `thinking: false` - Moonshot/Anthropic both
     // require `thinking` to be an object when present (Moonshot 400s with
     // "bool is not acceptable").
     const hasTools = Array.isArray(tools) && tools.length > 0;
@@ -2256,7 +2267,7 @@ export async function chatCompletion(
  * expect from a non-streamed completion: `choices[0].message.{content,
  * reasoning_content, tool_calls}` plus `choices[0].finish_reason`.
  *
- * `onTick` is called every time a chunk is consumed — used by the caller
+ * `onTick` is called every time a chunk is consumed - used by the caller
  * to reset its idle-timeout watchdog.
  */
 async function assembleStreamedCompletion(
@@ -2312,7 +2323,7 @@ async function assembleStreamedCompletion(
           }
         }
       } catch {
-        // Malformed chunk — ignore and keep reading. Providers occasionally
+        // Malformed chunk - ignore and keep reading. Providers occasionally
         // emit partial JSON mid-chunk that the next chunk completes.
       }
     }

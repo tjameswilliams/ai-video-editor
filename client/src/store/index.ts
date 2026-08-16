@@ -30,6 +30,8 @@ interface UndoSlice {
 
 interface SettingsSlice {
   settings: Record<string, string>;
+  /** True once the first loadSettings round-trip has completed - before that, {} means "unknown", not "unconfigured". */
+  settingsLoaded: boolean;
   loadSettings: () => Promise<void>;
   updateSettings: (data: Record<string, string>) => Promise<void>;
   showSettings: boolean;
@@ -117,9 +119,10 @@ export const useStore = create<AppState>((...a) => {
 
     // Settings
     settings: {},
+    settingsLoaded: false,
     loadSettings: async () => {
       const settings = await api.getSettings();
-      set({ settings });
+      set({ settings, settingsLoaded: true });
     },
     updateSettings: async (data) => {
       const settings = await api.updateSettings(data);

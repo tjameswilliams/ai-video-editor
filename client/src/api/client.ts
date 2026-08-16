@@ -1,9 +1,9 @@
-import type { Project, Folder, Track, Clip, ClipZoom, Hotspot, Overlay, Transition, SceneDescription, Transcription, Marker, ChatMessage, HistoryState, UndoRedoResult, Plan, ComfyWorkflowSummary, Asset, AssetProvenance, Styleguide, StyleguideAnimation, StyleguideBrandAsset, AttachedStyleguideSummary } from "../types";
+import type { Project, Folder, Track, Clip, ClipZoom, Hotspot, Overlay, Transition, SceneDescription, Transcription, Marker, ChatMessage, HistoryState, UndoRedoResult, Plan, ComfyWorkflowSummary, McpServerInfo, Asset, AssetProvenance, Styleguide, StyleguideAnimation, StyleguideBrandAsset, AttachedStyleguideSummary } from "../types";
 
 /**
  * Error thrown for any non-2xx API response. Carries the HTTP status and the
  * parsed JSON body (falling back to raw text) so callers can branch on
- * `err.status`/`err.body` instead of regex-parsing the message string — which
+ * `err.status`/`err.body` instead of regex-parsing the message string - which
  * silently breaks the moment the message format changes.
  */
 export class ApiError extends Error {
@@ -294,7 +294,7 @@ export const api = {
       method: "POST", body: JSON.stringify({ projectId }),
     }),
 
-  // Detached agent runs — background chat loops that survive navigating away.
+  // Detached agent runs - background chat loops that survive navigating away.
   listActiveRuns: (projectId: string) =>
     request<{ runs: Array<{ runId: string; assistantMsgId: string; status: string; projectId: string | null }> }>(
       `/runs/active?projectId=${encodeURIComponent(projectId)}`,
@@ -380,6 +380,25 @@ export const api = {
   updateSettings: (data: Record<string, string>) =>
     request<Record<string, string>>("/settings", { method: "PUT", body: JSON.stringify(data) }),
 
+  // Preflight / onboarding
+  preflight: (checks?: string[]) =>
+    request<{ ok: boolean; checks: Record<string, { ok: boolean; detail: string; ms: number }> }>(
+      `/preflight${checks && checks.length ? `?checks=${checks.join(",")}` : ""}`,
+    ),
+  llmTest: (data: { apiBaseUrl: string; apiKey?: string; model: string; provider?: string }) =>
+    request<{ ok: boolean; detail: string }>("/preflight/llm-test", { method: "POST", body: JSON.stringify(data) }),
+  llmModels: (data: { apiBaseUrl: string; apiKey?: string; provider?: string }) =>
+    request<{ ok: boolean; detail: string; models: string[] }>("/preflight/llm-models", { method: "POST", body: JSON.stringify(data) }),
+
+  // MCP servers
+  listMcpServers: () => request<McpServerInfo[]>("/mcp-servers"),
+  addMcpServer: (data: { name: string; command: string; args: string[]; env: Record<string, string>; enabled?: boolean }) =>
+    request<McpServerInfo>("/mcp-servers", { method: "POST", body: JSON.stringify(data) }),
+  updateMcpServer: (id: string, data: Partial<{ name: string; command: string; args: string[]; env: Record<string, string>; enabled: boolean }>) =>
+    request<McpServerInfo>(`/mcp-servers/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteMcpServer: (id: string) =>
+    request<{ ok: boolean }>(`/mcp-servers/${id}`, { method: "DELETE" }),
+
   // ComfyUI workflows
   listComfyWorkflows: () => request<ComfyWorkflowSummary[]>("/plugins/comfyui/workflows"),
   updateComfyWorkflow: (id: string, data: Record<string, unknown>) =>
@@ -453,7 +472,7 @@ export const api = {
     }),
 
   // Media file URL. Idempotent: image overlays store their reference
-  // inconsistently — a bare filename in `filePath` (drag-drop) or an already
+  // inconsistently - a bare filename in `filePath` (drag-drop) or an already
   // built `/api/uploads/<file>` URL in `src` (schema/LLM `image.basic` flow).
   // Passing an already-prefixed value (or an absolute/data URL) through must
   // return it unchanged, otherwise it becomes `/api/uploads//api/uploads/...`

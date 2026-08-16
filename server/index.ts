@@ -23,6 +23,7 @@ import assetRoutes from "./routes/assets";
 import customComponentRoutes from "./routes/customComponents";
 import styleguideRoutes from "./routes/styleguides";
 import runRoutes from "./routes/runs";
+import preflightRoutes from "./routes/preflight";
 import { mcpClientManager } from "./lib/mcp/clientManager";
 import { backfillOverlayComponents } from "./lib/overlayMigration";
 import { reconcileInterruptedRuns } from "./lib/agentRuns";
@@ -39,7 +40,7 @@ backfillOverlayComponents()
   .catch((err) => console.error("[overlay-migration] Backfill failed:", err));
 
 // On boot there are no in-memory runs, so any DB row still marked "running" (or
-// message still "streaming") was orphaned by a restart — mark them terminal so
+// message still "streaming") was orphaned by a restart - mark them terminal so
 // the UI doesn't show phantom in-flight work.
 Promise.all([reconcileInterruptedRuns(), reconcileStreamingMessages()])
   .then(([runs, msgs]) => {
@@ -49,7 +50,27 @@ Promise.all([reconcileInterruptedRuns(), reconcileStreamingMessages()])
   })
   .catch((err) => console.error("[runs] reconcile failed:", err));
 
-app.use("/api/*", cors({ origin: "*" }));
+// Same-origin only. The client is served from this same server (Electron)
+// or proxied through Vite (dev), so no cross-origin access is needed - and a
+// wildcard here would let any web page the user visits read responses off
+// the local port. cors() with no origin config echoes nothing permissive.
+app.use("/api/*", cors({ origin: [] }));
+
+// When an API token is configured (Electron sets one at startup), every
+// mutating request must carry it in x-ave-token. GETs are exempt because
+// media loads (<img>/<video>, Remotion's Chromium fetching /api/uploads/…,
+// download links) can't attach headers - cross-origin *reading* of GETs is
+// already blocked by the same-origin CORS policy above, and secrets in GET
+// bodies are masked at the route level (see routes/settings.ts).
+app.use("/api/*", async (c, next) => {
+  const { getApiToken } = await import("./lib/config");
+  const token = getApiToken();
+  if (!token || c.req.method === "GET" || c.req.method === "HEAD" || c.req.method === "OPTIONS") {
+    return next();
+  }
+  if (c.req.header("x-ave-token") === token) return next();
+  return c.json({ error: "Unauthorized - missing or invalid x-ave-token header" }, 401);
+});
 
 app.get("/api/health", (c) => c.json({ ok: true }));
 
@@ -76,6 +97,7 @@ app.route("/api", assetRoutes);
 app.route("/api", customComponentRoutes);
 app.route("/api", styleguideRoutes);
 app.route("/api", runRoutes);
+app.route("/api", preflightRoutes);
 
 // Init external MCP connections on startup
 mcpClientManager.initAll().catch((err) =>
@@ -89,7 +111,7 @@ const isElectron = typeof process !== "undefined" && process.versions && !!proce
 
 if (!isBun && !isElectron) {
   const { serve } = await import("@hono/node-server");
-  const server = serve({ fetch: app.fetch, port });
+  const server = serve({ fetch: app.fetch, port, hostname: "127.0.0.1" });
   console.log(`[server] Listening on http://localhost:${port}`);
   (globalThis as Record<string, unknown>).__honoServer = server;
   const { setApiPort } = await import("./lib/config");
@@ -108,6 +130,9 @@ export { app, port };
 
 export default {
   port,
+  // Loopback only - this server carries API keys and spawns local tools;
+  // it must never be reachable from the network.
+  hostname: "127.0.0.1",
   fetch: app.fetch,
   idleTimeout: 0,
   maxRequestBodySize: 1024 * 1024 * 500,

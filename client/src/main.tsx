@@ -5,6 +5,8 @@ import * as Remotion from "remotion";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import "./index.css";
+// Must run before anything issues a fetch - installs the API auth header.
+import "./lib/apiAuth";
 
 // Expose React/Remotion singletons to dynamically-imported custom Remotion
 // components. The /_modules/ bridges (referenced by the importmap in

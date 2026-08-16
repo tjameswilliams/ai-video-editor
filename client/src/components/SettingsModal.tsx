@@ -3,6 +3,7 @@ import { useStore } from "../store";
 import { useBackdropDismiss } from "../lib/useBackdropDismiss";
 import { WorkflowCheckboxDropdown } from "./comfy/WorkflowCheckboxDropdown";
 import { WorkflowMappingPanel } from "./comfy/WorkflowMappingPanel";
+import { MCPSettings } from "./MCPSettings";
 
 const TABS = [
   { id: "llm", label: "LLM" },
@@ -14,6 +15,7 @@ const TABS = [
   { id: "embeddings", label: "Embeddings" },
   { id: "web", label: "Web" },
   { id: "comfyui", label: "ComfyUI" },
+  { id: "mcp", label: "MCP" },
 ] as const;
 
 type TabId = typeof TABS[number]["id"];
@@ -28,8 +30,10 @@ function savedForm(settings: Record<string, string>) {
     apiBaseUrl: settings.apiBaseUrl || "http://localhost:11434/v1",
     apiKey: settings.apiKey || "",
     model: settings.model || "llama3.2",
+    provider: settings.provider || "auto",
     temperature: settings.temperature || "0.7",
     contextWindow: settings.contextWindow || "128000",
+    maxOutputTokens: settings.maxOutputTokens || "16384",
     systemPrompt: settings.systemPrompt || "",
     sttApiBaseUrl: settings.sttApiBaseUrl || "https://api.openai.com/v1",
     sttApiKey: settings.sttApiKey || "",
@@ -51,7 +55,7 @@ function savedForm(settings: Record<string, string>) {
     braveSearchApiKey: settings.braveSearchApiKey || "",
     googleSearchApiKey: settings.googleSearchApiKey || "",
     googleSearchCx: settings.googleSearchCx || "",
-    subAgentsEnabled: settings.subAgentsEnabled === "true" ? "true" : "false",
+    subAgentsEnabled: settings.subAgentsEnabled === "false" ? "false" : "true",
     genPromptApiBaseUrl: settings.genPromptApiBaseUrl || "",
     genPromptApiKey: settings.genPromptApiKey || "",
     genPromptModel: settings.genPromptModel || "",
@@ -85,7 +89,7 @@ export function SettingsModal() {
     [],
   );
   const {
-    apiBaseUrl, apiKey, model, temperature, contextWindow, systemPrompt,
+    apiBaseUrl, apiKey, model, provider, temperature, contextWindow, maxOutputTokens, systemPrompt,
     sttApiBaseUrl, sttApiKey, sttModel,
     visionApiBaseUrl, visionApiKey, visionModel,
     authoringApiBaseUrl, authoringApiKey, authoringModel,
@@ -98,7 +102,7 @@ export function SettingsModal() {
   } = form;
   const subAgentsEnabled = form.subAgentsEnabled === "true";
 
-  // Re-seed the form only when the persisted values actually change — keying on
+  // Re-seed the form only when the persisted values actually change - keying on
   // the store object's identity would wipe in-progress edits whenever anything
   // else in the app touched settings.
   const savedKey = JSON.stringify(saved);
@@ -114,7 +118,7 @@ export function SettingsModal() {
   };
 
   // Click-outside closes only on a press that started on the backdrop, and
-  // never once there are unsaved changes — discarding those takes Cancel.
+  // never once there are unsaved changes - discarding those takes Cancel.
   const backdrop = useBackdropDismiss(() => setShowSettings(false), dirty);
 
   return (
@@ -127,7 +131,7 @@ export function SettingsModal() {
         <div className="px-5 pt-5 pb-0">
           <h2 className="text-lg font-semibold text-zinc-200 mb-3">Settings</h2>
 
-          {/* Tabs — wrap rather than overflow the dialog */}
+          {/* Tabs - wrap rather than overflow the dialog */}
           <div className="flex flex-wrap gap-x-1 gap-y-0.5 border-b border-zinc-700">
             {TABS.map((t) => (
               <button
@@ -152,8 +156,21 @@ export function SettingsModal() {
               <Field label="API Base URL" value={apiBaseUrl} onChange={set("apiBaseUrl")} />
               <Field label="API Key" value={apiKey} onChange={set("apiKey")} type="password" />
               <Field label="Model" value={model} onChange={set("model")} />
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1">Provider Protocol</label>
+                <select
+                  value={provider}
+                  onChange={(e) => set("provider")(e.target.value)}
+                  className="w-full bg-zinc-800 text-zinc-200 text-xs px-2 py-1.5 rounded border border-zinc-700 focus:outline-none focus:border-blue-500"
+                >
+                  <option value="auto">Auto-detect (Anthropic for api.anthropic.com URLs, otherwise OpenAI-compatible)</option>
+                  <option value="anthropic">Anthropic Messages API</option>
+                  <option value="openai">OpenAI-compatible</option>
+                </select>
+              </div>
               <Field label="Temperature" value={temperature} onChange={set("temperature")} />
               <Field label="Context Window" value={contextWindow} onChange={set("contextWindow")} />
+              <Field label="Max Output Tokens" value={maxOutputTokens} onChange={set("maxOutputTokens")} />
               <TextAreaField
                 label="System Prompt (optional)"
                 value={systemPrompt}
@@ -175,7 +192,7 @@ export function SettingsModal() {
 
           {tab === "authoring" && (
             <div className="space-y-3">
-              <p className="text-[10px] text-zinc-500 mb-1">Used by the custom-infographic generator to author Remotion components. Thinking-tuned models (e.g. Kimi-k2.6) are great for the planning agent but burn minutes of CoT on code generation — point this at a non-thinking model. Leave Model blank to inherit the main LLM model; leave URL/Key blank to use the main provider.</p>
+              <p className="text-[10px] text-zinc-500 mb-1">Used by the custom-infographic generator to author Remotion components. Thinking-tuned models (e.g. Kimi-k2.6) are great for the planning agent but burn minutes of CoT on code generation - point this at a non-thinking model. Leave Model blank to inherit the main LLM model; leave URL/Key blank to use the main provider.</p>
               <Field label="Authoring API URL" value={authoringApiBaseUrl} onChange={set("authoringApiBaseUrl")} />
               <Field label="Authoring API Key" value={authoringApiKey} onChange={set("authoringApiKey")} type="password" />
               <Field label="Authoring Model" value={authoringModel} onChange={set("authoringModel")} />
@@ -221,7 +238,7 @@ export function SettingsModal() {
 
           {tab === "web" && (
             <div className="space-y-3">
-              <p className="text-[10px] text-zinc-500 mb-1">Configure the web_search tool used by the AI for research and finding stock imagery. Brave is recommended (free tier: 2000 queries/month at <a href="https://brave.com/search/api/" target="_blank" rel="noreferrer" className="underline">brave.com/search/api/</a>). Falls back to DuckDuckGo if none are set — may hit CAPTCHA under heavy use.</p>
+              <p className="text-[10px] text-zinc-500 mb-1">Configure the web_search tool used by the AI for research and finding stock imagery. Brave is recommended (free tier: 2000 queries/month at <a href="https://brave.com/search/api/" target="_blank" rel="noreferrer" className="underline">brave.com/search/api/</a>). Falls back to DuckDuckGo if none are set - may hit CAPTCHA under heavy use.</p>
               <Field label="Brave Search API Key" value={braveSearchApiKey} onChange={set("braveSearchApiKey")} type="password" />
               <div className="pt-2 border-t border-zinc-800">
                 <p className="text-[10px] text-zinc-500 mb-2">Or use Google Custom Search (requires an API key and a Custom Search Engine ID).</p>
@@ -252,7 +269,7 @@ export function SettingsModal() {
               </div>
 
               <div className="pt-2 border-t border-zinc-800">
-                <p className="text-[10px] text-zinc-400 font-medium mb-2">Generation-prompt sub-agent — expands briefs into detailed prompts and runs generation. Blank inherits main LLM.</p>
+                <p className="text-[10px] text-zinc-400 font-medium mb-2">Generation-prompt sub-agent - expands briefs into detailed prompts and runs generation. Blank inherits main LLM.</p>
                 <div className="space-y-2">
                   <Field label="Gen-prompt API URL" value={genPromptApiBaseUrl} onChange={set("genPromptApiBaseUrl")} />
                   <Field label="Gen-prompt API Key" value={genPromptApiKey} onChange={set("genPromptApiKey")} type="password" />
@@ -268,7 +285,7 @@ export function SettingsModal() {
               </div>
 
               <div className="pt-2 border-t border-zinc-800">
-                <p className="text-[10px] text-zinc-400 font-medium mb-2">Analysis sub-agent — read-only scene/transcript investigation. Blank inherits main LLM.</p>
+                <p className="text-[10px] text-zinc-400 font-medium mb-2">Analysis sub-agent - read-only scene/transcript investigation. Blank inherits main LLM.</p>
                 <div className="space-y-2">
                   <Field label="Analysis API URL" value={analysisApiBaseUrl} onChange={set("analysisApiBaseUrl")} />
                   <Field label="Analysis API Key" value={analysisApiKey} onChange={set("analysisApiKey")} type="password" />
@@ -284,26 +301,28 @@ export function SettingsModal() {
               </div>
 
               <div className="pt-2 border-t border-zinc-800">
-                <p className="text-[10px] text-zinc-400 font-medium mb-2">Clip-hunt sub-agent — finds web footage of someone saying something and places candidates for review.</p>
+                <p className="text-[10px] text-zinc-400 font-medium mb-2">Clip-hunt sub-agent - finds web footage of someone saying something and places candidates for review.</p>
                 <TextAreaField
                   label="Clip-hunt System Prompt (optional)"
                   value={clipHuntSystemPrompt}
                   onChange={set("clipHuntSystemPrompt")}
                   placeholder="Leave blank for the built-in prompt."
-                  hint={'Replaces the built-in sub-agent prompt. Use the placeholders {SUBJECT}, {QUOTE}, {MAX}, and {REVIEW_TRACK_ID} — they are substituted per hunt, and clips must be placed on {REVIEW_TRACK_ID}.'}
+                  hint={'Replaces the built-in sub-agent prompt. Use the placeholders {SUBJECT}, {QUOTE}, {MAX}, and {REVIEW_TRACK_ID} - they are substituted per hunt, and clips must be placed on {REVIEW_TRACK_ID}.'}
                 />
               </div>
             </div>
           )}
 
           {tab === "comfyui" && <ComfyUISettings />}
+
+          {tab === "mcp" && <MCPSettings />}
         </div>
 
         {/* Footer */}
         <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-zinc-800">
           {dirty && (
             <span className="mr-auto text-[10px] text-amber-400/80">
-              Unsaved changes — Save or Cancel to close
+              Unsaved changes - Save or Cancel to close
             </span>
           )}
           <button onClick={() => setShowSettings(false)} className="text-xs px-3 py-1.5 rounded bg-zinc-700 hover:bg-zinc-600 text-zinc-300">
@@ -486,7 +505,7 @@ function ComfyUISettings() {
     t2m: "bg-pink-600/30 text-pink-300",
     tts: "bg-teal-600/30 text-teal-300",
     ia2v: "bg-cyan-600/30 text-cyan-300",
-    // VA types share a hue — they're the same capability with/without an image.
+    // VA types share a hue - they're the same capability with/without an image.
     t2va: "bg-indigo-600/30 text-indigo-300",
     i2va: "bg-indigo-600/30 text-indigo-300",
     // r2v also emits its own audio, but its input is a reference SET rather
@@ -606,7 +625,7 @@ function ComfyUISettings() {
 
 /**
  * Surfaces the mapping state in the list. An unmapped workflow still renders
- * via the heuristics, so this is a nudge rather than an error — except that
+ * via the heuristics, so this is a nudge rather than an error - except that
  * "unmapped" is exactly the state in which a prompt can silently fail to inject.
  */
 function MapStatusBadge({ status }: { status: string | null | undefined }) {
@@ -725,7 +744,7 @@ function WorkflowEditor({ wfId, initial, onSaved, onRemap }: {
         }
         setJsonStatus("Replaced");
         setTimeout(() => setJsonStatus((s) => s === "Replaced" ? null : s), 2000);
-        // New graph, so the confirmed map may no longer describe it — open a
+        // New graph, so the confirmed map may no longer describe it - open a
         // session seeded with the old map so the agent revises rather than
         // starts over.
         onRemap();
