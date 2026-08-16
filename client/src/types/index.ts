@@ -364,6 +364,14 @@ export interface ChatAttachment {
   type: string;
 }
 
+/** A prompt submitted while the agent was busy, waiting to be sent after the
+ *  run completes (or steered into the running agent on request). */
+export interface QueuedPrompt {
+  id: string;
+  content: string;
+  attachments?: ChatAttachment[];
+}
+
 export interface PlanStep {
   id: string;
   label: string;

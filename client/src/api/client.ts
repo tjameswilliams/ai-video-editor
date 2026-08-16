@@ -301,6 +301,10 @@ export const api = {
     ),
   cancelRun: (runId: string) =>
     request<{ ok: boolean }>(`/runs/${runId}/cancel`, { method: "POST" }),
+  steerRun: (runId: string, content: string) =>
+    request<{ ok: boolean; messageId: string }>(`/runs/${runId}/steer`, {
+      method: "POST", body: JSON.stringify({ content }),
+    }),
   cancelRunToolCall: (runId: string, toolCallId: string) =>
     request<{ ok: boolean }>(`/runs/${runId}/tool-calls/${encodeURIComponent(toolCallId)}/cancel`, { method: "POST" }),
   cancelRunSubagent: (runId: string, delegateId: string) =>

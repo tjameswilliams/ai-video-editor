@@ -76,6 +76,22 @@ app.post("/runs/:runId/cancel", (c) => {
 });
 
 /**
+ * Steer a running agent: inject a user prompt at the next turn boundary of the
+ * loop, without waiting for the run to complete. 409 if the run already
+ * finished (the client should fall back to sending it as a normal message).
+ */
+app.post("/runs/:runId/steer", async (c) => {
+  const run = registry.get(c.req.param("runId"));
+  if (!run) return c.json({ error: "run not found" }, 404);
+  const body = await c.req.json().catch(() => ({} as { content?: string }));
+  const content = typeof body.content === "string" ? body.content.trim() : "";
+  if (!content) return c.json({ error: "content is required" }, 400);
+  const accepted = run.steer(content);
+  if (!accepted) return c.json({ error: "run already finished" }, 409);
+  return c.json({ ok: true, messageId: accepted.messageId });
+});
+
+/**
  * Cancel ONE in-flight tool call (e.g. a ComfyUI generation) without stopping
  * the run - the tool returns a "cancelled by user" result and the agent
  * continues. `ok: false` means the call already finished (or never existed).

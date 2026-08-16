@@ -448,6 +448,10 @@ export function ChatPane() {
   const isStreaming = useStore((s) => s.isStreaming);
   const isSummarizing = useStore((s) => s.isSummarizing);
   const sendChatMessage = useStore((s) => s.sendChatMessage);
+  const queuedPrompts = useStore((s) => s.queuedPrompts);
+  const queuePrompt = useStore((s) => s.queuePrompt);
+  const removeQueuedPrompt = useStore((s) => s.removeQueuedPrompt);
+  const steerQueuedPrompt = useStore((s) => s.steerQueuedPrompt);
   const stopStreaming = useStore((s) => s.stopStreaming);
   const clearMessages = useStore((s) => s.clearMessages);
   const retryLastMessage = useStore((s) => s.retryLastMessage);
@@ -554,13 +558,19 @@ export function ChatPane() {
   };
 
   const handleSend = () => {
-    if ((!input.trim() && attachments.length === 0) || isStreaming) return;
+    if (!input.trim() && attachments.length === 0) return;
     let content = input.trim() || "(attached files)";
     // In planning mode, instruct the AI to create a plan instead of executing directly
     if (planningMode && !activePlan) {
       content = `[PLAN MODE] Create a detailed step-by-step plan for this task. Do NOT execute yet - just present the plan for my review.\n\n${content}`;
     }
-    sendChatMessage(content, attachments.length > 0 ? attachments : undefined);
+    if (isStreaming) {
+      // Agent is busy: queue the prompt to run after the current turn, with a
+      // per-prompt Steer affordance to inject it into the running agent now.
+      queuePrompt(content, attachments.length > 0 ? attachments : undefined);
+    } else {
+      sendChatMessage(content, attachments.length > 0 ? attachments : undefined);
+    }
     setInput("");
     setAttachments([]);
     scrollToBottom("auto");
@@ -792,6 +802,43 @@ export function ChatPane() {
         onDrop={handleDrop}
         onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; }}
       >
+        {/* Queued prompts: submitted while the agent was busy. Each runs after
+            the current turn finishes, or immediately via Steer. */}
+        {queuedPrompts.length > 0 && (
+          <div className="flex flex-col gap-1 mb-2">
+            {queuedPrompts.map((q) => (
+              <div key={q.id} className="flex items-start gap-2 bg-zinc-800/70 border border-zinc-700 rounded px-2 py-1.5 group">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-zinc-500 shrink-0 mt-0.5">
+                  <circle cx="12" cy="12" r="10" />
+                  <polyline points="12 6 12 12 16 14" />
+                </svg>
+                <span className="flex-1 text-[11px] text-zinc-300 leading-snug whitespace-pre-wrap break-words">
+                  {q.content}
+                  {q.attachments && q.attachments.length > 0 && (
+                    <span className="text-zinc-500"> ({q.attachments.length} attachment{q.attachments.length > 1 ? "s" : ""})</span>
+                  )}
+                </span>
+                {isStreaming && !inComponentMode && !inStyleguideMode && (!q.attachments || q.attachments.length === 0) && (
+                  <button
+                    onClick={() => steerQueuedPrompt(q.id)}
+                    title="Send to the running agent now"
+                    className="text-[10px] px-1.5 py-0.5 rounded bg-blue-900/50 border border-blue-700/50 text-blue-300 hover:bg-blue-800/60 hover:text-blue-200 shrink-0"
+                  >
+                    Steer
+                  </button>
+                )}
+                <button
+                  onClick={() => removeQueuedPrompt(q.id)}
+                  title="Remove from queue"
+                  className="text-[11px] text-zinc-500 hover:text-zinc-300 shrink-0 px-0.5"
+                >
+                  x
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
         {/* Attachment previews */}
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-1.5 mb-2">
@@ -901,7 +948,7 @@ export function ChatPane() {
               }
             }}
             onPaste={handlePaste}
-            placeholder={planningMode ? "Describe what you want to build..." : "Ask the AI editor..."}
+            placeholder={isStreaming ? "Queue a follow-up prompt..." : planningMode ? "Describe what you want to build..." : "Ask the AI editor..."}
             rows={1}
             className={`flex-1 text-zinc-200 text-xs px-3 py-2 rounded border resize-none overflow-hidden focus:outline-none ${
               planningMode
@@ -913,9 +960,16 @@ export function ChatPane() {
         </div>
         <div className="flex justify-end mt-2 gap-2">
           {isStreaming ? (
-            <Button variant="destructive" size="sm" icon="stop" onClick={stopStreaming}>
-              Stop
-            </Button>
+            <>
+              {(input.trim() || attachments.length > 0) && (
+                <Button variant="ghost" size="sm" iconRight="send" kbd="↵" onClick={handleSend}>
+                  Queue
+                </Button>
+              )}
+              <Button variant="destructive" size="sm" icon="stop" onClick={stopStreaming}>
+                Stop
+              </Button>
+            </>
           ) : (
             <Button
               variant={planningMode ? "plan" : "primary"}

@@ -173,6 +173,13 @@ export async function runProjectAgentLoop(run: AgentRun, ctx: ProjectLoopContext
         if (sse.isClosed()) break;
         turnCount++;
 
+        // Steered prompts land here, at the turn boundary: every declared tool
+        // call already has its tool reply, so a user turn is safe to append.
+        const steered = await run.drainSteers();
+        if (steered.length > 0) {
+          conversation.push({ role: "user", content: steered.join("\n\n") });
+        }
+
         const midLoopTokens = estimateFullContextUsage(conversation as any, toolsJson);
         if (midLoopTokens > threshold) {
           compactToolResults(conversation as any);
@@ -255,6 +262,16 @@ export async function runProjectAgentLoop(run: AgentRun, ctx: ProjectLoopContext
             console.log(`[chat] Tool narration detected - nudging LLM to call the tool (turn ${turnCount})`);
             conversation.push({ role: "assistant", content });
             conversation.push({ role: "user", content: nudge });
+            content = "";
+            thinking = "";
+            toolCalls = [];
+            continue;
+          }
+
+          // A steered prompt arrived while the model streamed its final
+          // response: keep the loop alive so the next turn picks it up.
+          if (run.hasPendingSteers() && turnCount < maxTurns) {
+            conversation.push({ role: "assistant", content: content || "" });
             content = "";
             thinking = "";
             toolCalls = [];

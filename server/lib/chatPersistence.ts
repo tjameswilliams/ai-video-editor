@@ -71,6 +71,11 @@ export function finalizeAssistantMessage(ref: ConversationRef, msg: Omit<StoredM
   return upsertMessage(ref, { ...msg, role: "assistant", status: "complete" });
 }
 
+/** Delete one message by id (dropping an empty placeholder on steer rotation). */
+export async function deleteMessage(_ref: ConversationRef, id: string): Promise<void> {
+  await db.delete(schema.chatMessages).where(eq(schema.chatMessages.id, id));
+}
+
 /** Delete every message in a project conversation (mid-stream summarize path). */
 export async function clearConversation(ref: ConversationRef): Promise<void> {
   await db.delete(schema.chatMessages).where(eq(schema.chatMessages.projectId, ref.id));

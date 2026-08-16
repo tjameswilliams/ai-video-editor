@@ -1,12 +1,15 @@
 import type { StateCreator } from "zustand";
+import { nanoid } from "nanoid";
 import { api } from "../api/client";
-import type { ChatMessage, ChatAttachment, Plan } from "../types";
+import type { ChatMessage, ChatAttachment, Plan, QueuedPrompt } from "../types";
 import {
   sendChatMessage as chatStreamSend,
   stopStreaming as chatStreamStop,
   retryLastMessage as chatStreamRetry,
   cancelToolCall as chatStreamCancelToolCall,
   cancelSubagent as chatStreamCancelSubagent,
+  steerPrompt as chatStreamSteer,
+  drainQueuedPrompts,
 } from "../lib/chatStream";
 import type { AppState } from "./index";
 
@@ -17,8 +20,12 @@ export interface ChatSlice {
   messagesLoaded: boolean;
   contextStatus: { used: number; total: number } | null;
   activePlan: Plan | null;
+  queuedPrompts: QueuedPrompt[];
   loadMessages: () => Promise<void>;
   sendChatMessage: (content: string, attachments?: ChatAttachment[]) => Promise<void>;
+  queuePrompt: (content: string, attachments?: ChatAttachment[]) => void;
+  removeQueuedPrompt: (id: string) => void;
+  steerQueuedPrompt: (id: string) => Promise<void>;
   stopStreaming: () => void;
   cancelToolCall: (toolCallId: string) => void;
   cancelSubagent: (delegateId: string) => void;
@@ -36,6 +43,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
   messagesLoaded: false,
   contextStatus: null,
   activePlan: null,
+  queuedPrompts: [],
 
   loadMessages: async () => {
     if (get().isStreaming) { set({ messagesLoaded: true }); return; }
@@ -65,6 +73,32 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
   },
 
   sendChatMessage: (content, attachments) => chatStreamSend(content, attachments),
+
+  queuePrompt: (content, attachments) => {
+    if (!get().isStreaming) {
+      // The run finished between the submit and this call: send directly.
+      void chatStreamSend(content, attachments);
+      return;
+    }
+    set({ queuedPrompts: [...get().queuedPrompts, { id: nanoid(), content, attachments }] });
+  },
+
+  removeQueuedPrompt: (id) => {
+    set({ queuedPrompts: get().queuedPrompts.filter((p) => p.id !== id) });
+  },
+
+  steerQueuedPrompt: async (id) => {
+    const prompt = get().queuedPrompts.find((p) => p.id === id);
+    if (!prompt) return;
+    const ok = await chatStreamSteer(prompt.content);
+    if (ok) {
+      set({ queuedPrompts: get().queuedPrompts.filter((p) => p.id !== id) });
+    } else if (!get().isStreaming) {
+      // No live run to steer into: fall back to the normal completion drain.
+      drainQueuedPrompts();
+    }
+  },
+
   stopStreaming: () => chatStreamStop(),
   cancelToolCall: (toolCallId) => chatStreamCancelToolCall(toolCallId),
   cancelSubagent: (delegateId) => chatStreamCancelSubagent(delegateId),
@@ -84,7 +118,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
         api.cancelActivePlan(p.id).catch((e) => console.error("[store] cancel plan failed", e));
       }
     }
-    set({ messages: [], messagesLoaded: true, contextStatus: null, activePlan: null });
+    set({ messages: [], messagesLoaded: true, contextStatus: null, activePlan: null, queuedPrompts: [] });
   },
 
   summarizeChat: async () => {

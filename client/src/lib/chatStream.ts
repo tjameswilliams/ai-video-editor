@@ -124,6 +124,38 @@ function makeEventHandler(ctx: StreamCtx) {
       assistantMsgId = parsed.id as string;
     }
 
+    // A steered prompt was injected into the running agent. The server rotated
+    // to a fresh assistant message so the transcript reads: assistant-so-far,
+    // steered user turn, new assistant reply. Mirror that rotation here.
+    if (parsed.type === "steer") {
+      const nextAssistantId = parsed.assistantMsgId as string;
+      const userMsgId = parsed.messageId as string;
+      const userContent = (parsed.content as string) || "";
+      if (nextAssistantId && nextAssistantId !== assistantMsgId) {
+        const priorEmpty = !assistantContent && !assistantThinking && toolCalls.length === 0 && segments.length === 0;
+        if (priorEmpty) {
+          // Nothing streamed yet: drop the empty in-flight bubble (the server
+          // deleted its placeholder row too).
+          const priorId = assistantMsgId;
+          setState((state) => ({ messages: state.messages.filter((m) => m.id !== priorId) }));
+        }
+        assistantContent = "";
+        assistantThinking = "";
+        toolCalls.length = 0;
+        segments.length = 0;
+        currentSegmentType = null;
+        for (const k of Object.keys(subagentIndex)) delete subagentIndex[k];
+        for (const k of Object.keys(pendingToolIndex)) delete pendingToolIndex[k];
+        assistantMsgId = nextAssistantId;
+      }
+      // Idempotent append: on reattach replay the message may already be loaded
+      // from the DB under the same id.
+      setState((state) => state.messages.some((m) => m.id === userMsgId)
+        ? {}
+        : { messages: [...state.messages, { id: userMsgId, role: "user" as const, content: userContent, timestamp: new Date().toISOString() }] });
+      return;
+    }
+
     if (parsed.type === "thinking") {
       assistantThinking += (parsed.content || parsed.text || "") as string;
       if (currentSegmentType === "thinking") {
@@ -423,6 +455,49 @@ async function streamProjectRun(runId: string, cursor: number, pid: string, assi
   await parseSSEStream(res.body.getReader(), { onEvent });
 }
 
+/**
+ * Send the oldest queued prompt if the agent is idle. Called whenever a stream
+ * finishes; each drained prompt's own completion drains the next in turn.
+ */
+export function drainQueuedPrompts() {
+  const { getState, setState } = useStore;
+  if (getState().isStreaming) return;
+  const queue = getState().queuedPrompts;
+  if (queue.length === 0) return;
+  const [next, ...rest] = queue;
+  setState({ queuedPrompts: rest });
+  void sendChatMessage(next.content, next.attachments);
+}
+
+/**
+ * Inject a prompt into the running project agent at its next turn boundary.
+ * Returns false when there is no live run to steer (the caller should leave the
+ * prompt queued so the normal completion drain picks it up).
+ */
+export async function steerPrompt(content: string): Promise<boolean> {
+  const { getState } = useStore;
+  let runId = focusedRunId;
+  if (!runId) {
+    // Narrow window where isStreaming flipped on before the POST returned a
+    // runId, or a run is live without a focused stream: look it up.
+    const pid = getState().project?.id;
+    if (!pid) return false;
+    try {
+      const { runs } = await api.listActiveRuns(pid);
+      runId = runs.find((r) => r.status === "running")?.runId ?? null;
+    } catch {
+      return false;
+    }
+  }
+  if (!runId) return false;
+  try {
+    const { ok } = await api.steerRun(runId, content);
+    return !!ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function sendChatMessage(content: string, attachments?: ChatAttachment[]) {
   const { getState, setState } = useStore;
 
@@ -510,6 +585,7 @@ export async function sendChatMessage(content: string, attachments?: ChatAttachm
       runStreamAbort = null;
       focusedRunId = null;
       setState({ isStreaming: false });
+      drainQueuedPrompts();
     }
     return;
   }
@@ -545,6 +621,7 @@ export async function sendChatMessage(content: string, attachments?: ChatAttachm
   } finally {
     abortController = null;
     setState({ isStreaming: false });
+    drainQueuedPrompts();
   }
 }
 
@@ -570,6 +647,7 @@ export async function reattachActiveRun() {
       runStreamAbort = null;
       focusedRunId = null;
       setState({ isStreaming: false });
+      drainQueuedPrompts();
     }
   } catch {
     setState({ isStreaming: false });
@@ -580,7 +658,9 @@ export async function reattachActiveRun() {
 export function detachFocusedStream() {
   if (runStreamAbort) { runStreamAbort.abort(); runStreamAbort = null; }
   focusedRunId = null;
-  useStore.setState({ isStreaming: false });
+  // Queued prompts belong to the conversation being left; dropping them here
+  // keeps them from firing into whatever chat gets focused next.
+  useStore.setState({ isStreaming: false, queuedPrompts: [] });
 }
 
 export function stopStreaming() {

@@ -9,6 +9,8 @@ import {
 import {
   beginAssistantMessage,
   finalizeAssistantMessage,
+  persistUserMessage,
+  deleteMessage,
 } from "./chatPersistence";
 
 /**
@@ -71,8 +73,14 @@ export class AgentRun {
   readonly ref: ConversationRef;
   readonly key: ConversationKey;
   readonly projectId: string | null;
-  readonly assistantMsgId: string;
   readonly abort = new AbortController();
+
+  // Rotates when a steered prompt splits the assistant turn, so it is a
+  // getter over a private field rather than a readonly.
+  private _assistantMsgId: string;
+  get assistantMsgId(): string {
+    return this._assistantMsgId;
+  }
 
   status: RunStatus = "running";
   error: string | null = null;
@@ -98,12 +106,17 @@ export class AgentRun {
   private readonly toolAborts = new Map<string, { ctrl: AbortController; unlink: () => void }>();
   private readonly subagentAborts = new Map<string, { ctrl: AbortController; unlink: () => void }>();
 
+  // Steered prompts waiting for the loop to reach a turn boundary. The user
+  // submitted them mid-run and clicked "steer" instead of leaving them queued
+  // client-side for after completion.
+  private pendingSteers: Array<{ messageId: string; content: string }> = [];
+
   constructor(ref: ConversationRef, opts: { projectId: string | null; assistantMsgId?: string; graceMs?: number }) {
     this.id = newId();
     this.ref = ref;
     this.key = makeConversationKey(ref.scope, ref.id);
     this.projectId = opts.projectId;
-    this.assistantMsgId = opts.assistantMsgId ?? newId();
+    this._assistantMsgId = opts.assistantMsgId ?? newId();
     this.graceMs = opts.graceMs ?? DEFAULT_GRACE_MS;
   }
 
@@ -246,6 +259,74 @@ export class AgentRun {
     return true;
   }
 
+  // --- Steered prompts --------------------------------------------------
+
+  /** Queue a user prompt for injection at the next turn boundary of the loop.
+   *  Returns the persisted-message id it will use, or null if the run is done. */
+  steer(content: string): { messageId: string } | null {
+    if (this.isTerminal()) return null;
+    const messageId = newId();
+    this.pendingSteers.push({ messageId, content });
+    return { messageId };
+  }
+
+  hasPendingSteers(): boolean {
+    return this.pendingSteers.length > 0;
+  }
+
+  /**
+   * Called only by the agent loop between LLM turns, where the conversation is
+   * in a valid state (every declared tool call already has its tool reply).
+   * Finalizes the assistant message accumulated so far so the steered user turn
+   * lands after it in the stored transcript (or drops the placeholder if
+   * nothing streamed yet), persists each steered prompt as a user message,
+   * rotates to a fresh assistant message id, and emits a `steer` event per
+   * prompt so attached clients mirror the transcript. Returns the injected
+   * prompt contents, oldest first.
+   */
+  async drainSteers(): Promise<string[]> {
+    if (this.pendingSteers.length === 0) return [];
+    const steers = this.pendingSteers.splice(0);
+
+    const priorEmpty =
+      !this.content && !this.thinking && this.toolCalls.length === 0 && this.segments.length === 0;
+    const priorId = this._assistantMsgId;
+    try {
+      if (priorEmpty) {
+        await deleteMessage(this.ref, priorId);
+      } else {
+        await finalizeAssistantMessage(this.ref, {
+          id: priorId,
+          content: this.content,
+          thinking: this.thinking || null,
+          toolCalls: this.toolCalls.length > 0 ? this.toolCalls : null,
+          segments: this.segments.length > 0 ? this.segments : null,
+        });
+      }
+      for (const s of steers) {
+        await persistUserMessage(this.ref, { id: s.messageId, content: s.content });
+      }
+    } catch (e) {
+      console.error("[agentRuns] failed to persist steered prompts:", (e as Error).message);
+    }
+
+    this.resetAccumulators();
+    this._assistantMsgId = newId();
+    try {
+      await beginAssistantMessage(this.ref, this._assistantMsgId);
+      await db.update(schema.agentRuns)
+        .set({ assistantMsgId: this._assistantMsgId, updatedAt: new Date().toISOString() })
+        .where(eq(schema.agentRuns.id, this.id));
+    } catch (e) {
+      console.error("[agentRuns] failed to rotate assistant message:", (e as Error).message);
+    }
+
+    for (const s of steers) {
+      this.emit("steer", { messageId: s.messageId, content: s.content, assistantMsgId: this._assistantMsgId });
+    }
+    return steers.map((s) => s.content);
+  }
+
   // --- Termination ------------------------------------------------------
 
   async complete(): Promise<void> { await this.finish("complete"); }
@@ -273,6 +354,21 @@ export class AgentRun {
       });
     } catch (e) {
       console.error("[agentRuns] failed to persist assistant message:", (e as Error).message);
+    }
+
+    // Steered prompts that never reached a turn boundary (run cancelled or
+    // errored first) must not vanish: persist them as trailing user messages
+    // and surface them to attached clients before the terminal event.
+    if (this.pendingSteers.length > 0) {
+      const orphaned = this.pendingSteers.splice(0);
+      for (const s of orphaned) {
+        try {
+          await persistUserMessage(this.ref, { id: s.messageId, content: s.content });
+        } catch (e) {
+          console.error("[agentRuns] failed to persist orphaned steer:", (e as Error).message);
+        }
+        this.emit("steer", { messageId: s.messageId, content: s.content, assistantMsgId: this._assistantMsgId });
+      }
     }
 
     try {
