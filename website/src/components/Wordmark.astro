@@ -1,0 +1,36 @@
+---
+/** Text wordmark with a timeline glyph. Height in px scales the whole mark. */
+interface Props { height?: number }
+const { height = 20 } = Astro.props;
+---
+<span class="wordmark" style={`--h:${height}px`}>
+  <svg
+    aria-hidden="true"
+    width={height}
+    height={height}
+    viewBox="0 0 24 24"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+  >
+    <rect x="1" y="1" width="22" height="22" rx="5" stroke="var(--accent)" stroke-width="2" />
+    <rect x="5" y="6.5" width="10" height="3" rx="1" fill="var(--accent)" />
+    <rect x="8" y="11.5" width="11" height="3" rx="1" fill="#37b6ff" />
+    <rect x="5" y="16.5" width="7" height="3" rx="1" fill="#34d399" />
+  </svg>
+  <span class="name">AI&nbsp;Video&nbsp;Editor</span>
+</span>
+
+<style>
+  .wordmark {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .name {
+    font-weight: 750;
+    letter-spacing: -0.02em;
+    font-size: calc(var(--h) * 0.85);
+    color: var(--ink);
+    white-space: nowrap;
+  }
+</style>

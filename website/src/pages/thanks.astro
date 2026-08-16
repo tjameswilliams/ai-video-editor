@@ -1,0 +1,47 @@
+---
+import Base from "../layouts/Base.astro";
+---
+
+<Base
+  title="Thank you | AI Video Editor"
+  description="Your purchase is complete. Download AI Video Editor for macOS."
+>
+  <section class="hero">
+    <h1>It's yours.</h1>
+    <p class="lede">
+      Thanks for buying AI Video Editor. Your download link is below, and it also
+      lands in your Stripe receipt email, so you can come back for it anytime.
+    </p>
+    <div class="cta-row">
+      <a class="btn btn-primary" id="download-btn" href="#">Download AI Video Editor</a>
+    </div>
+    <p class="cta-note" id="status-note">Verifying your purchase…</p>
+
+    <div style="margin-top: 56px;" class="prose">
+      <h2>While it downloads</h2>
+      <p style="color: var(--ink-dim);">
+        Drag the app to Applications and open it. The setup wizard will walk
+        you through connecting an AI model (about a minute), then offer a
+        starting template. If anything's unclear, the health check in the top
+        bar diagnoses every dependency in plain language.
+      </p>
+    </div>
+  </section>
+
+  <script>
+    // The Stripe success redirect lands here with ?session_id=cs_… - turn it
+    // into the gated download link. Everything else on this site is static;
+    // this is the one page that needs a line of JS.
+    const params = new URLSearchParams(window.location.search);
+    const sessionId = params.get("session_id");
+    const btn = document.getElementById("download-btn") as HTMLAnchorElement;
+    const note = document.getElementById("status-note")!;
+    if (sessionId) {
+      btn.href = `/api/download?session_id=${encodeURIComponent(sessionId)}`;
+      note.textContent = "Apple Silicon Mac, macOS 14 or later. This link works for 24 hours per visit; revisit this page from your receipt to fetch it again.";
+    } else {
+      btn.style.display = "none";
+      note.textContent = "No purchase session found. Follow the link in your Stripe receipt email, or contact us via GitHub issues.";
+    }
+  </script>
+</Base>

@@ -1,0 +1,68 @@
+---
+import Base from "../layouts/Base.astro";
+---
+
+<Base
+  title="Download | AI Video Editor"
+  description="Buy the signed, notarized Mac app once and run it forever, or build the exact same editor yourself from source, free."
+>
+  <section class="hero" style="padding-bottom: 0;">
+    <h1>Get AI Video Editor</h1>
+    <p class="lede">
+      One editor, two doors: buy the ready-to-run Mac app, or compile the same
+      code yourself for nothing.
+    </p>
+  </section>
+
+  <section id="buy">
+    <h2>Buy the app: $79, once</h2>
+    <p class="prose" style="color: var(--ink-dim);">
+      A signed and notarized Apple&nbsp;Silicon build with everything bundled:
+      FFmpeg, the render engine, the caption pipeline. Download, drag to
+      Applications, and the setup wizard takes it from there. All 1.x updates
+      included, no subscription ever.
+    </p>
+    <div class="cta-row" style="display:flex; gap:14px; flex-wrap:wrap; margin-top: 20px;">
+      <a class="btn btn-primary" href="/api/checkout">Buy for macOS · $79</a>
+    </div>
+    <p style="color: var(--ink-faint); font-size: 0.85rem; margin-top: 12px;">
+      Secure checkout by Stripe. Your download starts right after payment.
+      Requires an Apple Silicon Mac on macOS 14 or later.
+    </p>
+  </section>
+
+  <section id="free">
+    <h2>Build it from source, free</h2>
+    <p class="prose" style="color: var(--ink-dim);">
+      The full source lives on GitHub under the
+      <a href="https://polyformproject.org/licenses/noncommercial/1.0.0">PolyForm
+      Noncommercial</a> license: if you're comfortable in a terminal, you can
+      run the exact same editor without paying for any personal or
+      noncommercial work. That's the deal, and we mean it. Commercial use is
+      what the one-time purchase covers. You'll need
+      <a href="https://bun.sh">Bun</a> and
+      <a href="https://ffmpeg.org">FFmpeg</a> installed.
+    </p>
+    <pre><code>git clone https://github.com/tjameswilliams/ai-video-editor.git
+cd ai-video-editor
+bun install
+bun run dev            # dev mode at localhost:5176
+# or package your own Mac app:
+npm run package:mac</code></pre>
+    <p style="color: var(--ink-faint); font-size: 0.9rem;">
+      Buying the app skips the toolchain, gets you a notarized build with
+      everything bundled, and funds the roadmap.
+    </p>
+  </section>
+
+  <section>
+    <h2>First run</h2>
+    <p class="prose" style="color: var(--ink-dim);">
+      On first launch the app walks you through connecting an AI model, with presets
+      and step-by-step directions for OpenRouter, Anthropic, OpenAI, DeepSeek,
+      GLM, LM&nbsp;Studio, llama.cpp, and vLLM, then it offers a starting template:
+      record-and-caption, ComfyUI cinematics, a brand styleguide, or an
+      infographic video. From there, you just tell it what you want.
+    </p>
+  </section>
+</Base>

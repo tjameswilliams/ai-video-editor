@@ -1,0 +1,43 @@
+---
+import Base from "../layouts/Base.astro";
+---
+
+<Base
+  title="Privacy | AI Video Editor"
+  description="AI Video Editor is local-first: your media stays on your Mac, and the only network traffic goes to the AI providers you configure."
+>
+  <section class="hero prose">
+    <h1>Privacy</h1>
+    <p class="lede">The short version: it's your Mac, your media, your keys.</p>
+
+    <h2>The app</h2>
+    <p>
+      AI Video Editor runs entirely on your computer. Your projects, footage,
+      and exports live on your disk. The app has no account system and sends no
+      telemetry, analytics, or crash reports to us.
+    </p>
+    <p>
+      When you use AI features, the app talks directly to the provider you
+      configured - your prompt text, project context, and (for vision features)
+      individual frames go to that provider under your own API key and their
+      privacy terms. Configure a local model (LM&nbsp;Studio, llama.cpp, vLLM,
+      Ollama) and even that traffic never leaves your machine. Optional
+      integrations you set up yourself - ComfyUI, web search, yt-dlp downloads -
+      talk to the endpoints you point them at.
+    </p>
+
+    <h2>This website</h2>
+    <p>
+      This site is static, sets no cookies, and runs no analytics. When
+      purchasing is available, payment is handled by Stripe; we never see your
+      card details.
+    </p>
+
+    <h2>Questions</h2>
+    <p>
+      Open an issue on
+      <a href="https://github.com/tjameswilliams/ai-video-editor">GitHub</a> -
+      the source is public, so you can also just check.
+    </p>
+  </section>
+</Base>

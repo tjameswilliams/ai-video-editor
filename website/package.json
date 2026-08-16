@@ -1,0 +1,16 @@
+{
+  "name": "ai-video-editor-website",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Marketing site for AI Video Editor. Static Astro build deployed to S3 + CloudFront (same pattern as the Remote for OpenCode site).",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@astrojs/sitemap": "^3.7.3",
+    "astro": "^5.12.0"
+  }
+}

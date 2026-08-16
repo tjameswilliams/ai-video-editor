@@ -40,3 +40,7 @@ build/
 
 # Logs
 *.log
+
+# Website build/deploy artifacts
+website/infra/cdk.out/
+website/.astro/
