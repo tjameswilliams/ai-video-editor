@@ -91,6 +91,13 @@ export class AgentRun {
   private graceMs: number;
   private disposeTimer: ReturnType<typeof setTimeout> | null = null;
 
+  // In-flight cancellable work, so the API can target ONE tool call or ONE
+  // delegated sub-agent without stopping the whole run. Each entry's controller
+  // is linked to the run's own signal, so cancelling the run cascades into
+  // every in-flight tool and sub-agent too.
+  private readonly toolAborts = new Map<string, { ctrl: AbortController; unlink: () => void }>();
+  private readonly subagentAborts = new Map<string, { ctrl: AbortController; unlink: () => void }>();
+
   constructor(ref: ConversationRef, opts: { projectId: string | null; assistantMsgId?: string; graceMs?: number }) {
     this.id = newId();
     this.ref = ref;
@@ -193,6 +200,50 @@ export class AgentRun {
       status: this.status,
       assistantMsgId: this.assistantMsgId,
     };
+  }
+
+  // --- In-flight cancellable work ---------------------------------------
+
+  private trackAbortable(map: Map<string, { ctrl: AbortController; unlink: () => void }>, id: string): AbortController {
+    const ctrl = new AbortController();
+    const onAbort = () => ctrl.abort();
+    if (this.signal.aborted) ctrl.abort();
+    else this.signal.addEventListener("abort", onAbort, { once: true });
+    // unlink removes the run-signal listener on release, so a long run with
+    // hundreds of tool calls doesn't accumulate dead listeners on one signal.
+    map.set(id, { ctrl, unlink: () => this.signal.removeEventListener("abort", onAbort) });
+    return ctrl;
+  }
+
+  private releaseAbortable(map: Map<string, { ctrl: AbortController; unlink: () => void }>, id: string): void {
+    const entry = map.get(id);
+    if (!entry) return;
+    entry.unlink();
+    map.delete(id);
+  }
+
+  /** Register an in-flight tool execution; abort via cancelToolCall. */
+  trackToolCall(toolCallId: string): AbortController { return this.trackAbortable(this.toolAborts, toolCallId); }
+  releaseToolCall(toolCallId: string): void { this.releaseAbortable(this.toolAborts, toolCallId); }
+
+  /** Register an in-flight delegated sub-agent; abort via cancelSubagent. */
+  trackSubagent(delegateId: string): AbortController { return this.trackAbortable(this.subagentAborts, delegateId); }
+  releaseSubagent(delegateId: string): void { this.releaseAbortable(this.subagentAborts, delegateId); }
+
+  /** Cancel one in-flight tool call. False if it isn't running (anymore). */
+  cancelToolCall(toolCallId: string): boolean {
+    const entry = this.toolAborts.get(toolCallId);
+    if (!entry) return false;
+    entry.ctrl.abort();
+    return true;
+  }
+
+  /** Cancel one in-flight sub-agent. False if it isn't running (anymore). */
+  cancelSubagent(delegateId: string): boolean {
+    const entry = this.subagentAborts.get(delegateId);
+    if (!entry) return false;
+    entry.ctrl.abort();
+    return true;
   }
 
   // --- Termination ------------------------------------------------------

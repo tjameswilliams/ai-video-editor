@@ -39,6 +39,7 @@ import {
   beginAssistantMessage,
 } from "./chatPersistence";
 import { runDelegateTool, isDelegateTool } from "./subAgent";
+import { runWithToolSignal, isCancellableTool } from "./toolCancellation";
 import type { AgentRun } from "./agentRuns";
 
 /** Hard ceiling on agentic LLM round-trips in a single chat turn - a runaway
@@ -286,17 +287,36 @@ export async function runProjectAgentLoop(run: AgentRun, ctx: ProjectLoopContext
           if (subAgentsEnabled && isDelegateTool(tc.function.name)) {
             // Forward the sub-agent's live events to the run, tagged with this
             // delegate's tool-call id so the UI can nest them under one card.
-            result = await runDelegateTool(
-              tc.function.name, args, projectId,
-              { groupId: undoGroupId, seq: undoSeq++ },
-              (payload) => send("subagent_event", { delegateId: tc.id, ...payload }),
-            );
+            // The delegate gets its own abort controller (linked to the run's)
+            // so the user can stop just this sub-agent from the card.
+            const delegateAbort = run.trackSubagent(tc.id);
+            try {
+              result = await runDelegateTool(
+                tc.function.name, args, projectId,
+                { groupId: undoGroupId, seq: undoSeq++ },
+                (payload) => send("subagent_event", { delegateId: tc.id, ...payload }),
+                delegateAbort.signal,
+              );
+            } finally {
+              run.releaseSubagent(tc.id);
+            }
           } else if (customToolConfig && tc.function.name === customToolConfig.name) {
+            send("tool_call_start", { toolCallId: tc.id, name: tc.function.name, cancellable: false });
             result = await executeCustomTool(args, customToolConfig);
           } else if (mcpClientManager.isExternalTool(tc.function.name)) {
+            send("tool_call_start", { toolCallId: tc.id, name: tc.function.name, cancellable: false });
             result = await mcpClientManager.callTool(tc.function.name, args);
           } else {
-            result = await executeToolCall(tc.function.name, args, projectId, { groupId: undoGroupId, seq: undoSeq++ });
+            // Announce the execution so the client can render a live pending
+            // chip, with a cancel affordance for interruptible (ComfyUI) tools.
+            send("tool_call_start", { toolCallId: tc.id, name: tc.function.name, cancellable: isCancellableTool(tc.function.name) });
+            const toolAbort = run.trackToolCall(tc.id);
+            try {
+              result = await runWithToolSignal(toolAbort.signal, () =>
+                executeToolCall(tc.function.name, args, projectId, { groupId: undoGroupId, seq: undoSeq++ }));
+            } finally {
+              run.releaseToolCall(tc.id);
+            }
           }
 
           // Pull any model-viewable images out of the result before serializing.

@@ -2,6 +2,7 @@ import { resolve } from "path";
 import { readFileSync, writeFileSync, existsSync } from "fs";
 import { getUploadsDir } from "./config";
 import { newId } from "./nanoid";
+import { getToolSignal, ToolCancelledError } from "./toolCancellation";
 import { db, schema } from "../db/client";
 import { eq, and } from "drizzle-orm";
 import {
@@ -1204,11 +1205,25 @@ export async function queueWorkflow(baseUrl: string, workflow: Record<string, an
   return result.prompt_id;
 }
 
+/** A 2s sleep that returns early when the signal aborts, so a cancel doesn't
+ *  have to wait out the current poll interval. */
+async function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  await new Promise<void>((resolve) => {
+    const onAbort = () => { clearTimeout(timer); resolve(); };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export async function pollForCompletion(
   baseUrl: string,
   promptId: string,
   outputNodeId?: string,
   timeout: number = 60 * 60 * 1000,
+  signal?: AbortSignal,
 ): Promise<{ filename: string; subfolder: string; type: string }> {
   const startTime = Date.now();
   let pollCount = 0;
@@ -1221,7 +1236,8 @@ export async function pollForCompletion(
   let consecutiveFailures = 0;
 
   while (Date.now() - startTime < timeout) {
-    await new Promise((r) => setTimeout(r, 2000));
+    await abortableSleep(2000, signal);
+    if (signal?.aborted) throw new ToolCancelledError("ComfyUI generation cancelled by user");
     pollCount++;
 
     if (pollCount % 5 === 1) {
@@ -1310,6 +1326,50 @@ export async function downloadResult(
   return filename; // relative to uploads dir
 }
 
+/**
+ * Best-effort cancel of a queued or running ComfyUI prompt. A prompt still in
+ * the pending queue is deleted from it; the currently executing prompt is
+ * interrupted. When the queue can't be read at all, both are attempted.
+ */
+export async function cancelComfyPrompt(rawBaseUrl: string, promptId: string): Promise<void> {
+  const baseUrl = normalizeBaseUrl(rawBaseUrl);
+  let known = false;
+  let running = false;
+  let pending = false;
+  try {
+    const res = await fetch(`${baseUrl}/queue`, { signal: AbortSignal.timeout(5000) });
+    if (res.ok) {
+      const q = await res.json();
+      const inList = (list: unknown) =>
+        Array.isArray(list) && list.some((e) => Array.isArray(e) && e[1] === promptId);
+      running = inList(q?.queue_running);
+      pending = inList(q?.queue_pending);
+      known = true;
+    }
+  } catch { /* queue unreadable - fall through and try both paths */ }
+
+  if (known && !running && !pending) {
+    // Already finished (or never queued) - nothing to cancel.
+    return;
+  }
+  if (pending || !known) {
+    try {
+      await fetch(`${baseUrl}/queue`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ delete: [promptId] }),
+        signal: AbortSignal.timeout(5000),
+      });
+    } catch { /* best effort */ }
+  }
+  if (running || !known) {
+    try {
+      await fetch(`${baseUrl}/interrupt`, { method: "POST", signal: AbortSignal.timeout(5000) });
+    } catch { /* best effort */ }
+  }
+  console.log(`[comfyui] Cancelled prompt ${promptId} (running=${running}, pending=${pending}, queueReadable=${known})`);
+}
+
 // --- Full pipeline ---
 
 export async function executeWorkflow(
@@ -1323,17 +1383,33 @@ export async function executeWorkflow(
   // per-workflow overrideBaseUrl is just as likely to carry a stray slash as
   // the global setting is.
   const baseUrl = normalizeBaseUrl(rawBaseUrl);
+  // User-driven cancellation arrives as ambient async context (see
+  // toolCancellation.ts) rather than a parameter, because the plugin call chain
+  // between the tool handler and here predates cancellation.
+  const signal = getToolSignal();
   let prepared: Record<string, any> | undefined;
+  let promptId: string | null = null;
   try {
     prepared = await prepareWorkflow(workflowJson, params, workflowRow, baseUrl);
-    const promptId = await queueWorkflow(baseUrl, prepared);
+    if (signal?.aborted) throw new ToolCancelledError("ComfyUI generation cancelled by user");
+    promptId = await queueWorkflow(baseUrl, prepared);
     console.log(`[comfyui] Queued workflow, prompt_id: ${promptId}`);
 
-    const outputData = await pollForCompletion(baseUrl, promptId, workflowRow.outputNodeId || undefined);
+    const outputData = await pollForCompletion(baseUrl, promptId, workflowRow.outputNodeId || undefined, undefined, signal);
     const filename = await downloadResult(baseUrl, outputData);
 
     return { success: true, filePath: filename, executedWorkflow: prepared };
   } catch (err) {
+    if (err instanceof ToolCancelledError || signal?.aborted) {
+      // Tell ComfyUI to stop burning GPU on a result nobody wants. Fire and
+      // forget: the user's cancel shouldn't wait on ComfyUI's HTTP round-trip.
+      if (promptId) void cancelComfyPrompt(baseUrl, promptId);
+      return {
+        success: false,
+        error: "Generation cancelled by the user. Do not retry unless the user asks for it.",
+        executedWorkflow: prepared,
+      };
+    }
     // Return the prepared workflow even on failure so the UI can show what we
     // tried to run when debugging quality regressions or queue rejections.
     // Connection-level failures are translated ("fetch failed" → "is ComfyUI

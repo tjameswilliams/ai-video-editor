@@ -75,4 +75,25 @@ app.post("/runs/:runId/cancel", (c) => {
   return c.json({ ok: true });
 });
 
+/**
+ * Cancel ONE in-flight tool call (e.g. a ComfyUI generation) without stopping
+ * the run - the tool returns a "cancelled by user" result and the agent
+ * continues. `ok: false` means the call already finished (or never existed).
+ */
+app.post("/runs/:runId/tool-calls/:toolCallId/cancel", (c) => {
+  const run = registry.get(c.req.param("runId"));
+  if (!run) return c.json({ error: "run not found" }, 404);
+  return c.json({ ok: run.cancelToolCall(c.req.param("toolCallId")) });
+});
+
+/**
+ * Cancel ONE delegated sub-agent (including any external task it is waiting
+ * on) without stopping the parent run. `ok: false` means it already finished.
+ */
+app.post("/runs/:runId/subagents/:delegateId/cancel", (c) => {
+  const run = registry.get(c.req.param("runId"));
+  if (!run) return c.json({ error: "run not found" }, 404);
+  return c.json({ ok: run.cancelSubagent(c.req.param("delegateId")) });
+});
+
 export default app;

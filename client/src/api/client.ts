@@ -301,6 +301,10 @@ export const api = {
     ),
   cancelRun: (runId: string) =>
     request<{ ok: boolean }>(`/runs/${runId}/cancel`, { method: "POST" }),
+  cancelRunToolCall: (runId: string, toolCallId: string) =>
+    request<{ ok: boolean }>(`/runs/${runId}/tool-calls/${encodeURIComponent(toolCallId)}/cancel`, { method: "POST" }),
+  cancelRunSubagent: (runId: string, delegateId: string) =>
+    request<{ ok: boolean }>(`/runs/${runId}/subagents/${encodeURIComponent(delegateId)}/cancel`, { method: "POST" }),
 
   // Export
   exportProject: async (

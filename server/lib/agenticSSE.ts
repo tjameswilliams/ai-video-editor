@@ -13,6 +13,8 @@
  * sprawling hook surface.
  */
 
+import { isCancellableTool } from "./toolCancellation";
+
 /** One tool call accumulated across streamed deltas. */
 export interface ToolCallAccum {
   id: string;
@@ -271,6 +273,14 @@ export async function runAgenticLoop(sse: SSEController, opts: AgenticLoopOption
       if (sse.isClosed()) break;
       let args: Record<string, unknown> = {};
       try { args = JSON.parse(tc.function.arguments || "{}"); } catch { /* malformed */ }
+
+      // Announce the execution so the UI can show a live pending chip (and a
+      // cancel affordance for interruptible tools like ComfyUI generations).
+      sse.send("tool_call_start", {
+        toolCallId: tc.id,
+        name: tc.function.name,
+        cancellable: isCancellableTool(tc.function.name),
+      });
 
       const result = await executeTool(tc.function.name, args);
       batchRan++;

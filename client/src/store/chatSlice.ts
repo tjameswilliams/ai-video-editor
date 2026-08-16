@@ -5,6 +5,8 @@ import {
   sendChatMessage as chatStreamSend,
   stopStreaming as chatStreamStop,
   retryLastMessage as chatStreamRetry,
+  cancelToolCall as chatStreamCancelToolCall,
+  cancelSubagent as chatStreamCancelSubagent,
 } from "../lib/chatStream";
 import type { AppState } from "./index";
 
@@ -18,6 +20,8 @@ export interface ChatSlice {
   loadMessages: () => Promise<void>;
   sendChatMessage: (content: string, attachments?: ChatAttachment[]) => Promise<void>;
   stopStreaming: () => void;
+  cancelToolCall: (toolCallId: string) => void;
+  cancelSubagent: (delegateId: string) => void;
   clearMessages: () => Promise<void>;
   summarizeChat: () => Promise<void>;
   retryLastMessage: () => void;
@@ -62,6 +66,8 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
 
   sendChatMessage: (content, attachments) => chatStreamSend(content, attachments),
   stopStreaming: () => chatStreamStop(),
+  cancelToolCall: (toolCallId) => chatStreamCancelToolCall(toolCallId),
+  cancelSubagent: (delegateId) => chatStreamCancelSubagent(delegateId),
   retryLastMessage: () => chatStreamRetry(),
 
   clearMessages: async () => {

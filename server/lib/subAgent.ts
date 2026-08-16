@@ -22,6 +22,7 @@
 import { getToolDefinitions, streamChat, getSubAgentConfigOverride, getCustomSystemPrompt } from "./llm";
 import { runAgenticLoop, type SSEController } from "./agenticSSE";
 import { executeToolCall } from "./toolExecutor";
+import { runWithToolSignal } from "./toolCancellation";
 import { loadAttachedStyleguides, renderStyleguidesForSubAgent } from "./styleguideContext";
 import { getR2VCapacity, renderR2VGuide } from "./r2vPromptGuide";
 import {
@@ -207,6 +208,9 @@ async function runScopedSubAgent(opts: {
   undo: UndoCtx;
   label: string;
   emit?: SubAgentEmit;
+  /** Aborts this sub-agent: the loop stops between steps, and signal-aware
+   *  tools (ComfyUI generations) are interrupted mid-flight. */
+  signal?: AbortSignal;
 }): Promise<ToolResult> {
   const tools = pickTools(opts.toolNames);
   const override = await getSubAgentConfigOverride(opts.configPrefix);
@@ -221,7 +225,11 @@ async function runScopedSubAgent(opts: {
   const tracker = createFailureTracker();
 
   let finalText = "";
-  const sse: SSEController = {
+  // Cancelling the sub-agent must also stop the in-flight LLM read, not just
+  // break between turns - consumeLLMStream hands us its reader for that.
+  let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  opts.signal?.addEventListener("abort", () => { activeReader?.cancel().catch(() => {}); }, { once: true });
+  const sse: SSEController & { setActiveReader(r: ReadableStreamDefaultReader<Uint8Array> | null): void } = {
     send(event, data) {
       const text = String((data as Record<string, unknown> | undefined)?.text ?? "");
       if (event === "content") finalText += text;
@@ -232,22 +240,41 @@ async function runScopedSubAgent(opts: {
       if (opts.emit) {
         if (event === "content") opts.emit({ kind: "content", text });
         else if (event === "thinking") opts.emit({ kind: "thinking", text });
-        else if (event === "tool_call_result") {
+        else if (event === "tool_call_start") {
+          const d = (data ?? {}) as Record<string, unknown>;
+          opts.emit({ kind: "tool_call_start", toolCallId: d.toolCallId, name: d.name, cancellable: d.cancellable });
+        } else if (event === "tool_call_result") {
           const d = (data ?? {}) as Record<string, unknown>;
           opts.emit({ kind: "tool_call_result", toolCallId: d.toolCallId, name: d.name, args: d.args, result: d.result, success: d.success });
         }
       }
     },
-    isClosed: () => false,
+    isClosed: () => opts.signal?.aborted ?? false,
+    setActiveReader(r) { activeReader = r; },
   };
 
   opts.emit?.({ kind: "start", agent: opts.label });
   let seq = opts.undo.seq;
 
   const runTool = async (name: string, args: Record<string, unknown>) => {
-    const res = await executeToolCall(name, args, opts.projectId, { groupId: opts.undo.groupId, seq: seq++ });
+    const exec = () => executeToolCall(name, args, opts.projectId, { groupId: opts.undo.groupId, seq: seq++ });
+    // The delegate's signal rides along as ambient context, so a cancel
+    // interrupts a ComfyUI generation this sub-agent is waiting on.
+    const res = opts.signal ? await runWithToolSignal(opts.signal, exec) : await exec();
     tracker.record(name, res);
     return res;
+  };
+
+  const cancelledResult = (): ToolResult => {
+    rememberFailures(scope, tracker.failures());
+    opts.emit?.({ kind: "end", status: "cancelled" });
+    return {
+      success: false,
+      result: {
+        cancelled: true,
+        summary: `The ${opts.label} sub-agent was cancelled by the user before finishing. Do not retry unless the user asks.`,
+      },
+    };
   };
 
   try {
@@ -259,6 +286,7 @@ async function runScopedSubAgent(opts: {
       maxTurns: 30,
     });
   } catch (err) {
+    if (opts.signal?.aborted) return cancelledResult();
     const failures = tracker.failures();
     rememberFailures(scope, failures);
     opts.emit?.({ kind: "end", status: "error" });
@@ -270,6 +298,8 @@ async function runScopedSubAgent(opts: {
       },
     };
   }
+
+  if (opts.signal?.aborted) return cancelledResult();
 
   const failures = tracker.failures();
   rememberFailures(scope, failures);
@@ -346,6 +376,7 @@ export async function runDelegateTool(
   projectId: string | null,
   undo: UndoCtx,
   emit?: SubAgentEmit,
+  signal?: AbortSignal,
 ): Promise<ToolResult> {
   if (!projectId) return { success: false, result: "Delegation requires an active project." };
 
@@ -402,6 +433,7 @@ export async function runDelegateTool(
       undo,
       label: "generation",
       emit,
+      signal,
     });
   }
 
@@ -417,6 +449,7 @@ export async function runDelegateTool(
       undo,
       label: "analysis",
       emit,
+      signal,
     });
   }
 
@@ -450,6 +483,7 @@ export async function runDelegateTool(
       undo,
       label: "clip hunt",
       emit,
+      signal,
     });
   }
 

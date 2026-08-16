@@ -48,6 +48,38 @@ function makeEventHandler(ctx: StreamCtx) {
   // Live sub-agent cards: delegateId -> index of its "subagent" segment in
   // `segments`. Present only while a run streams; never persisted server-side.
   const subagentIndex: Record<string, number> = {};
+  // Live pending tool chips: toolCallId -> index of its segment. The chip is
+  // replaced in place when the matching tool_call_result arrives.
+  const pendingToolIndex: Record<string, number> = {};
+
+  // A finished stream must not leave anything spinning: pending chips and
+  // running sub-agent cards that never got a terminal event (the run was
+  // cancelled mid-execution) are marked cancelled.
+  const sweepPending = () => {
+    let changed = false;
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      if (seg.type === "tool_call" && seg.toolCall?.status === "pending") {
+        segments[i] = { type: "tool_call", toolCall: { ...seg.toolCall, status: "cancelled" } };
+        changed = true;
+      } else if (seg.type === "subagent" && seg.subagent?.status === "running") {
+        segments[i] = {
+          type: "subagent",
+          subagent: {
+            ...seg.subagent,
+            status: "cancelled",
+            segments: seg.subagent.segments.map((s) =>
+              s.type === "tool_call" && s.toolCall?.status === "pending"
+                ? { type: "tool_call" as const, toolCall: { ...s.toolCall, status: "cancelled" as const } }
+                : s,
+            ),
+          },
+        };
+        changed = true;
+      }
+    }
+    return changed;
+  };
 
   // Push the accumulated message state (content/thinking/toolCalls/segments) to
   // the store, creating the assistant message if it doesn't exist yet.
@@ -132,6 +164,20 @@ function makeEventHandler(ctx: StreamCtx) {
       });
     }
 
+    // A tool execution just started - render a live pending chip so long tools
+    // (ComfyUI generations) are visible, and cancellable, while they run.
+    if (parsed.type === "tool_call_start") {
+      const id = parsed.toolCallId as string;
+      if (id && pendingToolIndex[id] == null && subagentIndex[id] == null) {
+        const tc: ToolCall = { id, name: parsed.name as string, status: "pending", cancellable: !!parsed.cancellable };
+        segments.push({ type: "tool_call", toolCall: tc });
+        pendingToolIndex[id] = segments.length - 1;
+        currentSegmentType = null;
+        flushMessage();
+      }
+      return;
+    }
+
     // A sub-agent (generation/analysis) streaming its work up through the parent
     // run. Rendered as a nested, collapsible card keyed by the delegate call id.
     if (parsed.type === "subagent_event") {
@@ -153,6 +199,14 @@ function makeEventHandler(ctx: StreamCtx) {
         appendNested(delegateId, "text", (parsed.text as string) || "");
       } else if (kind === "thinking") {
         appendNested(delegateId, "thinking", (parsed.text as string) || "");
+      } else if (kind === "tool_call_start") {
+        const nestedTc: ToolCall = {
+          id: (parsed.toolCallId as string) || nanoid(),
+          name: parsed.name as string,
+          status: "pending",
+          cancellable: !!parsed.cancellable,
+        };
+        updateSubagent(delegateId, (a) => ({ ...a, segments: [...a.segments, { type: "tool_call", toolCall: nestedTc }] }));
       } else if (kind === "tool_call_result") {
         const nestedTc: ToolCall = {
           id: (parsed.toolCallId as string) || nanoid(),
@@ -161,9 +215,18 @@ function makeEventHandler(ctx: StreamCtx) {
           result: parsed.result,
           status: parsed.success ? "executed" : "rejected",
         };
-        updateSubagent(delegateId, (a) => ({ ...a, segments: [...a.segments, { type: "tool_call", toolCall: nestedTc }], toolCount: a.toolCount + 1 }));
+        updateSubagent(delegateId, (a) => {
+          // Upgrade the matching pending chip in place; append if there is none.
+          const idx = a.segments.findIndex((s) => s.type === "tool_call" && s.toolCall?.id === nestedTc.id && s.toolCall.status === "pending");
+          const nested = [...a.segments];
+          if (idx >= 0) nested[idx] = { type: "tool_call", toolCall: nestedTc };
+          else nested.push({ type: "tool_call", toolCall: nestedTc });
+          return { ...a, segments: nested, toolCount: a.toolCount + 1 };
+        });
       } else if (kind === "end") {
-        updateSubagent(delegateId, (a) => a.status === "running" ? { ...a, status: parsed.status === "error" ? "rejected" : "executed" } : a);
+        updateSubagent(delegateId, (a) => a.status === "running"
+          ? { ...a, status: parsed.status === "error" ? "rejected" : parsed.status === "cancelled" ? "cancelled" : "executed" }
+          : a);
       }
       flushMessage();
       return;
@@ -182,14 +245,27 @@ function makeEventHandler(ctx: StreamCtx) {
       if (subagentIndex[delegateId] != null) {
         // This delegate is already rendered as a live sub-agent card - finalize
         // it in place with the returned summary instead of adding a duplicate
-        // tool chip. (After reload the persisted chip is what shows.)
+        // tool chip. (After reload the persisted chip is what shows.) A card
+        // the user cancelled keeps its "cancelled" state rather than being
+        // downgraded to a generic failure.
         const summary = (tc.result as { summary?: string } | undefined)?.summary;
-        updateSubagent(delegateId, (a) => ({ ...a, status: tc.success ? "executed" : "rejected", summary: summary ?? a.summary }));
+        updateSubagent(delegateId, (a) => ({
+          ...a,
+          status: a.status === "cancelled" ? "cancelled" : tc.success ? "executed" : "rejected",
+          summary: summary ?? a.summary,
+        }));
         flushMessage();
       } else {
         toolCalls.push(toolCall);
-        segments.push({ type: "tool_call", toolCall });
-        currentSegmentType = null;
+        const pendingIdx = pendingToolIndex[delegateId];
+        if (pendingIdx != null && segments[pendingIdx]?.type === "tool_call") {
+          // Upgrade the live pending chip in place.
+          segments[pendingIdx] = { type: "tool_call", toolCall };
+          delete pendingToolIndex[delegateId];
+        } else {
+          segments.push({ type: "tool_call", toolCall });
+          currentSegmentType = null;
+        }
         setState((state) => ({
           messages: state.messages.map((m) =>
             m.id === assistantMsgId ? { ...m, toolCalls: [...toolCalls], segments: [...segments] } : m
@@ -277,6 +353,7 @@ function makeEventHandler(ctx: StreamCtx) {
     }
 
     if (parsed.type === "done") {
+      if (sweepPending()) flushMessage();
       setState((state) => {
         const existing = state.messages.find((m) => m.id === assistantMsgId);
         if (!existing && (assistantContent || assistantThinking || toolCalls.length > 0)) {
@@ -324,6 +401,7 @@ function makeEventHandler(ctx: StreamCtx) {
     }
 
     if (parsed.type === "error") {
+      if (sweepPending()) flushMessage();
       console.error("[chat] Server error:", parsed.error || parsed.message);
       setState({
         messages: [...getState().messages, { id: nanoid(), role: "assistant", content: `Error: ${parsed.error || parsed.message}`, timestamp: new Date().toISOString() }],
@@ -515,6 +593,20 @@ export function stopStreaming() {
   if (abortController) { abortController.abort(); abortController = null; }
   focusedRunId = null;
   useStore.setState({ isStreaming: false });
+}
+
+/** Cancel ONE in-flight tool call (e.g. a ComfyUI generation) in the focused
+ *  run, leaving the run itself going. No-op for request-bound chats. */
+export function cancelToolCall(toolCallId: string) {
+  if (!focusedRunId) return;
+  api.cancelRunToolCall(focusedRunId, toolCallId).catch(() => {});
+}
+
+/** Cancel ONE delegated sub-agent in the focused run, leaving the parent run
+ *  going. No-op for request-bound chats. */
+export function cancelSubagent(delegateId: string) {
+  if (!focusedRunId) return;
+  api.cancelRunSubagent(focusedRunId, delegateId).catch(() => {});
 }
 
 export function retryLastMessage() {

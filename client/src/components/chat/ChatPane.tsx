@@ -113,21 +113,26 @@ function extractMappingFailure(toolCall: ToolCall): { workflowId: string; workfl
 function ToolCallSegment({ toolCall }: { toolCall: ToolCall }) {
   const customRef = extractCustomComponentRef(toolCall);
   const mappingFailure = extractMappingFailure(toolCall);
-  const status: "executed" | "rejected" | "pending" =
+  const status: "executed" | "rejected" | "pending" | "cancelled" =
     toolCall.status === "executed"
       ? "executed"
       : toolCall.status === "rejected"
       ? "rejected"
+      : toolCall.status === "cancelled"
+      ? "cancelled"
       : "pending";
   const args = toolCall.arguments as Record<string, unknown> | undefined;
   const labelRaw = args
     ? (args.label ?? args.brief ?? args.text ?? args.track_id)
     : undefined;
   const label = labelRaw != null ? String(labelRaw).slice(0, 60) : undefined;
+  const onCancel = status === "pending" && toolCall.cancellable
+    ? () => useStore.getState().cancelToolCall(toolCall.id)
+    : undefined;
 
   return (
     <div className="my-1 flex items-center gap-2 flex-wrap">
-      <ToolChip status={status} name={toolCall.name} label={label} />
+      <ToolChip status={status} name={toolCall.name} label={label} onCancel={onCancel} />
       {mappingFailure && (
         <button
           onClick={() =>
@@ -169,40 +174,85 @@ function ToolCallSegment({ toolCall }: { toolCall: ToolCall }) {
 function SubAgentSegment({ activity }: { activity: SubAgentActivity }) {
   const running = activity.status === "running";
   const [manualToggle, setManualToggle] = useState<boolean | null>(null);
+  const [confirmingStop, setConfirmingStop] = useState(false);
   // Auto-open while running; auto-collapse to the summary once done - unless the
   // user has manually toggled it.
   const expanded = manualToggle !== null ? manualToggle : running;
   const statusColor =
-    activity.status === "rejected" ? "text-red-400" : running ? "text-blue-300" : "text-emerald-400";
+    activity.status === "rejected" ? "text-red-400"
+      : activity.status === "cancelled" ? "text-zinc-400"
+      : running ? "text-blue-300" : "text-emerald-400";
+
+  // An interruptible external task (a ComfyUI generation) the sub-agent is
+  // waiting on right now. Stopping the sub-agent would interrupt it too, so
+  // the stop asks for confirmation first.
+  const pendingExternal = running
+    ? activity.segments.find((s) => s.type === "tool_call" && s.toolCall?.status === "pending" && s.toolCall.cancellable)?.toolCall
+    : undefined;
+
+  const stop = () => {
+    setConfirmingStop(false);
+    useStore.getState().cancelSubagent(activity.delegateId);
+  };
 
   return (
     <div className="my-1.5 border border-zinc-700/70 rounded-md bg-zinc-900/40 overflow-hidden">
-      <button
-        onClick={() => setManualToggle(expanded ? false : true)}
-        className="w-full flex items-center gap-1.5 px-2 py-1 text-[11px] text-zinc-400 hover:text-zinc-200 transition-colors"
-      >
-        <svg className={`w-3 h-3 shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`} fill="currentColor" viewBox="0 0 20 20">
-          <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
-        </svg>
-        <Icon name="users" size={11} />
-        <span className={`font-medium ${statusColor}`}>{activity.agent} sub-agent</span>
-        {running ? (
-          <span className="flex items-center gap-1">
-            running
-            <span className="inline-flex gap-0.5">
-              <span className="animate-bounce" style={{ animationDelay: "0ms" }}>.</span>
-              <span className="animate-bounce" style={{ animationDelay: "150ms" }}>.</span>
-              <span className="animate-bounce" style={{ animationDelay: "300ms" }}>.</span>
+      <div className="w-full flex items-center gap-1.5 px-2 py-1 text-[11px] text-zinc-400">
+        <button
+          onClick={() => setManualToggle(expanded ? false : true)}
+          className="flex items-center gap-1.5 flex-1 min-w-0 hover:text-zinc-200 transition-colors"
+        >
+          <svg className={`w-3 h-3 shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`} fill="currentColor" viewBox="0 0 20 20">
+            <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
+          </svg>
+          <Icon name="users" size={11} />
+          <span className={`font-medium ${statusColor}`}>{activity.agent} sub-agent</span>
+          {running ? (
+            <span className="flex items-center gap-1">
+              running
+              <span className="inline-flex gap-0.5">
+                <span className="animate-bounce" style={{ animationDelay: "0ms" }}>.</span>
+                <span className="animate-bounce" style={{ animationDelay: "150ms" }}>.</span>
+                <span className="animate-bounce" style={{ animationDelay: "300ms" }}>.</span>
+              </span>
             </span>
-          </span>
-        ) : (
-          <span className="text-zinc-500 truncate">
-            {activity.status === "rejected" ? "failed" : "done"}
-            {activity.toolCount > 0 ? ` · ${activity.toolCount} tool${activity.toolCount > 1 ? "s" : ""}` : ""}
-            {!expanded && activity.summary ? ` · ${activity.summary.slice(0, 48)}` : ""}
-          </span>
+          ) : (
+            <span className="text-zinc-500 truncate">
+              {activity.status === "rejected" ? "failed" : activity.status === "cancelled" ? "cancelled" : "done"}
+              {activity.toolCount > 0 ? ` · ${activity.toolCount} tool${activity.toolCount > 1 ? "s" : ""}` : ""}
+              {!expanded && activity.summary ? ` · ${activity.summary.slice(0, 48)}` : ""}
+            </span>
+          )}
+        </button>
+        {running && !confirmingStop && (
+          <button
+            onClick={() => (pendingExternal ? setConfirmingStop(true) : stop())}
+            className="shrink-0 text-[10px] text-zinc-500 hover:text-red-300 border border-zinc-700 hover:border-red-800/60 rounded px-1.5 py-0.5 transition-colors"
+            title="Stop this sub-agent"
+          >
+            Stop
+          </button>
         )}
-      </button>
+      </div>
+      {running && confirmingStop && (
+        <div className="px-2 pb-1.5 flex items-center gap-2 flex-wrap text-[10px] text-amber-300/90">
+          <span>
+            This will also stop {pendingExternal ? <span className="font-medium">{pendingExternal.name}</span> : "the task"} currently running.
+          </span>
+          <button
+            onClick={stop}
+            className="text-red-300 hover:text-red-200 border border-red-800/60 rounded px-1.5 py-0.5"
+          >
+            Stop it
+          </button>
+          <button
+            onClick={() => setConfirmingStop(false)}
+            className="text-zinc-400 hover:text-zinc-200 border border-zinc-700 rounded px-1.5 py-0.5"
+          >
+            Continue
+          </button>
+        </div>
+      )}
       {expanded && (
         <div className="px-2 pb-1.5 ml-1 border-l-2 border-zinc-700 pl-2">
           {activity.segments.length === 0 && running && (
@@ -418,7 +468,11 @@ export function ChatPane() {
   const [planningMode, setPlanningMode] = useState(false);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  // Pinned means the user is at (or near) the bottom, so new content should
+  // keep the view scrolled down. Scrolling up unpins; scrolling back re-pins.
+  const pinnedRef = useRef(true);
+  const [pinned, setPinned] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -426,8 +480,27 @@ export function ChatPane() {
   const showRetry = !isStreaming && messages.length > 0 && lastMsg &&
     (lastMsg.content.startsWith("Error:") || lastMsg.role === "user");
 
+  const handleMessagesScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    pinnedRef.current = nearBottom;
+    setPinned(nearBottom);
+  }, []);
+
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    pinnedRef.current = true;
+    setPinned(true);
+    el.scrollTo({ top: el.scrollHeight, behavior });
+  }, []);
+
+  // Instant, not smooth: smooth scrolling fights rapid streaming updates.
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const el = scrollContainerRef.current;
+    if (!el || !pinnedRef.current) return;
+    el.scrollTop = el.scrollHeight;
   }, [messages, isStreaming, isSummarizing]);
 
   useEffect(() => {
@@ -490,6 +563,7 @@ export function ChatPane() {
     sendChatMessage(content, attachments.length > 0 ? attachments : undefined);
     setInput("");
     setAttachments([]);
+    scrollToBottom("auto");
   };
 
   const handleDrop = useCallback((e: React.DragEvent) => {
@@ -605,7 +679,12 @@ export function ChatPane() {
       )}
 
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
+      <div className="relative flex-1 min-h-0">
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleMessagesScroll}
+        className="h-full overflow-y-auto px-3 py-3 space-y-3"
+      >
         {messages.length === 0 && (
           <div className="text-zinc-600 text-xs text-center mt-8">
             <p className="mb-2">AI video editor assistant</p>
@@ -691,7 +770,20 @@ export function ChatPane() {
             </button>
           </div>
         )}
-        <div ref={messagesEndRef} />
+      </div>
+      {!pinned && (
+        <button
+          onClick={() => scrollToBottom()}
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center justify-center w-7 h-7 rounded-full bg-zinc-700/90 border border-zinc-600 text-zinc-200 shadow-lg hover:bg-zinc-600 transition-colors"
+          title="Scroll to bottom"
+          aria-label="Scroll to bottom"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 5v14" />
+            <path d="M19 12l-7 7-7-7" />
+          </svg>
+        </button>
+      )}
       </div>
 
       {/* Input */}

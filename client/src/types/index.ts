@@ -341,7 +341,7 @@ export interface MessageSegment {
 export interface SubAgentActivity {
   delegateId: string;          // the delegate tool-call id this activity belongs to
   agent: string;               // "generation" | "analysis"
-  status: "running" | "executed" | "rejected";
+  status: "running" | "executed" | "rejected" | "cancelled";
   segments: MessageSegment[];  // nested child segments (text / thinking / tool_call)
   toolCount: number;
   summary?: string;
@@ -352,7 +352,10 @@ export interface ToolCall {
   name: string;
   arguments?: Record<string, unknown>;
   result?: unknown;
-  status: "pending" | "executed" | "rejected";
+  status: "pending" | "executed" | "rejected" | "cancelled";
+  // True while pending when the execution drives an interruptible external job
+  // (a ComfyUI generation) - the chip shows a cancel affordance. Live-only.
+  cancellable?: boolean;
 }
 
 export interface ChatAttachment {

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-type Status = "executed" | "rejected" | "pending";
+type Status = "executed" | "rejected" | "pending" | "cancelled";
 
 const styles: Record<
   Status,
@@ -27,6 +27,13 @@ const styles: Record<
     iconColor: "#3b82f6",
     glyph: "◐",
   },
+  cancelled: {
+    bg: "linear-gradient(180deg, #2d2d33 0%, #232328 100%)",
+    border: "1px solid #3f3f46",
+    fg: "#a1a1aa",
+    iconColor: "#71717a",
+    glyph: "⊘",
+  },
 };
 
 export interface ToolChipProps {
@@ -34,9 +41,11 @@ export interface ToolChipProps {
   name: string;
   label?: string;
   children?: ReactNode;
+  /** Shown as a small ✕ while pending - cancels the underlying execution. */
+  onCancel?: () => void;
 }
 
-export function ToolChip({ status = "executed", name, label, children }: ToolChipProps) {
+export function ToolChip({ status = "executed", name, label, children, onCancel }: ToolChipProps) {
   const s = styles[status];
   return (
     <span
@@ -65,6 +74,19 @@ export function ToolChip({ status = "executed", name, label, children }: ToolChi
         >
           {label}
         </span>
+      )}
+      {onCancel && status === "pending" && (
+        <button
+          onClick={(e) => { e.stopPropagation(); onCancel(); }}
+          title="Cancel this task"
+          aria-label={`Cancel ${name}`}
+          className="ml-0.5 inline-flex items-center justify-center rounded-sm hover:bg-red-900/50 transition-colors"
+          style={{ color: "#a1a1aa", fontSize: 10, width: 14, height: 14, lineHeight: 1 }}
+          onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = "#fca5a5"; }}
+          onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = "#a1a1aa"; }}
+        >
+          ✕
+        </button>
       )}
       {children}
     </span>
