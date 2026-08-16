@@ -20,8 +20,9 @@
     "sync-workflows:a-to-b": "bun run scripts/sync-table.ts --table workflows --from \"$HOME/Library/Application Support/AI Video Editor\" --to \"$HOME/.ave-b\"",
     "sync-settings:a-to-b": "bun run scripts/sync-table.ts --table settings --from \"$HOME/Library/Application Support/AI Video Editor\" --to \"$HOME/.ave-b\"",
     "package:mac": "bash scripts/package-mac.sh",
+    "package:mac:notarized": "APPLE_KEYCHAIN_PROFILE=\"${APPLE_KEYCHAIN_PROFILE:-ave-notary}\" bash scripts/package-mac.sh",
     "release": "bash scripts/release.sh",
-    "package:win": "echo 'Windows packaging is not wired up yet — see scripts/package-mac.sh for the staging pipeline to replicate' && exit 1",
+    "package:win": "echo 'Windows packaging is not wired up yet - see scripts/package-mac.sh for the staging pipeline to replicate' && exit 1",
     "package:linux": "bash scripts/package-linux.sh"
   },
   "workspaces": [

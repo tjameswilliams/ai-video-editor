@@ -26,6 +26,11 @@ which live in the macOS keychain and AWS SSM and are never committed.
 APPLE_KEYCHAIN_PROFILE=<profile-name> npm run package:mac
 ```
 
+Maintainer shortcut: `npm run package:mac:notarized` runs the same pipeline
+with the default keychain profile (`ave-notary`) baked in, for producing a
+signed, notarized, shareable DMG locally without the release ceremony. Set
+`APPLE_KEYCHAIN_PROFILE` to override the profile.
+
 `scripts/package-mac.sh` runs the whole pipeline:
 
 1. Builds the client and bundles the server into the Electron main process.
