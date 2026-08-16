@@ -22,30 +22,59 @@ const browserExecutable = existsSync(chrome) ? chrome : undefined;
 const outDir = join(here, "..", "public", "demo");
 mkdirSync(outDir, { recursive: true });
 
+// Pass composition ids as args to render a subset; default renders all.
+const only = process.argv.slice(2);
+const want = (id) => only.length === 0 || only.includes(id);
+
 console.log("[hero-demo] bundling...");
 const serveUrl = await bundle({ entryPoint: join(here, "entry.tsx") });
 
-const composition = await selectComposition({ serveUrl, id: "HeroDemo", browserExecutable });
-console.log(`[hero-demo] rendering ${composition.durationInFrames} frames at ${composition.width}x${composition.height}...`);
+if (want("HeroDemo")) {
+  const composition = await selectComposition({ serveUrl, id: "HeroDemo", browserExecutable });
+  console.log(`[hero-demo] rendering HeroDemo (${composition.durationInFrames} frames)...`);
+  await renderMedia({
+    serveUrl,
+    composition,
+    codec: "h264",
+    crf: 23,
+    outputLocation: join(outDir, "hero.mp4"),
+    browserExecutable,
+  });
+  await renderStill({
+    serveUrl,
+    composition,
+    frame: 560, // big-caption beat: the most striking single frame
+    output: join(outDir, "hero-poster.jpg"),
+    imageFormat: "jpeg",
+    jpegQuality: 82,
+    browserExecutable,
+  });
+}
 
-await renderMedia({
-  serveUrl,
-  composition,
-  codec: "h264",
-  crf: 23,
-  outputLocation: join(outDir, "hero.mp4"),
-  browserExecutable,
-});
-
-await renderStill({
-  serveUrl,
-  composition,
-  frame: 560, // big-caption beat: the most striking single frame
-  output: join(outDir, "hero-poster.jpg"),
-  imageFormat: "jpeg",
-  jpegQuality: 82,
-  browserExecutable,
-});
+const FEATURES = ["conversation", "captions", "comfy", "codegen", "brand", "models"];
+for (const f of FEATURES) {
+  const id = `feature-${f}`;
+  if (!want(id) && !want(f)) continue;
+  const composition = await selectComposition({ serveUrl, id, browserExecutable });
+  console.log(`[hero-demo] rendering ${id}...`);
+  await renderMedia({
+    serveUrl,
+    composition,
+    codec: "h264",
+    crf: 26,
+    outputLocation: join(outDir, `${id}.mp4`),
+    browserExecutable,
+  });
+  await renderStill({
+    serveUrl,
+    composition,
+    frame: 170,
+    output: join(outDir, `${id}.jpg`),
+    imageFormat: "jpeg",
+    jpegQuality: 80,
+    browserExecutable,
+  });
+}
 
 console.log("[hero-demo] done ->", outDir);
 process.exit(0);

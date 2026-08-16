@@ -182,6 +182,11 @@ function handler(event) {
         },
       },
       errorResponses: [
+        // S3-with-OAC answers 403 (not 404) for missing keys, so both map to
+        // the 404 page. Never applied to /api/*: the Lambda only emits 4xx
+        // codes CloudFront doesn't rewrite (400/401/402/503) apart from its
+        // JSON 404s, which acceptably render as this page in a browser.
+        { httpStatus: 403, responseHttpStatus: 404, responsePagePath: "/404.html" },
         { httpStatus: 404, responseHttpStatus: 404, responsePagePath: "/404.html" },
       ],
       domainNames: props.domainName

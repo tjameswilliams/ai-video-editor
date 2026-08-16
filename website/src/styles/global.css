@@ -233,7 +233,14 @@ section { margin: 96px 0 0; }
   padding: 22px;
 }
 .card p { color: var(--ink-dim); font-size: 0.93rem; margin: 0; }
-.card .glyph { color: var(--accent-ink); margin-bottom: 12px; }
+.card-demo {
+  display: block;
+  width: calc(100% + 44px);
+  height: auto;
+  margin: -22px -22px 16px;
+  border-bottom: 1px solid var(--line);
+  border-radius: var(--radius-l) var(--radius-l) 0 0;
+}
 
 /* ---------- steps ---------- */
 

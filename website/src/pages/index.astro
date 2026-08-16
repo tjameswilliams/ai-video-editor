@@ -4,26 +4,32 @@ import Base from "../layouts/Base.astro";
 const features = [
   {
     title: "Edit by conversation",
+    demo: "conversation",
     body: "Tell it what you want (\"cut the dead air, punch in on the reaction, add captions\") and watch the timeline change. Multitrack, undoable, and always yours to fine-tune by hand.",
   },
   {
     title: "Kinetic captions",
+    demo: "captions",
     body: "Word-level transcription drives TikTok-style animated captions that land exactly on the beat of your speech. Style them once, reuse everywhere.",
   },
   {
     title: "Generate footage with ComfyUI",
+    demo: "comfy",
     body: "Point it at your ComfyUI box and the editor plans shots, writes prompts, generates video, and assembles cinematic multi-shot timelines, including voice cloning and TTS workflows.",
   },
   {
     title: "Motion graphics that write themselves",
+    demo: "codegen",
     body: "Twenty-plus built-in Remotion components. When none fit, the AI authors a new animated React component on the spot, smoke-tests it, and drops it on your timeline.",
   },
   {
     title: "Lock in your brand",
+    demo: "brand",
     body: "Styleguides pin your colors, fonts, and tone so every title card, infographic, and caption stays on-brand across every project.",
   },
   {
     title: "Any model, including free local ones",
+    demo: "models",
     body: "OpenRouter, Anthropic, OpenAI, DeepSeek, GLM, or run LM Studio, llama.cpp, or vLLM locally and pay no one. Your keys, your machine, your footage.",
   },
 ];
@@ -130,13 +136,20 @@ const faqs = [
     <div class="grid">
       {features.map((f) => (
         <div class="card">
-          <div class="glyph" aria-hidden="true">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <rect x="2" y="5" width="14" height="4" rx="1.5" fill="currentColor" opacity="0.9" />
-              <rect x="7" y="11" width="15" height="4" rx="1.5" fill="currentColor" opacity="0.55" />
-              <rect x="4" y="17" width="10" height="4" rx="1.5" fill="currentColor" opacity="0.3" />
-            </svg>
-          </div>
+          <video
+            class="card-demo"
+            autoplay
+            muted
+            loop
+            playsinline
+            preload="metadata"
+            poster={`/demo/feature-${f.demo}.jpg`}
+            width="640"
+            height="400"
+            aria-hidden="true"
+          >
+            <source src={`/demo/feature-${f.demo}.mp4`} type="video/mp4" />
+          </video>
           <h3>{f.title}</h3>
           <p>{f.body}</p>
         </div>
