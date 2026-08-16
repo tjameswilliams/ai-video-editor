@@ -86,7 +86,7 @@ export const createTrackSlice: StateCreator<AppState, [], [], TrackSlice> = (set
       }
     }
 
-    // No matching track — create a new one
+    // No matching track - create a new one
     const track = await api.uploadTrack(project.id, file);
     await get().loadTracks();
     get().loadAssets();

@@ -49,7 +49,7 @@ describe("stripImageContentWithVisionFallback", () => {
           { type: "text", text: "look at this" },
           // Points at a file that doesn't exist → no vision round-trip, no description.
           { type: "image_url", image_url: { url: "data:image/jpeg;base64,AAAA" } },
-          { type: "text", text: `[Attached image: "ghost.png" — available at /api/uploads/does-not-exist-xyz.png. Use this path as start_frame for generate_video.]` },
+          { type: "text", text: `[Attached image: "ghost.png" - available at /api/uploads/does-not-exist-xyz.png. Use this path as start_frame for generate_video.]` },
         ],
       },
     ];

@@ -1,14 +1,14 @@
 /**
  * LLM tools for the Remotion-powered infographic system.
  *
- *   add_infographic                — pick a component + fill its props
- *   list_infographic_components    — discover what's available (+ Zod → JSON schema)
- *   suggest_annotation_position    — vision-LLM lookup of a target's coords
- *   annotate_item                  — one-call convenience: locate + add callout
+ *   add_infographic                - pick a component + fill its props
+ *   list_infographic_components    - discover what's available (+ Zod → JSON schema)
+ *   suggest_annotation_position    - vision-LLM lookup of a target's coords
+ *   annotate_item                  - one-call convenience: locate + add callout
  *
  * The legacy add_text_overlay / add_shape_overlay / add_image_overlay tools
  * remain (server/lib/tools/overlayOps.ts) but are deprecation-tagged in the
- * LLM's tool catalog — new LLM work should go through add_infographic.
+ * LLM's tool catalog - new LLM work should go through add_infographic.
  */
 
 import type { ToolHandler } from "../types";
@@ -93,7 +93,7 @@ export const infographicTools: Record<string, ToolHandler> = {
     }
 
     // Resolve styleguide-qualified references (styleguide:<sgId>:<slug>) to
-    // the underlying custom.<hash>. The alias is never stored in the DB —
+    // the underlying custom.<hash>. The alias is never stored in the DB -
     // overlays.component always holds the canonical id.
     let styleguideAlias: { styleguideId: string; slug: string; animationName: string } | null = null;
     if (component.startsWith("styleguide:")) {
@@ -121,7 +121,7 @@ export const infographicTools: Record<string, ToolHandler> = {
       styleguideAlias = { styleguideId: sgId, slug, animationName: anim.name };
     }
 
-    // Custom components don't live in MANIFEST — they have no props schema
+    // Custom components don't live in MANIFEST - they have no props schema
     // and are identified by their hash. Use a minimal passthrough for them.
     const isCustom = component.startsWith("custom.");
     const manifest = isCustom ? null : MANIFEST[component];
@@ -272,7 +272,7 @@ export const infographicTools: Record<string, ToolHandler> = {
             recommendedSize: { width: 60, height: 40 },
             supportsVideoInteraction: false,
             exampleProps: {},
-            props: { note: "Pre-authored reusable animation — no props required." },
+            props: { note: "Pre-authored reusable animation - no props required." },
             styleguide: { id: sgId, name: sgName, slug: a.slug, componentHash: a.componentHash },
           });
         }
@@ -358,7 +358,7 @@ export const infographicTools: Record<string, ToolHandler> = {
 
   /**
    * Convenience: locate a target in a frame, then add a callout over it.
-   * Emits no extra chat artifacts — the two underlying tool calls are what
+   * Emits no extra chat artifacts - the two underlying tool calls are what
    * the LLM actually invoked; this is a single round-trip for the simple
    * "circle the X" path.
    */
@@ -424,7 +424,7 @@ function componentToLegacyType(componentId: string): "text" | "shape" | "image" 
   if (componentId.startsWith("text.")) return "text";
   if (componentId.startsWith("image.")) return "image";
   if (componentId.startsWith("shape.")) return "shape";
-  // Annotations/charts/etc. — store as "shape" for now so old viewers that key
+  // Annotations/charts/etc. - store as "shape" for now so old viewers that key
   // off `type` at least render a box rather than crashing.
   return "shape";
 }

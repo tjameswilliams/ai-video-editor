@@ -3,7 +3,7 @@
  * edited, a styleguide conversation, or the project. The scope is snapshotted
  * once at the start of a turn so a mid-stream "Done" click can't redirect where
  * the user message, the assistant message, and post-tool side effects are saved
- * — they must all resolve to the SAME target. Centralizing the precedence here
+ * - they must all resolve to the SAME target. Centralizing the precedence here
  * keeps those call sites from drifting apart.
  */
 export interface ChatScope {

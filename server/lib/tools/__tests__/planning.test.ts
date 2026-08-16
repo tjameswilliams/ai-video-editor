@@ -12,7 +12,7 @@ afterEach(async () => {
   await db.delete(schema.plans).where(eq(schema.plans.projectId, projectId));
 });
 
-describe("update_plan — create", () => {
+describe("update_plan - create", () => {
   test("creates a plan with steps in draft status", async () => {
     const result = await planningTools.update_plan({
       action: "create",
@@ -63,7 +63,7 @@ describe("update_plan — create", () => {
   });
 });
 
-describe("update_plan — revise", () => {
+describe("update_plan - revise", () => {
   test("replaces steps on active plan", async () => {
     await planningTools.update_plan({
       action: "create",
@@ -93,7 +93,7 @@ describe("update_plan — revise", () => {
   });
 });
 
-describe("update_plan — add_steps", () => {
+describe("update_plan - add_steps", () => {
   test("appends steps to existing plan", async () => {
     await planningTools.update_plan({
       action: "create",
@@ -111,7 +111,7 @@ describe("update_plan — add_steps", () => {
   });
 });
 
-describe("update_plan — set_status", () => {
+describe("update_plan - set_status", () => {
   test("transitions plan to executing and marks first step in_progress", async () => {
     await planningTools.update_plan({
       action: "create",
@@ -132,7 +132,7 @@ describe("update_plan — set_status", () => {
   });
 });
 
-describe("update_plan — update_step", () => {
+describe("update_plan - update_step", () => {
   test("marks a step as completed", async () => {
     const createResult = await planningTools.update_plan({
       action: "create",
@@ -206,7 +206,7 @@ describe("update_plan — update_step", () => {
   });
 });
 
-describe("update_plan — unknown action", () => {
+describe("update_plan - unknown action", () => {
   test("returns error for unknown action", async () => {
     const result = await planningTools.update_plan({ action: "fly_to_moon" }, projectId);
     expect(result.success).toBe(false);

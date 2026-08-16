@@ -49,7 +49,7 @@ export function computeCuts(
     const ce = Math.min(trimEnd, s.end - padding);
     if (ce - cs >= MIN_CUTTABLE) cuts.push({ start: cs, end: ce });
   }
-  // Merge any accidental overlaps (defensive — silencedetect is already ordered & disjoint).
+  // Merge any accidental overlaps (defensive - silencedetect is already ordered & disjoint).
   cuts.sort((a, b) => a.start - b.start);
   const merged: Array<{ start: number; end: number }> = [];
   for (const c of cuts) {
@@ -224,7 +224,7 @@ async function rippleAllTracks(
   }
 }
 
-/** A sync-locked reaction segment (source-playing PiP span) — protected from
+/** A sync-locked reaction segment (source-playing PiP span) - protected from
  *  silence cuts. Distinct from an extracted-audio clip, which is also `locked`
  *  but carries a `linkedClipId`. */
 function isProtectedReactionClip(clip: ClipRow): boolean {
@@ -255,7 +255,7 @@ const remove_silence: ToolHandler = async (args, projectId, undoContext) => {
   // track. Route reaction tracks to remove_track_silence (skips locked spans,
   // ripples all tracks together).
   if (isProtectedReactionClip(clip)) {
-    return { success: false, result: "This is a sync-locked reaction segment (a source is playing under your PiP). Don't cut inside it — call remove_track_silence on the whole reaction track so the Source clips stay aligned." };
+    return { success: false, result: "This is a sync-locked reaction segment (a source is playing under your PiP). Don't cut inside it - call remove_track_silence on the whole reaction track so the Source clips stay aligned." };
   }
   const siblings = await db.select().from(schema.clips).where(eq(schema.clips.trackId, clip.trackId));
   if (siblings.some(isProtectedReactionClip)) {
@@ -277,7 +277,7 @@ const remove_silence: ToolHandler = async (args, projectId, undoContext) => {
   const cuts = computeCuts(silences, trimStart, trimEnd, padding);
 
   if (cuts.length === 0) {
-    return { success: true, result: { message: "No dead air detected — nothing changed.", regionsCut: 0 } };
+    return { success: true, result: { message: "No dead air detected - nothing changed.", regionsCut: 0 } };
   }
 
   const segs = buildSegments(cuts, trimStart, trimEnd);
@@ -442,7 +442,7 @@ const remove_track_silence: ToolHandler = async (args, projectId, undoContext) =
       }
 
       if (clipsChanged === 0) {
-        return { result: { message: "No dead air detected on this track — nothing changed.", regionsCut: 0 } };
+        return { result: { message: "No dead air detected on this track - nothing changed.", regionsCut: 0 } };
       }
       const verb = action === "remove" ? "Removed" : `Sped up (${speed}x)`;
       return {

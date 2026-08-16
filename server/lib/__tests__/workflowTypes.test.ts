@@ -10,7 +10,7 @@ describe("workflow type taxonomy", () => {
   test("only the *va types produce their own audio", () => {
     expect(producesEmbeddedAudio("t2va")).toBe(true);
     expect(producesEmbeddedAudio("i2va")).toBe(true);
-    // ia2v CONSUMES audio — the opposite relationship, and the one it's most
+    // ia2v CONSUMES audio - the opposite relationship, and the one it's most
     // likely to be confused with.
     expect(producesEmbeddedAudio("ia2v")).toBe(false);
     expect(producesEmbeddedAudio("i2v")).toBe(false);
@@ -48,7 +48,7 @@ describe("workflow type taxonomy", () => {
 /**
  * A graph that decodes audio into its own video output is a *va workflow. The
  * signal is a VAEDecodeAudio (or an audio link into the video combiner) with no
- * audio INPUT node — an audio input makes the intent ambiguous, which is the
+ * audio INPUT node - an audio input makes the intent ambiguous, which is the
  * mapping session's job rather than a heuristic's.
  */
 describe("analyzeWorkflow embedded-audio detection", () => {
@@ -69,7 +69,7 @@ describe("analyzeWorkflow embedded-audio detection", () => {
     expect(analyzeWorkflow(JSON.stringify(base)).suggestedType).toBe("t2va");
   });
 
-  test("an audio INPUT node makes it ambiguous — stays ia2v for the mapper to settle", () => {
+  test("an audio INPUT node makes it ambiguous - stays ia2v for the mapper to settle", () => {
     const g = {
       ...base,
       "137": { class_type: "LoadImage", inputs: { image: "a.png" } },
@@ -106,14 +106,14 @@ describe("system prompt audio guidance", () => {
 
   test("a va workflow adds the three-way sound rule and its per-workflow note", () => {
     const out = withTypes(["i2va"]);
-    expect(out).toContain("VIDEO SOUND — three different things");
+    expect(out).toContain("VIDEO SOUND - three different things");
     expect(out).toContain("PRODUCES ITS OWN AUDIO");
     expect(out).toMatch(/do NOT call generate_tts or generate_audio/i);
   });
 
   test("the rule is omitted entirely when no va workflow is configured", () => {
     const out = withTypes(["i2v", "ia2v", "t2i"]);
-    expect(out).not.toContain("VIDEO SOUND — three different things");
+    expect(out).not.toContain("VIDEO SOUND - three different things");
     // ...but ia2v still gets its own note, since that distinction always applies.
     expect(out).toContain("CONSUMES audio you supply");
   });

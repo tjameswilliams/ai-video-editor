@@ -51,12 +51,12 @@ describe("GET /custom-components/:hash/preview", () => {
 
     const body = Buffer.from(await res.arrayBuffer());
     expect(body.length).toBe(PNG_BYTES.length);
-    // PNG magic number — confirms we didn't serve a JSON error by mistake.
+    // PNG magic number - confirms we didn't serve a JSON error by mistake.
     expect(body.slice(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
   });
 
   test("rejects path-traversal attempts via the :hash segment", async () => {
-    // Dots are not hex, so the validator must reject. Defence in depth —
+    // Dots are not hex, so the validator must reject. Defence in depth -
     // resolve(smokeDir, "../foo") would escape the uploads tree.
     const res = await raw("/custom-components/..%2F..%2Fetc%2Fpasswd/preview");
     expect(res.status).toBe(400);

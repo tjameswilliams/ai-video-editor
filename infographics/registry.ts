@@ -19,7 +19,7 @@ export { BUILTIN_REGISTRY };
 // customRegistry.generated.ts. Vite propagates the update but can't re-
 // evaluate the spread below, so freshly-added components stay invisible
 // to getComponent() until a full reload. Invalidate this module on any
-// update to force Vite to reload every consumer — including the editor
+// update to force Vite to reload every consumer - including the editor
 // preview, so a newly-created custom overlay plays immediately.
 if (import.meta.hot) {
   import.meta.hot.accept("./customRegistry.generated", () => {
@@ -30,7 +30,7 @@ if (import.meta.hot) {
 /**
  * Final registry the Remotion Composition resolves against. Built-in
  * templates first, then any LLM-authored `custom.<hash>` components written
- * by the code-gen pipeline — the latter are auto-generated at runtime, so
+ * by the code-gen pipeline - the latter are auto-generated at runtime, so
  * this file's import of them is opaque to TS until a rebuild.
  */
 export const REGISTRY: Record<string, ComponentType<any>> = {

@@ -43,7 +43,7 @@ export function resolveOverlayImagePath(props: Record<string, unknown>): string 
     "";
   // Strip the API prefix (and any leading slashes) to recover the bare filename.
   const name = ref.replace(/^\/api\/uploads\//, "").replace(/^\/+/, "");
-  // Bail on empty names and remote/data URLs — those aren't files in uploads.
+  // Bail on empty names and remote/data URLs - those aren't files in uploads.
   if (!name || /^[a-z]+:\/\//i.test(name) || name.startsWith("data:")) return undefined;
   return getFilePath(name);
 }
@@ -101,7 +101,7 @@ export async function getMediaInfo(filePath: string): Promise<MediaInfo> {
 /**
  * Losslessly remux a media file in place to repair a missing/zero container
  * duration. Browser MediaRecorder output (WebM, and some fragmented MP4) ships
- * without a duration written in the container header, so ffprobe reports 0 —
+ * without a duration written in the container header, so ffprobe reports 0 -
  * which breaks trimming, thumbnails and timeline placement. Remuxing with
  * `-c copy` rewrites the container with a correct duration and regenerated
  * timestamps, without re-encoding (no quality loss). On any failure the
@@ -146,7 +146,7 @@ export async function getMediaInfoForUpload(filePath: string): Promise<MediaInfo
  * Normalize a MediaRecorder capture into a clean, seekable H.264 MP4 at
  * `destPath`. Browser recordings (VP8/VP9 WebM, or fragmented MP4) have sparse
  * keyframes and streaming containers that make frame-accurate seeking and
- * multi-input compositing unreliable — which matters a lot for a reaction take
+ * multi-input compositing unreliable - which matters a lot for a reaction take
  * that gets sliced into many clips and overlaid. Re-encoding once on ingest
  * fixes both the preview (seek) and the export (per-clip trim + PiP overlay).
  * Returns false if ffmpeg fails (caller should fall back to the original file).
@@ -178,7 +178,7 @@ function isExportFriendly(info: MediaInfo): boolean {
 /**
  * Make a video file safe for both the preview and the export by re-encoding it
  * to H.264 8-bit in place when its codec/pixel-format isn't universally
- * decodable (e.g. YouTube's VP9/AV1, often 10-bit — which Chromium renders black
+ * decodable (e.g. YouTube's VP9/AV1, often 10-bit - which Chromium renders black
  * with "Unsupported pixel format"). No-op and cheap for already-friendly files,
  * so it self-caches: the first export normalizes a clip, later ones skip it.
  * Replaces the file atomically (temp + rename). Returns true if it transcoded.
@@ -256,7 +256,7 @@ export interface SilenceInterval {
  * Detect silent regions in a media file's audio using ffmpeg's `silencedetect`
  * filter. Returns intervals in SOURCE-FILE seconds (not clip-relative).
  *
- * This reads the actual waveform, so the boundaries are aligned to the audio —
+ * This reads the actual waveform, so the boundaries are aligned to the audio -
  * unlike transcript segment timestamps, which routinely drift 100-300ms and
  * cause cuts that clip into speech.
  *
@@ -426,7 +426,7 @@ export async function trimLastFrames(
  * counterpart to trimLastFrames: where that strips a generation's garbage tail,
  * this preserves a shot's real tail so the NEXT generation can condition on its
  * motion (a reference-to-video <Video N> reference). Re-encodes for a
- * frame-accurate cut and DROPS AUDIO — the slice is a motion/camera reference,
+ * frame-accurate cut and DROPS AUDIO - the slice is a motion/camera reference,
  * and carrying the previous shot's audio tail would hand the model a second,
  * conflicting audio reference it was never told about.
  *
@@ -452,7 +452,7 @@ export async function extractTailFrames(
   if (tailSeconds >= end) {
     return {
       success: false,
-      error: `frameCount (${frameCount}) covers the whole video (${Math.round(end * info.frameRate)} frames to ${end.toFixed(2)}s) — use the source directly instead of slicing`,
+      error: `frameCount (${frameCount}) covers the whole video (${Math.round(end * info.frameRate)} frames to ${end.toFixed(2)}s) - use the source directly instead of slicing`,
     };
   }
   const startTime = end - tailSeconds;
@@ -645,8 +645,8 @@ function buildSpeedRampExpr(rawDur: number, speed: number, rampIn: number, rampO
  *
  * Each xfade between two video clips overlaps them by `duration` seconds, so the
  * concatenated video is that much shorter than the sum of clip durations. Any
- * element authored against the original (unjoined) timeline — audio clips,
- * graphic overlays, and the black base-canvas length — must be pulled forward by
+ * element authored against the original (unjoined) timeline - audio clips,
+ * graphic overlays, and the black base-canvas length - must be pulled forward by
  * the cumulative overlap to stay in sync. Otherwise long timelines drift by the
  * sum of every transition (e.g. 23 xfades averaging 1s each = elements ~23s late
  * by the finale), and the base canvas overshoots the real video by that amount,
@@ -677,7 +677,7 @@ export function computeRenderedTimelineOffset(
 
   // Shift = (natural back-to-back position of clip i) - (clip i's UI offset) + (cumulative xfade).
   // When the user leaves clips back-to-back, the UI offset matches the natural position and shift
-  // grows by transition.duration each xfade — same behavior as the original (back-to-back-only) logic.
+  // grows by transition.duration each xfade - same behavior as the original (back-to-back-only) logic.
   // When the user manually staggers clip B leftward by `s` seconds to create the visual overlap,
   // the UI is already `s` seconds shorter; subtracting `s` from the shift avoids double-pulling
   // audio forward.
@@ -701,7 +701,7 @@ export function computeRenderedTimelineOffset(
 
 /**
  * Audio-specific alias kept for back-compat. The mapping is general (audio,
- * overlays, base-canvas length) — prefer `computeRenderedTimelineOffset`.
+ * overlays, base-canvas length) - prefer `computeRenderedTimelineOffset`.
  */
 export const computeAdjustedAudioOffset = computeRenderedTimelineOffset;
 
@@ -967,7 +967,7 @@ function buildClipFilter(
       `color=black@0:s=${resolution.width}x${resolution.height}:r=${frameRate}:d=${effectiveDur.toFixed(4)},format=yuva420p[${canvasBgLabel}]`
     );
 
-    // Overlay clip onto canvas — negative x/y clips the video at frame edges.
+    // Overlay clip onto canvas - negative x/y clips the video at frame edges.
     // shortest=1 ensures output matches the clip duration exactly.
     const posX = Math.round(resolution.width * canvasX / 100 - targetW / 2);
     const posY = Math.round(resolution.height * canvasY / 100 - targetH / 2);
@@ -1052,7 +1052,7 @@ async function buildTrackFilters(
   // The length of this track's composited stream on the OUTPUT timeline. With
   // xfade transitions this is shorter than the sum of clip durations (each
   // transition overlaps its two clips), so it must come from the same code that
-  // emits the filter — never recomputed from raw clip offsets, which is how the
+  // emits the filter - never recomputed from raw clip offsets, which is how the
   // base canvas used to overshoot and leave a black tail.
   let trackDuration = 0;
 
@@ -1101,7 +1101,7 @@ async function buildTrackFilters(
     filterParts.push(`${concatParts.join("")}concat=n=${concatParts.length}:v=1:a=0[${outputLabel}]`);
     trackDuration = concatPos;
   } else if (videoOutputs.length === 1) {
-    // A lone clip must still honor its offset — otherwise a sparse track with a
+    // A lone clip must still honor its offset - otherwise a sparse track with a
     // single clip (e.g. a reaction Source track covering one source span) renders
     // the clip at t=0 and shows black during its actual span. Prepend a gap to
     // place it at its offset, mirroring the multi-clip concat path above.
@@ -1164,7 +1164,7 @@ export async function composeTimeline(
     return { success: false, error: "No clips to compose" };
   }
 
-  // For single video clip with no audio, overlays, or transitions — simple fast path
+  // For single video clip with no audio, overlays, or transitions - simple fast path
   const hasOverlays = (composition.overlays || []).length > 0;
   const hasTransitions = (composition.transitions || []).length > 0;
   if (!isMultiTrack && videoClips.length === 1 && audioClips.length === 0 && !hasOverlays && !hasTransitions && !videoClips[0].chromaKeyEnabled) {
@@ -1177,7 +1177,7 @@ export async function composeTimeline(
       "-r", frameRate.toString(),
       "-c:v", "libx264", "-preset", "medium", "-crf", String(composition.crf ?? 23),
       // Force 4:2:0 chroma subsampling on the final encode. Without this, the
-      // output inherits whatever pixel format won out in the filter graph —
+      // output inherits whatever pixel format won out in the filter graph -
       // which with yuva444p Remotion overlays in play ends up as yuv444p.
       // Social platforms (X, Instagram, YouTube web uploads) reject anything
       // other than yuv420p for H.264, often with misleading errors like
@@ -1203,7 +1203,7 @@ export async function composeTimeline(
 
   // Pick the reference track for the UI→rendered time mapping. In multi-track
   // mode, videoEffectiveDurs holds the background (highest trackOrder) track's
-  // durations — its xfade chain is what the viewer sees during scene changes, so
+  // durations - its xfade chain is what the viewer sees during scene changes, so
   // audio, overlays, and the base-canvas length must all align against that
   // track's compressed timeline. Using composition.videoClips/transitions (the
   // legacy flat mirror across all tracks) would mismatch indexes against
@@ -1267,7 +1267,7 @@ export async function composeTimeline(
     // Phase 1: Build video track streams
     const videoTrackLabels = new Map<number, string>(); // trackOrder → label
     // Composited (xfade-compressed) length of each video track, as reported by
-    // the builder that actually emits the filter — the authority for base length.
+    // the builder that actually emits the filter - the authority for base length.
     const trackDurations: number[] = [];
     let vtIdx = 0;
     for (const layer of layers) {
@@ -1293,10 +1293,10 @@ export async function composeTimeline(
     // tracks contribute their composited (xfade-compressed) length from Phase 1;
     // overlays and audio are authored in UI time, so they pass through `toRendered`
     // (the same mapping audio placement uses). Recomputing video ends from raw
-    // `offset + effectiveDuration` here — the old behavior — overshot the real
+    // `offset + effectiveDuration` here - the old behavior - overshot the real
     // video by the cumulative xfade overlap and left a black, audio-only tail.
     // Base canvas = the longest element on the rendered timeline. Start at 0 and
-    // fall back to a small floor only when nothing is placed — a hardcoded 10s
+    // fall back to a small floor only when nothing is placed - a hardcoded 10s
     // floor here padded every sub-10s render (short stitches/reactions) with a
     // black tail.
     let maxDuration = 0;
@@ -1319,7 +1319,7 @@ export async function composeTimeline(
       const end = toRendered(a.offset || 0) + effDur;
       if (end > maxDuration) maxDuration = end;
     }
-    if (maxDuration <= 0) maxDuration = 10; // nothing placed — avoid a zero-length canvas
+    if (maxDuration <= 0) maxDuration = 10; // nothing placed - avoid a zero-length canvas
 
     let currentLabel = "";
     let compositeIdx = 0;
@@ -1338,7 +1338,7 @@ export async function composeTimeline(
     // Always composite onto a full-length (maxDuration) black base canvas. If we
     // instead let the first (background) video track BE the base, the overlay
     // chain inherits that track's duration (overlay output follows its main
-    // input) — so when a foreground track outlasts the background one the export
+    // input) - so when a foreground track outlasts the background one the export
     // is truncated to the background track's end. That's exactly the reaction PiP
     // case: the full-span webcam/commentary track sits ABOVE a Source track that
     // only appears while a clip plays, so using Source as the base would stop the
@@ -1352,7 +1352,7 @@ export async function composeTimeline(
       if (layer.type === "video") {
         const trackLabel = videoTrackLabels.get(layer.trackOrder)!;
         if (currentLabel === "") {
-          // First (background) layer — use directly as base
+          // First (background) layer - use directly as base
           currentLabel = trackLabel;
         } else {
           // Overlay this video track on top
@@ -1374,7 +1374,7 @@ export async function composeTimeline(
 
         // Overlays are authored in UI time; map their placement onto the
         // compressed rendered timeline so they stay aligned with the video
-        // (the render already used the original times — only placement shifts).
+        // (the render already used the original times - only placement shifts).
         const placedSpecs = renderedSpecs.map((s) => ({
           ...s,
           startTime: toRendered(s.startTime),
@@ -1490,9 +1490,9 @@ export async function composeTimeline(
     // the [a${i}] label is a literal 0-frame stream and amix aborts ("Stream
     // has no frames"); with offset > 0 it contributes 0 mixable signal but
     // still leaves an extra `-i` input the filter graph references. Skipping
-    // entirely is correct — the silence is irrelevant to the mix anyway.
+    // entirely is correct - the silence is irrelevant to the mix anyway.
     if (effectiveAudioDur <= 0) {
-      debugExport(`[export-debug] skipping audioClip[${i}] — zero effective duration`);
+      debugExport(`[export-debug] skipping audioClip[${i}] - zero effective duration`);
       inputIdx++;
       continue;
     }
@@ -1680,7 +1680,7 @@ export async function composeTimeline(
 
   args.push("-c:v", "libx264", "-preset", "medium", "-crf", String(composition.crf ?? 23));
   // Force 4:2:0 chroma subsampling on the final encode. Without this, the
-  // output inherits whatever pixel format won out in the filter graph — which
+  // output inherits whatever pixel format won out in the filter graph - which
   // with yuva444p Remotion overlays in play ends up as yuv444p. Social
   // platforms (X, Instagram, YouTube web uploads) reject anything other than
   // yuv420p for H.264, often with misleading errors like "aspect ratio too

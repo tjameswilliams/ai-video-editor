@@ -15,7 +15,7 @@ describe("selectionSlice", () => {
     expect(state().selectedTrackId).toBe("track-1");
   });
 
-  test("selectTrack clears any selected clip — track ≠ clip", () => {
+  test("selectTrack clears any selected clip - track ≠ clip", () => {
     const { state } = makeSliceStore(createSelectionSlice);
     state().selectClip("clip-1");
     expect(state().selectedClipId).toBe("clip-1");

@@ -10,7 +10,7 @@ import { useStore } from "../../store";
  * shows a live Player thumbnail of exampleProps at the component's
  * thumbnailFrame, and inserts at the current playhead on click.
  *
- * Designed to sit in the editor sidebar. Keep this cheap — each tile mounts
+ * Designed to sit in the editor sidebar. Keep this cheap - each tile mounts
  * a Player but none plays; Remotion renders a single frame and keeps it.
  */
 export function InfographicLibrary({ onClose }: { onClose?: () => void }) {

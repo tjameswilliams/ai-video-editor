@@ -42,7 +42,7 @@ export interface AuthorAttempt {
   source?: string;
   errors?: string[];
   componentId?: string;
-  /** Populated on the vision stage — the critique that triggered revision. */
+  /** Populated on the vision stage - the critique that triggered revision. */
   critique?: string;
 }
 
@@ -50,7 +50,7 @@ export interface AuthorResult {
   ok: boolean;
   componentId?: string;
   attempts: AuthorAttempt[];
-  /** Present when all attempts failed — the reasons from the last try. */
+  /** Present when all attempts failed - the reasons from the last try. */
   lastErrors?: string[];
 }
 
@@ -65,11 +65,11 @@ export async function authorCustomComponent(
   const attempts: AuthorAttempt[] = [];
 
   let previousFailure: ComponentAuthoringContext["previousFailure"] | undefined;
-  // Vision review is expensive and subjective — budget one revision
+  // Vision review is expensive and subjective - budget one revision
   // triggered by it, ever. After that we accept whatever renders cleanly.
   let visionRevisionsUsed = 0;
 
-  // Resolve the authoring LLM once per request — same model/provider for
+  // Resolve the authoring LLM once per request - same model/provider for
   // every retry so the feedback loop is consistent. Falls through to the
   // main LLM config when no override is set.
   const authoringCfg = await getAuthoringLLMConfig();
@@ -95,7 +95,7 @@ export async function authorCustomComponent(
     // it, force the response into a single function call whose `source`
     // argument is the component. Two wins:
     //   1. Kimi-k2.6 skips the reasoning_content block in forced-tool mode
-    //      — its chain-of-thought was previously burning minutes before
+    //      - its chain-of-thought was previously burning minutes before
     //      any code came out.
     //   2. The output shape is schema-enforced: no preamble, no markdown
     //      fences, no trailing explanation.
@@ -122,10 +122,10 @@ export async function authorCustomComponent(
           apiKey: authoringCfg.apiKey,
           disableThinking: true,
           // "auto" is the only tool_choice Moonshot's thinking models
-          // accept — both `{type:"function",...}` and `"required"` 400 with
+          // accept - both `{type:"function",...}` and `"required"` 400 with
           // "incompatible with thinking enabled". With auto + a strong
           // system-prompt directive ("Respond by calling submit_component
-          // — never as plain text"), the model usually still calls the
+          // - never as plain text"), the model usually still calls the
           // tool. extractSourceFromToolCall ?? extractCodeBlock(content)
           // below handles either outcome.
           toolChoice: "auto",
@@ -176,9 +176,9 @@ export async function authorCustomComponent(
       const prev = previousFailure.source;
       if (!prev.includes(action.search)) {
         const errors = [
-          `patch_component: search string not found in previous source (be exact — copy from the snippet above)`,
+          `patch_component: search string not found in previous source (be exact - copy from the snippet above)`,
         ];
-        console.warn(`[codegen] attempt ${i} patch FAIL — search not found`);
+        console.warn(`[codegen] attempt ${i} patch FAIL - search not found`);
         attempts.push({ attempt: i, stage: "generate", ok: false, source: prev, errors });
         previousFailure = { source: prev, errors };
         continue;
@@ -188,7 +188,7 @@ export async function authorCustomComponent(
         const errors = [
           `patch_component: search matches ${occurrences} times; widen it with surrounding context until unique`,
         ];
-        console.warn(`[codegen] attempt ${i} patch FAIL — search ambiguous (${occurrences}×)`);
+        console.warn(`[codegen] attempt ${i} patch FAIL - search ambiguous (${occurrences}×)`);
         attempts.push({ attempt: i, stage: "generate", ok: false, source: prev, errors });
         previousFailure = { source: prev, errors };
         continue;
@@ -303,7 +303,7 @@ export async function authorCustomComponent(
     // --- vision review (optional, one-shot) -----------------------
     // Only runs after a clean smoke render. If the model says the render
     // doesn't match the brief we redirect to the author loop with the
-    // critique — but only once per authoring request to prevent subjective
+    // critique - but only once per authoring request to prevent subjective
     // back-and-forth from burning the retry budget.
     if (
       req.useVisionReview &&
@@ -379,7 +379,7 @@ async function dumpFailedSource(
  * Single-purpose tool we ask the model to call instead of emitting a
  * fenced code block. Forced via tool_choice in the generate step above.
  *
- * The description intentionally forbids prose — Kimi will sometimes still
+ * The description intentionally forbids prose - Kimi will sometimes still
  * try to chat around the call if the instruction is soft.
  */
 const SUBMIT_COMPONENT_TOOL = {
@@ -410,7 +410,7 @@ const SUBMIT_COMPONENT_TOOL = {
  * to the model only when there is a `previousFailure` to patch against.
  *
  * Cheaper, lower-risk, and forces the model to actually look at what broke
- * — it can't just regenerate from the brief and hope a different
+ * - it can't just regenerate from the brief and hope a different
  * hallucination lands.
  */
 const PATCH_COMPONENT_TOOL = {
@@ -421,7 +421,7 @@ const PATCH_COMPONENT_TOOL = {
       "Apply a single search-and-replace to the previous attempt's TSX source. " +
       "Use this on retries when the previous source was almost right and only a small portion needs to change " +
       "(e.g. a wrong asset URL, a typo, a swapped color). " +
-      "The `search` string must appear EXACTLY ONCE in the previous source — copy it verbatim including whitespace. " +
+      "The `search` string must appear EXACTLY ONCE in the previous source - copy it verbatim including whitespace. " +
       "Prefer this over submit_component when the fix is local; it preserves everything else and uses far fewer tokens.",
     parameters: {
       type: "object",
@@ -429,7 +429,7 @@ const PATCH_COMPONENT_TOOL = {
         search: {
           type: "string",
           description:
-            "Exact substring from the previous source. Must match exactly once — widen with surrounding context if your candidate would match multiple times.",
+            "Exact substring from the previous source. Must match exactly once - widen with surrounding context if your candidate would match multiple times.",
         },
         replace: {
           type: "string",

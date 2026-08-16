@@ -13,7 +13,7 @@
  *
  * Static screens produce zero diff. Page nav / route changes produce
  * a single very-large diff (most of the frame), which we deliberately
- * skip — there's no useful "zoom target" for a full-screen change.
+ * skip - there's no useful "zoom target" for a full-screen change.
  *
  * No vision LLM call here. The diff signal is far more reliable for
  * these three cases than an LLM asked "where's the activity?".
@@ -219,7 +219,7 @@ function clusterEvents(diffs: FrameDiff[]): DetectedEvent[] {
   while (i < diffs.length) {
     const d = diffs[i];
 
-    // Scroll first — wideMotion frames cluster into one scroll event
+    // Scroll first - wideMotion frames cluster into one scroll event
     if (d.wideMotion) {
       let j = i;
       let sumX = 0;
@@ -243,7 +243,7 @@ function clusterEvents(diffs: FrameDiff[]): DetectedEvent[] {
       continue;
     }
 
-    // Localized — small change, possibly multi-frame (typing)
+    // Localized - small change, possibly multi-frame (typing)
     if (d.localized) {
       let j = i;
       let sumX = d.centerX;
@@ -322,7 +322,7 @@ export function eventsToSuggestions(
 
   const shaped = shapeRegionsToSuggestions(raw);
 
-  // Re-attach a "reason" string for the UI — pick the broadest scale's
+  // Re-attach a "reason" string for the UI - pick the broadest scale's
   // label, matching the old behavior of "broader type wins on merge".
   return shaped.map((r) => {
     const label = labelForScale(r.scale);

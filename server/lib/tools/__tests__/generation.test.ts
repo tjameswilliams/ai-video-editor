@@ -1,7 +1,7 @@
 /**
  * Regression: when the LLM passes `source_audio_clip_id` to generate_video for a
  * trimmed segment (e.g. one slice of a music track produced by split_clip), the
- * tool must hand the IA2V plugin a file containing ONLY that segment's audio —
+ * tool must hand the IA2V plugin a file containing ONLY that segment's audio -
  * not the original full source. Without this, every music-video segment animates
  * to the opening of the song because ComfyUI's audio loader reads `audio_duration`
  * seconds from offset 0 of whatever file it gets.
@@ -60,7 +60,7 @@ beforeAll(async () => {
   trackId = await createTestTrack(projectId, { name: "Audio", type: "audio" });
 
   pluginRegistry.registerVideoGenerator(fakePlugin);
-  // Force the fake to be the default for this test file — without this,
+  // Force the fake to be the default for this test file - without this,
   // getVideoGenerator() returns the ComfyUI plugin (registered first at
   // module load) and the call fails because no ComfyUI server is running.
   // We restore the previous default in afterAll.
@@ -83,7 +83,7 @@ function probeDuration(path: string): number {
 
 describe("generate_video source_audio_clip_id segment extraction", () => {
   test("trimmed segment hands the plugin a sliced audio file, NOT the full source", async () => {
-    // Two segments of the same 30s source: [0, 10) and [18.4, 33.4) — but our
+    // Two segments of the same 30s source: [0, 10) and [18.4, 33.4) - but our
     // source is only 30s, so use [18, 30) for the second one.
     const seg1Id = await createTestClip(trackId, {
       type: "audio", filePath: audioFileName, fileName: audioFileName,

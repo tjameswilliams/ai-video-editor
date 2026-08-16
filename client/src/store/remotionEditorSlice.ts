@@ -5,7 +5,7 @@ import type { AppState } from "./index";
 /**
  * Pull the component authoring/validation errors out of a 422 ApiError. The
  * authoring endpoint returns `{ lastErrors: [...] }`, the save endpoint returns
- * `{ errors: [...] }` — pass whichever key applies. Returns null when this
+ * `{ errors: [...] }` - pass whichever key applies. Returns null when this
  * isn't a structured 422, so the caller falls back to a generic message.
  */
 function validationErrorsFromApiError(err: unknown, key: "lastErrors" | "errors"): string[] | null {
@@ -41,7 +41,7 @@ export type ElementLoc = [
  * Why we entered code-edit mode. The two scopes share most state (source,
  * draft, scrubber) but diverge on header chrome, fork semantics, and where
  * "Done" lands the user. Chat scoping itself is keyed on the hash, not the
- * scope — overlays and styleguide animations sharing a hash share the thread.
+ * scope - overlays and styleguide animations sharing a hash share the thread.
  */
 export type EditingScope = "overlay" | "styleguide-animation";
 
@@ -57,11 +57,11 @@ export interface RemotionEditorSlice {
   /** When set, EditorPane / StyleguideBuilderPane swap to RemotionEditorPane. */
   editingComponentHash: string | null;
   editingScope: EditingScope | null;
-  /** Overlay scope only — anchors handle drags + scrubber duration. */
+  /** Overlay scope only - anchors handle drags + scrubber duration. */
   editingOverlayId: string | null;
-  /** Styleguide-animation scope only — points back to the row the card came from. */
+  /** Styleguide-animation scope only - points back to the row the card came from. */
   editingStyleguideAnimationId: string | null;
-  /** Styleguide-animation scope only — fallback duration when there's no overlay. */
+  /** Styleguide-animation scope only - fallback duration when there's no overlay. */
   editingStyleguideAnimationDuration: number | null;
 
   remotionEditorDraft: string;
@@ -97,7 +97,7 @@ export interface RemotionEditorSlice {
   forkRemotionComponent: () => Promise<void>;
   /**
    * Drop any pending debounced save without writing. Used by the chat stream's
-   * tool-result handler before re-pulling source the LLM just modified — so a
+   * tool-result handler before re-pulling source the LLM just modified - so a
    * stale draft doesn't clobber the LLM's edit.
    */
   cancelRemotionEditorPendingSave: () => void;
@@ -298,7 +298,7 @@ export const createRemotionEditorSlice: StateCreator<
         });
       }
     } catch (err) {
-      // 422 from authoring includes lastErrors — surface them in the issues pane.
+      // 422 from authoring includes lastErrors - surface them in the issues pane.
       const lastErrors = validationErrorsFromApiError(err, "lastErrors");
       if (lastErrors) {
         set({
@@ -352,7 +352,7 @@ export const createRemotionEditorSlice: StateCreator<
         remotionEditorSaveStatus: "saved",
         remotionEditorValidationErrors: [],
       });
-      // Background smoke render — runtime errors bubble up via the smoke-error banner.
+      // Background smoke render - runtime errors bubble up via the smoke-error banner.
       void get().triggerSmokeRender();
     } catch (err) {
       // 422 carries the validation payload as { errors: [...] }.
@@ -378,7 +378,7 @@ export const createRemotionEditorSlice: StateCreator<
     try {
       const res = await api.smokeRenderCustomComponent(hash);
       set({ remotionEditorSmokeError: res.ok ? null : res.error ?? "smoke render failed" });
-      // Smoke just regenerated the on-disk poster — bump previewVersion so
+      // Smoke just regenerated the on-disk poster - bump previewVersion so
       // the canvas re-fetches it (the poster URL is `immutable`-cached).
       if (res.ok) get().reloadRemotionEditorPreview();
     } catch (err) {
@@ -432,7 +432,7 @@ export const createRemotionEditorSlice: StateCreator<
     const hash = get().editingComponentHash;
     const loc = get().remotionEditorSelectedElementLoc;
     if (!hash || !loc) return;
-    // Make sure any pending typed edits are flushed first — otherwise the
+    // Make sure any pending typed edits are flushed first - otherwise the
     // PATCH operates on stale source.
     await get().flushRemotionEditorSave();
     try {

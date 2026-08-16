@@ -122,7 +122,7 @@ app.post("/chat", async (c) => {
       return {
         id: w.id, name: w.name, description: w.description || "", type: w.workflowType, isDefault: w.isDefault === 1,
         inputContract: map ? renderMapForAgent(map) || undefined : undefined,
-        // Scales the r2v prompt guide to this workflow's actual slot count —
+        // Scales the r2v prompt guide to this workflow's actual slot count -
         // guidance about a second speaker is noise on a one-audio-slot export.
         // Confirmed maps only, for the same reason as inputContract: a draft's
         // slots are not what prepareWorkflow will actually fill.
@@ -155,7 +155,7 @@ app.post("/chat", async (c) => {
   let recentAssets: Array<{ id: string; type: string; prompt: string | null; description: string | null; createdAt: string; onTimeline: boolean }> | undefined;
   if (projectId) {
     // DESC, not ASC. This block is labelled "recent" and the agent treats it as
-    // "what exists right now" — with an ascending sort it was serving the ten
+    // "what exists right now" - with an ascending sort it was serving the ten
     // OLDEST assets, so on any project past ten assets the images a user had
     // just attached were invisible and the agent correctly reported it could
     // not see them. Everywhere else in the codebase already sorts desc.
@@ -236,7 +236,7 @@ app.post("/chat", async (c) => {
   ).filter((m: { role: string; content: unknown }) => {
     // Moonshot rejects assistant messages with empty content ("must not be
     // empty"). These get into history when a turn was a pure tool-call (no
-    // text) — the client saves the message with an empty content string and
+    // text) - the client saves the message with an empty content string and
     // sends it back on the next turn. We don't ship tool_calls in history,
     // so the message conveys nothing anyway. Drop it before forwarding.
     if (m.role !== "assistant") return true;
@@ -302,7 +302,7 @@ app.post("/chat", async (c) => {
     subAgentsEnabled,
   };
 
-  // Fire and forget — the run owns its lifecycle, event buffer, and persistence.
+  // Fire and forget - the run owns its lifecycle, event buffer, and persistence.
   void runProjectAgentLoop(run, loopCtx).catch((e) =>
     console.error("[chat] detached run crashed:", (e as Error).message)
   );

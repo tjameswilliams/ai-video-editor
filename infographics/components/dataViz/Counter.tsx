@@ -3,7 +3,7 @@ import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remo
 import type { DataVizCounterProps } from "../../schemas";
 
 /**
- * dataViz.counter — eased count-up from `from` to `to` over `duration`.
+ * dataViz.counter - eased count-up from `from` to `to` over `duration`.
  * Optional label below. Prefix/suffix for units/currency.
  */
 export const DataVizCounter: React.FC<DataVizCounterProps> = ({

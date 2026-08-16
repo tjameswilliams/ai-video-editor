@@ -56,7 +56,7 @@ test(
     const { composeTimeline } = await import("../lib/video");
     const outputPath = join(scratch, "single-track.mp4");
 
-    // 2s video, overlay from 1s to 5s — overlay extends 3s past video end.
+    // 2s video, overlay from 1s to 5s - overlay extends 3s past video end.
     const result = await composeTimeline(
       {
         resolution: { width: 320, height: 240 },

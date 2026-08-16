@@ -2,13 +2,13 @@
  * Data-driven infographic tools that assemble their own props from project
  * state before creating the overlay:
  *
- *   add_captions_from_transcription — reads transcriptions[] for a track
+ *   add_captions_from_transcription - reads transcriptions[] for a track
  *     within a time range and builds a captions.kinetic overlay.
- *   add_audiogram                  — pre-samples an audio clip and builds
+ *   add_audiogram                  - pre-samples an audio clip and builds
  *     an audiogram.bars overlay.
  *
  * These share the Zod-validated add path with add_infographic
- * (server/lib/tools/infographicOps.ts) — they just pre-compute the heavy
+ * (server/lib/tools/infographicOps.ts) - they just pre-compute the heavy
  * props array and delegate.
  */
 
@@ -29,7 +29,7 @@ interface WordTiming {
 
 /**
  * A gap (project seconds) between two consecutive spoken words large enough to
- * assume dead air / a removed silence sits between them — forces a new caption
+ * assume dead air / a removed silence sits between them - forces a new caption
  * span so the line disappears during the pause instead of hanging on screen.
  */
 const SPAN_GAP = 0.6;
@@ -75,15 +75,15 @@ export const mediaInfographicTools: Record<string, ToolHandler> = {
    * Build a captions.kinetic overlay from transcription rows on a track.
    *
    * Inputs:
-   *   track_id           — the audio/video track whose transcription to read.
-   *   start_time?        — project-timeline start (seconds). Defaults to 0.
-   *   end_time?          — project-timeline end. Defaults to last segment's end.
-   *   style?             — "tiktok" | "karaoke" | "subtitle". Default "tiktok".
-   *   overlay_start_time?— project-timeline time where the overlay begins.
+   *   track_id           - the audio/video track whose transcription to read.
+   *   start_time?        - project-timeline start (seconds). Defaults to 0.
+   *   end_time?          - project-timeline end. Defaults to last segment's end.
+   *   style?             - "tiktok" | "karaoke" | "subtitle". Default "tiktok".
+   *   overlay_start_time?- project-timeline time where the overlay begins.
    *                        Defaults to start_time; the component's `spans[]`
    *                        are converted to be relative to overlay_start_time.
-   *   y? / width? / height? / x? — overlay positioning on the frame (%).
-   *   font_size? / color? / highlight_color? / background_color? — style props.
+   *   y? / width? / height? / x? - overlay positioning on the frame (%).
+   *   font_size? / color? / highlight_color? / background_color? - style props.
    */
   add_captions_from_transcription: async (args, projectId, undoContext) => {
     const trackId = args.track_id as string;
@@ -175,7 +175,7 @@ export const mediaInfographicTools: Record<string, ToolHandler> = {
         success: false,
         result:
           "No caption spans fell within range after aligning to the timeline. " +
-          "If you cut this clip, the words may have mapped into removed regions — re-transcribe the track and try again.",
+          "If you cut this clip, the words may have mapped into removed regions - re-transcribe the track and try again.",
       };
     }
 
@@ -215,20 +215,20 @@ export const mediaInfographicTools: Record<string, ToolHandler> = {
         y: (args.y as number) ?? 78,
         width: (args.width as number) ?? 90,
         height: (args.height as number) ?? 25,
-        name: `Captions — ${track.name}`,
+        name: `Captions - ${track.name}`,
       },
       projectId,
       undoContext,
     );
 
     // Surface when captions fell back to even word spacing because the
-    // transcription lacked per-word timings — otherwise this degradation is
+    // transcription lacked per-word timings - otherwise this degradation is
     // silent and captions drift within each line.
     const contentRows = rows.filter((r) => (r.text ?? "").trim().length > 0).length;
     if (outcome.success && contentRows > 0 && wordAlignedRows < contentRows) {
       const full = wordAlignedRows === 0;
       const warning = full
-        ? "No per-word timings on this track — words are spaced EVENLY across each line, so they will drift from the audio. " +
+        ? "No per-word timings on this track - words are spaced EVENLY across each line, so they will drift from the audio. " +
           "Re-run transcribe_track with a word-capable STT model (e.g. set sttModel to 'whisper-1' in settings) to lock captions to each spoken word."
         : `Only ${wordAlignedRows}/${contentRows} lines had per-word timings; the rest use even spacing and may drift. Re-transcribe with a word-capable STT model for full alignment.`;
       const res = outcome.result as Record<string, unknown> | undefined;
@@ -247,17 +247,17 @@ export const mediaInfographicTools: Record<string, ToolHandler> = {
    * Build an audiogram.bars overlay from a specific audio clip.
    *
    * Inputs:
-   *   clip_id                 — audio or video clip id whose audio to sample.
-   *   overlay_start_time?     — project-timeline start. Defaults to clip.offset.
-   *   duration?               — how long the overlay should last.
+   *   clip_id                 - audio or video clip id whose audio to sample.
+   *   overlay_start_time?     - project-timeline start. Defaults to clip.offset.
+   *   duration?               - how long the overlay should last.
    *                             Defaults to clip's effective audible duration.
-   *   sample_count?           — samples in the array (default 240 ≈ 8s @ 30fps
+   *   sample_count?           - samples in the array (default 240 ≈ 8s @ 30fps
    *                             × 1 sample/frame, but the component resamples
    *                             per-frame so more samples → finer reactivity).
-   *   style?                  — "bars" | "wave" | "circular". Default "bars".
+   *   style?                  - "bars" | "wave" | "circular". Default "bars".
    *   bar_count? / bar_color? / background_color? / mirrored? / reactiveness?
-   *                           — visual props forwarded to the component.
-   *   x? / y? / width? / height? — position.
+   *                           - visual props forwarded to the component.
+   *   x? / y? / width? / height? - position.
    */
   add_audiogram: async (args, projectId, undoContext) => {
     const clipId = args.clip_id as string;
@@ -329,7 +329,7 @@ export const mediaInfographicTools: Record<string, ToolHandler> = {
         y: (args.y as number) ?? 85,
         width: (args.width as number) ?? 70,
         height: (args.height as number) ?? 20,
-        name: `Audiogram — ${clip.fileName}`,
+        name: `Audiogram - ${clip.fileName}`,
       },
       projectId,
       undoContext,

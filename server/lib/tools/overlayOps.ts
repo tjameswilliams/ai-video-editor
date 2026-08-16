@@ -4,7 +4,7 @@
  * regardless of which component rendered it.
  *
  * The creation tools (add_text_overlay / add_shape_overlay / add_image_overlay)
- * were removed in Phase 5 of the Remotion migration — new creations go
+ * were removed in Phase 5 of the Remotion migration - new creations go
  * through server/lib/tools/infographicOps.ts (`add_infographic`), which
  * validates props against the component's Zod schema.
  */

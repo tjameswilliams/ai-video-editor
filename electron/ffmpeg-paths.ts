@@ -9,7 +9,7 @@ export function getFfmpegPaths(): { ffmpeg: string; ffprobe: string } {
     };
   }
 
-  // Development mode — use ffmpeg-static / ffprobe-static from node_modules
+  // Development mode - use ffmpeg-static / ffprobe-static from node_modules
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const ffmpegStatic = require("ffmpeg-static") as string;

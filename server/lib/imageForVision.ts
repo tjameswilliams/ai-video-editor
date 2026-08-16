@@ -6,14 +6,14 @@ export const MAX_IMAGE_DIMENSION = 1024;
 
 /**
  * The only media types the Anthropic vision API accepts. Sending anything
- * else — or sending one of these with the wrong label — comes back as
+ * else - or sending one of these with the wrong label - comes back as
  * `400 Could not process image`.
  */
 const SUPPORTED_MEDIA_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"] as const;
 
 export interface PreparedImage {
   data: Buffer;
-  /** One of SUPPORTED_MEDIA_TYPES — safe to put in a data URL. */
+  /** One of SUPPORTED_MEDIA_TYPES - safe to put in a data URL. */
   mediaType: string;
 }
 
@@ -70,7 +70,7 @@ async function rasterizeSvg(filePath: string): Promise<Buffer> {
 /**
  * Read an image off disk and return bytes the vision API will actually accept,
  * downscaled to MAX_IMAGE_DIMENSION. Returns null when the file is not an
- * image any supported decoder can handle — callers should skip the image block
+ * image any supported decoder can handle - callers should skip the image block
  * rather than send something that will 400.
  */
 export async function prepareImageForVision(
@@ -100,7 +100,7 @@ export async function prepareImageForVision(
   }
 
   // ffmpeg couldn't decode it. Send the original only if it is genuinely one of
-  // the supported formats — labelling arbitrary bytes as JPEG is exactly what
+  // the supported formats - labelling arbitrary bytes as JPEG is exactly what
   // produced "Could not process image".
   const raw = readFileSync(filePath);
   const sniffed = sniffImageMediaType(raw);

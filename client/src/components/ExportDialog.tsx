@@ -51,7 +51,7 @@ export function ExportDialog() {
   const inputCls = "w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1.5 text-[11px] text-zinc-200 focus:outline-none focus:border-zinc-500";
 
   // Once the export has been configured away from its defaults, only Cancel
-  // throws that away — a mouse release outside the dialog must not.
+  // throws that away - a mouse release outside the dialog must not.
   const touched =
     resolution !== projectRes ||
     customRes !== "" ||

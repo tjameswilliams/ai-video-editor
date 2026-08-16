@@ -171,7 +171,7 @@ function GeneralTab({
     resolution !== initialResolution ||
     frameRate !== initialFrameRate;
 
-  // Clear the flag on unmount too — switching to the Toolsets tab unmounts this
+  // Clear the flag on unmount too - switching to the Toolsets tab unmounts this
   // form, and a stale "dirty" would leave the modal impossible to click away.
   useEffect(() => {
     onDirtyChange(dirty);
@@ -343,7 +343,7 @@ function ToolsetsTab({ projectId }: { projectId: string }) {
   return (
     <div className="space-y-3">
       <p className="text-[10px] text-zinc-500">
-        Pick which tools the agent sees in this project. Disabled toolsets are stripped from the model's tool list — fewer tools means tighter focus and lower per-turn token cost. Always-on toolsets are required for the agent to function.
+        Pick which tools the agent sees in this project. Disabled toolsets are stripped from the model's tool list - fewer tools means tighter focus and lower per-turn token cost. Always-on toolsets are required for the agent to function.
       </p>
       <div className="flex items-center justify-between text-[10px] text-zinc-500">
         <span>

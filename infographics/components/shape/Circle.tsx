@@ -3,7 +3,7 @@ import { AbsoluteFill } from "remotion";
 import type { ShapeCircleProps } from "../../schemas";
 
 /**
- * shape.circle — visual equivalent of the legacy canvas circle overlay.
+ * shape.circle - visual equivalent of the legacy canvas circle overlay.
  * The bounding box becomes an ellipse/circle by forcing 50% border-radius.
  */
 export const ShapeCircle: React.FC<ShapeCircleProps> = ({

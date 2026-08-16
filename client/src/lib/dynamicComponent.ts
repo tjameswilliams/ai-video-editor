@@ -26,7 +26,7 @@ function cacheSet(key: string, value: Resolver) {
  * Fetch /api/custom-components/<hash>/module.js (esbuild-compiled fresh from
  * disk by the server) and dynamic-import it as an ESM module. The component
  * resolves react/remotion via the importmap bridges in /_modules/ so it
- * shares the host bundle's React + Remotion singletons — no duplicate hooks,
+ * shares the host bundle's React + Remotion singletons - no duplicate hooks,
  * no detached Player context.
  *
  * Bypasses the static client bundle entirely, so newly-authored custom
@@ -51,7 +51,7 @@ export function loadDynamicComponent(
     const url = `/api/custom-components/${hash}/module.js${cacheBust ? `?v=${cacheBust}` : ""}`;
     const res = await fetch(url, { cache: "no-cache" });
     if (!res.ok) {
-      // 422 from the endpoint means esbuild compile failed — surface a
+      // 422 from the endpoint means esbuild compile failed - surface a
       // useful error so callers can fall back (typically to the smoke
       // poster) and the user sees something rather than a broken Player.
       let detail = "";
@@ -72,7 +72,7 @@ export function loadDynamicComponent(
       }
       return Comp;
     } finally {
-      // Revoke after the import resolves — the browser has the module
+      // Revoke after the import resolves - the browser has the module
       // graph in memory now and no longer needs the blob URL.
       URL.revokeObjectURL(blobUrl);
     }

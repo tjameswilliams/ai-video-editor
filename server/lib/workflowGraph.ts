@@ -4,7 +4,7 @@
  *
  * The `/object_info` half is the important part. A ComfyUI server publishes the
  * authoritative input spec for every installed node class: real input names,
- * types, defaults, min/max, enum members, and — decisively for this feature —
+ * types, defaults, min/max, enum members, and - decisively for this feature -
  * the node author's own required/optional split. That last one is exactly the
  * distinction the class-name heuristics could never recover. When the server is
  * reachable, the mapping agent stops guessing whether `ref_audios` is optional
@@ -42,7 +42,7 @@ export interface NodeDigest {
   id: string;
   classType: string;
   title: string;
-  /** Literal (settable) inputs — the only ones a field can target. */
+  /** Literal (settable) inputs - the only ones a field can target. */
   literals: Record<string, unknown>;
   /** input name → upstream "nodeId:slot". */
   links: Record<string, string>;
@@ -52,7 +52,7 @@ export interface NodeDigest {
 
 /**
  * A compact whole-graph view. Includes the consumer edges because "what reads
- * this primitive" is how you tell a duration knob from a decorative one — node
+ * this primitive" is how you tell a duration knob from a decorative one - node
  * 132 in the MiniMax graph is only meaningful once you see it feeds the math
  * expression that produces the latent length.
  */
@@ -188,7 +188,7 @@ function summarizeEnum(members: unknown[]): string[] {
 
 function parseInputSpec(name: string, raw: unknown, required: boolean): NodeInputSpec {
   // ComfyUI shape: [type, config?]. `type` is a type name ("STRING", "INT",
-  // "IMAGE"), or a combo — which has TWO encodings in the wild: older builds
+  // "IMAGE"), or a combo - which has TWO encodings in the wild: older builds
   // inline the members as a bare array in slot 0, newer ones emit the literal
   // string "COMBO" and move the members to `config.options`. Handle both, or
   // enum fields silently lose their members on one half of ComfyUI versions.
@@ -215,7 +215,7 @@ function parseInputSpec(name: string, raw: unknown, required: boolean): NodeInpu
 
 /**
  * Fetch one node class's schema. Returns null when the server is unreachable or
- * doesn't know the class — callers treat that as "no schema available" and fall
+ * doesn't know the class - callers treat that as "no schema available" and fall
  * back to graph-only reasoning rather than failing the session.
  */
 export async function fetchNodeSchema(baseUrl: string, classType: string): Promise<NodeSchema | null> {
@@ -248,7 +248,7 @@ export async function fetchNodeSchema(baseUrl: string, classType: string): Promi
       }
     }
   } catch {
-    // Unreachable server / timeout — cache the miss so a session against an
+    // Unreachable server / timeout - cache the miss so a session against an
     // offline ComfyUI doesn't stall on every lookup.
   }
 

@@ -66,7 +66,7 @@ function harness(opts: {
 
 const FIVE = ["get_asset_info", "get_asset_info", "get_asset_info", "get_asset_info", "get_asset_info"];
 
-describe("runAgenticLoop — parallel batches count as one failure", () => {
+describe("runAgenticLoop - parallel batches count as one failure", () => {
   test("a five-call batch that all fails does NOT exhaust a cap of 5", async () => {
     // The reported behaviour: one fan-out of five lookups against a bad id
     // burned a cap sized for five consecutive bad TURNS, so the run died on the
@@ -79,7 +79,7 @@ describe("runAgenticLoop — parallel batches count as one failure", () => {
 
   test("every call in a failing batch still runs, so no tool_call goes unanswered", async () => {
     // Breaking mid-batch left the assistant message declaring five tool_calls
-    // while only three got a `role: "tool"` reply — a malformed conversation
+    // while only three got a `role: "tool"` reply - a malformed conversation
     // that the next request rejects or answers erratically.
     const h = harness({ turns: [FIVE, []], succeed: () => false });
     await h.run();

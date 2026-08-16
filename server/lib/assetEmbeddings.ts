@@ -5,7 +5,7 @@ import { fetchEmbeddings, cosineSimilarity } from "./embeddings";
 
 /**
  * Generate and store an embedding for an asset's prompt text.
- * Fire-and-forget safe — logs errors instead of throwing.
+ * Fire-and-forget safe - logs errors instead of throwing.
  */
 export async function embedAsset(assetId: string, text: string): Promise<void> {
   try {

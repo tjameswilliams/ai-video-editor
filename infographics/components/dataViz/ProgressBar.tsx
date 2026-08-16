@@ -3,7 +3,7 @@ import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remo
 import type { DataVizProgressBarProps } from "../../schemas";
 
 /**
- * dataViz.progressBar — horizontal progress bar that fills to `percent`
+ * dataViz.progressBar - horizontal progress bar that fills to `percent`
  * over `duration`. Label above, optional percentage inside the filled
  * portion once it has enough room.
  */

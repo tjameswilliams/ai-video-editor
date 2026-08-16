@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { useMenuPosition } from "../../lib/useMenuPosition";
 
 /**
- * A `fixed` popup anchored at (x, y) that keeps itself inside the viewport —
+ * A `fixed` popup anchored at (x, y) that keeps itself inside the viewport -
  * see useMenuPosition. Use this for menus written inline in a parent's JSX
  * (where a hook can't be called conditionally); components with their own file
  * can call useMenuPosition directly.

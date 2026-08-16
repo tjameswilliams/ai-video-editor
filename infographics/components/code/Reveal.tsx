@@ -4,7 +4,7 @@ import { Highlight, themes as prismThemes, type PrismTheme } from "prism-react-r
 import type { CodeRevealProps } from "../../schemas";
 
 /**
- * code.reveal — syntax-highlighted code block that reveals line-by-line (or
+ * code.reveal - syntax-highlighted code block that reveals line-by-line (or
  * character-by-character) over `revealDuration`. Uses prism-react-renderer
  * so the same tokens highlight identically in preview (browser) and export
  * (Chromium headless).

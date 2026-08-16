@@ -2,7 +2,7 @@
  * Shared helpers for the per-track / per-clip backdrop look.
  *
  * A "backdrop" is a visual treatment applied to the base video so infographics
- * placed on top read more clearly — desaturation, dimming, a color wash, etc.
+ * placed on top read more clearly - desaturation, dimming, a color wash, etc.
  * The same preset maps to:
  *
  *   - a CSS `filter` string for the browser preview (<video>)
@@ -61,7 +61,7 @@ export function backdropToCssFilter({ effect, intensity }: ResolvedBackdrop): st
     }
     case "tint":
       // Tint is rendered as a colored overlay above the <video> (see
-      // backdropTintOverlay) — no video filter needed.
+      // backdropTintOverlay) - no video filter needed.
       return "";
     case "none":
     default:
@@ -120,7 +120,7 @@ export function backdropToFfmpegFilter(bd: ResolvedBackdrop): string {
     }
     case "tint": {
       // Apply a color blanket via `colorize` (hue + saturation + luminosity)
-      // approximation — simpler + more portable than chaining pad+overlay.
+      // approximation - simpler + more portable than chaining pad+overlay.
       const { hDeg, s, l } = hexToHsl(color);
       const sat = (intensity * s).toFixed(3);
       const lum = (l).toFixed(3); // don't bias luminance; user controls via color

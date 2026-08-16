@@ -3,7 +3,7 @@ import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } fr
 import type { LowerThirdClassicProps } from "../../schemas";
 
 /**
- * lowerThird.classic — solid bar with accent stripe, title + subtitle,
+ * lowerThird.classic - solid bar with accent stripe, title + subtitle,
  * slide-in from the left on enter.
  */
 export const LowerThirdClassic: React.FC<LowerThirdClassicProps> = ({

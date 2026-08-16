@@ -69,7 +69,7 @@ export class ComfyUITTSPlugin implements TTSGeneratorPlugin {
       workflowInputs: params.workflowInputs,
     }, workflow);
 
-    // Always carry the workflow identity, even on failure — the chat UI uses it
+    // Always carry the workflow identity, even on failure - the chat UI uses it
     // to offer a re-map when the failure is a mapping problem.
     const metadata: Record<string, unknown> = {
       workflowId: workflow.id,

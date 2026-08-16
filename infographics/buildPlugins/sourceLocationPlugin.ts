@@ -9,13 +9,13 @@
  *
  * Scoped strictly to the per-component custom files so unrelated client code
  * (built-in components, app shell, libraries) is untouched. Skips React
- * fragments — they don't render a DOM node.
+ * fragments - they don't render a DOM node.
  *
  * Loc convention matches Babel's node.loc:
  *   - line: 1-indexed
  *   - column: 0-indexed
  *
- * Idempotent — if `data-rsl` is already present (e.g. plugin runs twice in a
+ * Idempotent - if `data-rsl` is already present (e.g. plugin runs twice in a
  * dev refresh) we leave the existing attribute alone so values don't drift.
  *
  * Plugin types are kept loose to avoid pulling @babel/core / @babel/types into

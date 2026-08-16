@@ -117,7 +117,7 @@ function chainAcrossRegions(
  * filter chain. Returns null if no region produces a visible zoom.
  *
  * `targetW`/`targetH` are the dimensions the surrounding `scale=...`
- * filter has just produced — the zoom rescales back to these so the
+ * filter has just produced - the zoom rescales back to these so the
  * downstream chain (pad, fps, fade, backdrop, overlay) is unaffected.
  */
 export function buildZoomCropFilter(
@@ -139,24 +139,24 @@ export function buildZoomCropFilter(
   // Crop selects a window of size iw/scale × ih/scale centered as close
   // to (tx%, ty%) as possible while staying inside the source.
   //
-  // Each of w/h/x/y is its own self-contained expression — crop's option
+  // Each of w/h/x/y is its own self-contained expression - crop's option
   // values are parsed independently at filter init and don't share state
   // (st/ld registers reset between options). That means scaleExpr is
   // duplicated across all four; for many regions this gets long but
   // FFmpeg evaluates each expression in C and handles it fine.
   //
-  // No `eval=frame` — that's a scale-filter option, not a crop one. Crop
+  // No `eval=frame` - that's a scale-filter option, not a crop one. Crop
   // re-evaluates expressions per frame automatically when they reference
   // time-dependent constants (`t`, `n`, etc.).
   //
-  // No `exact=1` — chroma-subsampled formats (yuv420p) need crop to round
+  // No `exact=1` - chroma-subsampled formats (yuv420p) need crop to round
   // to even dimensions, which the default (`exact=0`) handles.
   const w = `iw/(${scaleExpr})`;
   const h = `ih/(${scaleExpr})`;
   const x = `max(0,min(iw-iw/(${scaleExpr}),iw*(${txExpr})/100-iw/(2*(${scaleExpr}))))`;
   const y = `max(0,min(ih-ih/(${scaleExpr}),ih*(${tyExpr})/100-ih/(2*(${scaleExpr}))))`;
 
-  // Note: no `eval=frame` — that's a scale-filter option, not a crop one.
+  // Note: no `eval=frame` - that's a scale-filter option, not a crop one.
   // Crop already re-evaluates expressions per frame when they reference
   // time-dependent constants like `t`.
   return (

@@ -3,7 +3,7 @@ import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } fr
 import type { TitleCardFullscreenProps } from "../../schemas";
 
 /**
- * titleCard.fullscreen — full-bleed background with accent underline,
+ * titleCard.fullscreen - full-bleed background with accent underline,
  * giant title scales + fades in, subtitle slides up below.
  */
 export const TitleCardFullscreen: React.FC<TitleCardFullscreenProps> = ({

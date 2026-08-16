@@ -59,7 +59,7 @@ app.get("/custom-components/:hash/preview", async (c) => {
   );
   if (!existsSync(path)) return c.json({ error: "preview not found" }, 404);
 
-  // Smoke posters are mutable — they're rewritten on every save/patch/regenerate.
+  // Smoke posters are mutable - they're rewritten on every save/patch/regenerate.
   // Tag with a content-version ETag (mtime+size) so browsers can revalidate
   // cheaply with If-None-Match instead of either re-downloading every time
   // (no-store) or holding a stale year-long cache (the previous bug).
@@ -106,7 +106,7 @@ app.get("/custom-components/:hash/meta", async (c) => {
 /**
  * Compile a custom.<hash> TSX file to ESM on demand. The browser dynamic-
  * imports the result so newly-authored components play live without a Vite
- * rebuild — works in packaged Electron where the client bundle is frozen.
+ * rebuild - works in packaged Electron where the client bundle is frozen.
  *
  * `react`, `react/jsx-runtime`, and `remotion` are kept as externals; the
  * client's importmap routes those bare specifiers to bridge .mjs files in
@@ -223,7 +223,7 @@ app.put("/custom-components/:hash/source", async (c) => {
     }
   }
 
-  // Idempotent — but bumps the registry file's mtime so Vite HMR picks up
+  // Idempotent - but bumps the registry file's mtime so Vite HMR picks up
   // the on-disk change. Without this the client preview can stay stale.
   await rewriteCustomRegistry();
   invalidateBundle();
@@ -252,7 +252,7 @@ app.post("/custom-components/:hash/fork", async (c) => {
   if (!existsSync(indexPath)) return c.json({ error: "source not found" }, 404);
 
   // Salt the source so the new content hash differs even if the user
-  // hasn't typed anything yet — otherwise compileCustomComponent collides
+  // hasn't typed anything yet - otherwise compileCustomComponent collides
   // back into the original directory.
   const original = await readFile(indexPath, "utf8");
   const salted = `${original}\n// fork of ${sourceHash} @ ${new Date().toISOString()} ${randomUUID()}\n`;
@@ -322,7 +322,7 @@ app.patch("/custom-components/:hash/source/element", async (c) => {
 
 /**
  * Scope-agnostic regenerate by hash. Runs the LLM authoring loop for a brief
- * and returns the new componentId. Does NOT update any binding — the client
+ * and returns the new componentId. Does NOT update any binding - the client
  * (which knows whether it's editing an overlay or a styleguide animation)
  * patches the right row afterward.
  */
@@ -335,7 +335,7 @@ app.post("/custom-components/:hash/regenerate", async (c) => {
   const styleHints =
     typeof body.styleHints === "string" ? body.styleHints : undefined;
   const useVisionReview = body.useVisionReview === true;
-  // Caller knows the duration — for an overlay it's endTime-startTime, for a
+  // Caller knows the duration - for an overlay it's endTime-startTime, for a
   // styleguide animation it's defaultDurationSeconds. Default to 3s on miss.
   const durationSeconds =
     typeof body.durationSeconds === "number" && body.durationSeconds > 0

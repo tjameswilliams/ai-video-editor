@@ -18,11 +18,11 @@ async function updateTransitionRefsAfterSplit(originalClipId: string, newClipId:
   const transitions = await db.select().from(schema.transitions);
   for (const t of transitions) {
     if (t.clipAId === originalClipId) {
-      // The original was the "outgoing" clip — the new clip (second half) is now adjacent to clipB
+      // The original was the "outgoing" clip - the new clip (second half) is now adjacent to clipB
       await db.update(schema.transitions).set({ clipAId: newClipId, updatedAt: new Date().toISOString() })
         .where(eq(schema.transitions.id, t.id));
     }
-    // clipBId stays pointing to original if the original was the "incoming" clip — the first half is still the one being transitioned into
+    // clipBId stays pointing to original if the original was the "incoming" clip - the first half is still the one being transitioned into
   }
 }
 
@@ -160,7 +160,7 @@ export const clipOpsTools: Record<string, ToolHandler> = {
           await cascadeSplit(clipId, splitPoint, newClipId, newOffset);
         }
 
-        // Update transition references — transitions "after" the original now point to the new clip
+        // Update transition references - transitions "after" the original now point to the new clip
         await updateTransitionRefsAfterSplit(clipId, newClipId);
 
         return { result: { clip1Id: clipId, clip2Id: newClipId } };
@@ -400,7 +400,7 @@ export const clipOpsTools: Record<string, ToolHandler> = {
     // Cascade freeze gap to locked linked audio
     await cascadeFreezeGap(clipId, frameTime, freezeDuration, remainderClipId, remainderOffset);
 
-    // Update transition references — transitions "after" the original now point to the remainder
+    // Update transition references - transitions "after" the original now point to the remainder
     await updateTransitionRefsAfterSplit(clipId, remainderClipId);
 
     return {

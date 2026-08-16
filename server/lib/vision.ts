@@ -68,7 +68,7 @@ export async function describeFrame(
     }
   }
 
-  // Clean up description — remove any tags line that got mixed in
+  // Clean up description - remove any tags line that got mixed in
   description = description.replace(/tags:.*$/i, "").trim();
 
   if (tags.length === 0) {
@@ -98,7 +98,7 @@ function clampPct(n: unknown, fallback: number): number {
 }
 
 function parseLocateResponse(text: string): LocatedBBox {
-  // Vision models often wrap JSON in markdown fences or prose — hunt for the
+  // Vision models often wrap JSON in markdown fences or prose - hunt for the
   // first {...} block and parse that. On any failure return a conservative
   // center guess so callers never throw.
   const match = text.match(/\{[\s\S]*?\}/);
@@ -126,7 +126,7 @@ function parseLocateResponse(text: string): LocatedBBox {
 /**
  * Locate a described target in a single frame. Returns center + bounding-box
  * percentages so the caller can place a circle/callout over the item. No
- * tracking — this is a one-shot per (frame, description).
+ * tracking - this is a one-shot per (frame, description).
  */
 export async function locateInFrame(
   frameFilePath: string,
@@ -179,7 +179,7 @@ export async function locateInFrame(
  * The chat flow used to call describeImage synchronously inside the streaming
  * request, blocking the user until vision finished. The client now fires a
  * describe call as soon as an image is attached, so by the time the user hits
- * send the description is usually already done — or at least already in
+ * send the description is usually already done - or at least already in
  * flight, which this cache shares so we never describe the same upload twice.
  *
  * Lifetime is the process: descriptions are short strings and we don't expect
@@ -241,7 +241,7 @@ export function describeImageCached(
  * Describe an uploaded image for chat context.
  * Returns a text description the main LLM can use even without vision.
  *
- * `customPrompt` lets the caller steer the describe — e.g. "focus on the
+ * `customPrompt` lets the caller steer the describe - e.g. "focus on the
  * colors only" or "list every object in the scene". When omitted, falls back
  * to the generic 2-3 sentence summary used by the auto-describe-on-upload path.
  */
@@ -252,11 +252,11 @@ export async function describeImage(
 ): Promise<string> {
   const visionConfig = await getVisionConfig();
   // Rasterizes SVG and verifies the bytes really are a format the vision API
-  // accepts — guessing the media type from the extension sends e.g. SVG markup
+  // accepts - guessing the media type from the extension sends e.g. SVG markup
   // labelled as JPEG, which the API rejects with "Could not process image".
   const prepared = await prepareImageForVision(filePath);
   if (!prepared) {
-    return `Could not describe image ("${fileName}") — unsupported image format`;
+    return `Could not describe image ("${fileName}") - unsupported image format`;
   }
   const dataUrl = `data:${prepared.mediaType};base64,${prepared.data.toString("base64")}`;
 

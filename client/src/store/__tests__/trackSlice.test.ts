@@ -35,7 +35,7 @@ beforeEach(() => {
   apiMock.listTranscriptions.mockResolvedValue([] as any);
 });
 
-describe("trackSlice — local-only state", () => {
+describe("trackSlice - local-only state", () => {
   test("dismissEmptyTrack clears pendingEmptyTrackId", () => {
     const harness = makeSliceStore(createTrackSlice, {
       project: { id: "p1" }, refreshUndoState: () => {}, loadAssets: () => {},
@@ -46,7 +46,7 @@ describe("trackSlice — local-only state", () => {
   });
 });
 
-describe("trackSlice — deleteTrack", () => {
+describe("trackSlice - deleteTrack", () => {
   test("clears selection when the deleted track was selected", async () => {
     const harness = makeSliceStore(createTrackSlice, {
       project: { id: "p1" }, refreshUndoState: () => {}, loadAssets: () => {},
@@ -69,7 +69,7 @@ describe("trackSlice — deleteTrack", () => {
   });
 });
 
-describe("trackSlice — reorderTracks", () => {
+describe("trackSlice - reorderTracks", () => {
   test("reorders local tracks immediately and forwards to api", async () => {
     const t1 = { id: "t1", name: "A" } as any;
     const t2 = { id: "t2", name: "B" } as any;
@@ -103,7 +103,7 @@ describe("trackSlice — reorderTracks", () => {
   });
 });
 
-describe("trackSlice — uploadTrack", () => {
+describe("trackSlice - uploadTrack", () => {
   test("appends to existing video track when extension matches", async () => {
     const harness = makeSliceStore(createTrackSlice, {
       project: { id: "p1" }, refreshUndoState: () => {}, loadAssets: () => {},
@@ -159,7 +159,7 @@ describe("trackSlice — uploadTrack", () => {
   });
 });
 
-describe("trackSlice — deleteClip", () => {
+describe("trackSlice - deleteClip", () => {
   test("sets pendingEmptyTrackId when last clip in a track is removed", async () => {
     const harness = makeSliceStore(createTrackSlice, {
       project: { id: "p1" }, refreshUndoState: () => {}, loadAssets: () => {},
@@ -187,7 +187,7 @@ describe("trackSlice — deleteClip", () => {
   });
 });
 
-describe("trackSlice — moveClipToTrack", () => {
+describe("trackSlice - moveClipToTrack", () => {
   test("sets pendingEmptyTrackId when source track empties out", async () => {
     const harness = makeSliceStore(createTrackSlice, {
       project: { id: "p1" }, refreshUndoState: () => {}, loadAssets: () => {},
@@ -213,7 +213,7 @@ describe("trackSlice — moveClipToTrack", () => {
   });
 });
 
-describe("trackSlice — toggleClipLock", () => {
+describe("trackSlice - toggleClipLock", () => {
   test("flips locked 0 → 1", async () => {
     const harness = makeSliceStore(createTrackSlice, {
       project: { id: "p1" }, refreshUndoState: () => {}, loadAssets: () => {},
@@ -245,7 +245,7 @@ describe("trackSlice — toggleClipLock", () => {
   });
 });
 
-describe("trackSlice — async loading flags", () => {
+describe("trackSlice - async loading flags", () => {
   test("transcribeTrack adds and removes the track id from transcribingTrackIds", async () => {
     const harness = makeSliceStore(createTrackSlice, {
       project: { id: "p1" }, refreshUndoState: () => {}, loadAssets: () => {},

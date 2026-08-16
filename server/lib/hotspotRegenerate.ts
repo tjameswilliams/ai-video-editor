@@ -25,7 +25,7 @@ interface RegenerateResult {
 }
 
 /**
- * Pure function exposed for testing — given a list of hotspot rows + the
+ * Pure function exposed for testing - given a list of hotspot rows + the
  * clip's effective duration, returns the shaped zoom regions that should
  * exist on the clip. Used by both the DB-mutating wrapper below and unit tests.
  */

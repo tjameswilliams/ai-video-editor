@@ -329,8 +329,8 @@ describe("analyzeWorkflow", () => {
     expect(result.frames).toBe(501);
   });
 
-  test("ignores untitled string primitives — title is the only signal", () => {
-    // Without an explicit title, a PrimitiveStringMultiline is just data —
+  test("ignores untitled string primitives - title is the only signal", () => {
+    // Without an explicit title, a PrimitiveStringMultiline is just data -
     // we don't want to clobber it. Fall back to the CLIPTextEncode.
     const wf = JSON.stringify({
       "1": { class_type: "PrimitiveStringMultiline", inputs: { value: "unrelated" } },
@@ -609,8 +609,8 @@ describe("prepareWorkflow", () => {
       { promptNodeId: "6", defaultCfg: 1 },
       "http://unused",
     );
-    expect(wf["3"].inputs.cfg).toBe(4);   // CHROMA base — preserved
-    expect(wf["27"].inputs.cfg).toBe(1);  // ZIT refiner — preserved
+    expect(wf["3"].inputs.cfg).toBe(4);   // CHROMA base - preserved
+    expect(wf["27"].inputs.cfg).toBe(1);  // ZIT refiner - preserved
   });
 
   test("explicit params.cfg still overrides every sampler (regenerate path)", async () => {
@@ -691,7 +691,7 @@ describe("resolveNodeIds", () => {
 
   // Regression: a row with prompt + output set but endImageInputNodeId null
   // (e.g. saved before end-frame detection existed) must still backfill the
-  // FFLF end node — otherwise the last frame is silently dropped at injection.
+  // FFLF end node - otherwise the last frame is silently dropped at injection.
   test("backfills endImageInputNodeId even when prompt and output are present", () => {
     const result = resolveNodeIds(FFLF_WORKFLOW, {
       promptNodeId: "20",

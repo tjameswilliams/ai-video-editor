@@ -3,7 +3,7 @@ import { AbsoluteFill } from "remotion";
 import type { ShapeRectProps } from "../../schemas";
 
 /**
- * shape.rect — visual equivalent of the legacy canvas shape overlay where
+ * shape.rect - visual equivalent of the legacy canvas shape overlay where
  * properties.shape is "rect" (or unset). Matches overlayCanvas.ts renderShape
  * and overlayRenderer.ts CSS output.
  */

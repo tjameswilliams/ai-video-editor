@@ -35,7 +35,7 @@ export interface SSEController {
   isClosed(): boolean;
 }
 
-// Internal — createAgenticSSEResponse wires the reader tracking so aborts can
+// Internal - createAgenticSSEResponse wires the reader tracking so aborts can
 // cancel the in-flight upstream read.
 interface InternalSSEController extends SSEController {
   setActiveReader(r: ReadableStreamDefaultReader<Uint8Array> | null): void;
@@ -69,7 +69,7 @@ export async function consumeLLMStream(
       try {
         ({ done, value } = await reader.read());
       } catch {
-        // reader.cancel() was called (client aborted) — stop reading.
+        // reader.cancel() was called (client aborted) - stop reading.
         break;
       }
       if (done) break;
@@ -105,7 +105,7 @@ export async function consumeLLMStream(
               if (tc.function?.arguments) toolCalls[idx].function.arguments += tc.function.arguments;
             }
           }
-        } catch { /* incomplete/garbled line — ignore */ }
+        } catch { /* incomplete/garbled line - ignore */ }
       }
     }
   } finally {
@@ -207,7 +207,7 @@ export interface AgenticLoopOptions {
 /**
  * The straightforward tool-calling turn loop used by the component and
  * styleguide chats: stream a turn, and if the model asked for tools, run them,
- * append the results, and loop — until the model answers without tools, the
+ * append the results, and loop - until the model answers without tools, the
  * consecutive-error cap trips, or the turn cap is hit. Sends `content`/
  * `thinking`/`tool_call_result` events. Does NOT send `done` (the caller does).
  */
@@ -256,7 +256,7 @@ export async function runAgenticLoop(sse: SSEController, opts: AgenticLoopOption
     //
     // Two reasons this can't short-circuit mid-batch. First, the assistant
     // message above already declared every tool_call id, and an OpenAI-shaped
-    // API requires a matching `role: "tool"` message for each one — bailing
+    // API requires a matching `role: "tool"` message for each one - bailing
     // after the third of five leaves a malformed conversation that the next
     // request either rejects or answers erratically.
     //
@@ -297,7 +297,7 @@ export async function runAgenticLoop(sse: SSEController, opts: AgenticLoopOption
       consecutiveErrors++;
       if (consecutiveErrors >= maxConsecutiveErrors) {
         // Say why. Breaking silently is what produced runs that stopped
-        // mid-task and needed a "please continue" to limp on — and the model
+        // mid-task and needed a "please continue" to limp on - and the model
         // never learned that repeating the call was the problem.
         sse.send("error", {
           message:

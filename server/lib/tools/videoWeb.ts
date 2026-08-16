@@ -2,7 +2,7 @@
  * Web video sourcing tools: probe a video's subtitles (cheap, no media
  * download), download a full video or a single span into the asset library, and
  * transcribe a downloaded file that isn't on a track yet. These back the
- * "find footage of X saying Y and cut to it" flow — usually driven by the
+ * "find footage of X saying Y and cut to it" flow - usually driven by the
  * delegate_clip_hunt sub-agent, but usable directly too.
  */
 

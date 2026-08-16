@@ -4,7 +4,7 @@ import type { Overlay, Keyframe } from "../types";
  * Client-side overlay positioning. Keeps keyframe + enter/exit animation
  * logic in a single place so the DraggableOverlay bounding box stays in
  * sync with the Remotion <Player> it wraps. Content-specific CSS (fonts,
- * backgrounds, shape borders) no longer lives here — those are rendered
+ * backgrounds, shape borders) no longer lives here - those are rendered
  * by the infographics/ React components.
  */
 

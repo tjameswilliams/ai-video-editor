@@ -3,7 +3,7 @@
  *
  * This is the same orchestration that used to live inline in the `/api/chat`
  * SSE handler (context summarization, vision fallback/retry, undo grouping,
- * tool-surfaced images, plan auto-continuation, the turn/error caps) — lifted
+ * tool-surfaced images, plan auto-continuation, the turn/error caps) - lifted
  * onto an `AgentRun` so it can keep running when the client navigates away and
  * be replayed on reattach. Instead of `sse.send(...)` it emits through the run's
  * replayable event buffer, and the run owns persistence of the assistant
@@ -41,7 +41,7 @@ import {
 import { runDelegateTool, isDelegateTool } from "./subAgent";
 import type { AgentRun } from "./agentRuns";
 
-/** Hard ceiling on agentic LLM round-trips in a single chat turn — a runaway
+/** Hard ceiling on agentic LLM round-trips in a single chat turn - a runaway
  *  backstop, not a normal-work limit (the consecutiveErrors guard trips sooner). */
 export const MAX_AGENT_TURNS = 500;
 
@@ -62,12 +62,12 @@ export interface ProjectLoopContext {
   threshold: number;
   totalTokens: number;
   systemPrompt: string;
-  /** Latest user message content — used to rebuild context after a summarize. */
+  /** Latest user message content - used to rebuild context after a summarize. */
   latestUserContent: string;
   /** Number of messages the client sent, gates the pre-loop summarize. */
   clientMessageCount: number;
   activePlanContext: { id: string; title: string; status: string; steps: Array<{ id: string; label: string; status: string; notes?: string }> } | null;
-  /** Always set — the route rejects chat requests without a project. */
+  /** Always set - the route rejects chat requests without a project. */
   projectId: string;
   customToolConfig: CustomToolConfig | null;
   subAgentsEnabled: boolean;
@@ -154,7 +154,7 @@ export async function runProjectAgentLoop(run: AgentRun, ctx: ProjectLoopContext
         Array.isArray(m.content) && m.content.some((p: any) => p.type === "image_url")
       );
       if (hasImageContent) {
-        console.log(`[chat] Model "${activeModel}" is known to lack vision support — describing images up-front (skipping the doomed image request).`);
+        console.log(`[chat] Model "${activeModel}" is known to lack vision support - describing images up-front (skipping the doomed image request).`);
         await stripImageContentWithVisionFallback(conversation, getUploadsDir());
       }
     }
@@ -190,7 +190,7 @@ export async function runProjectAgentLoop(run: AgentRun, ctx: ProjectLoopContext
             const contentType = Array.isArray(m.content) ? `array[${m.content.length}](${m.content.map((p: any) => p.type).join(",")})` : `string(${String(m.content)?.length || 0})`;
             return `${m.role}:${contentType}`;
           });
-          console.log(`[chat] Sending to LLM — turn ${turnCount}, messages: [${msgSummary.join(", ")}]`);
+          console.log(`[chat] Sending to LLM - turn ${turnCount}, messages: [${msgSummary.join(", ")}]`);
         }
 
         let llmResponse: Response;
@@ -206,7 +206,7 @@ export async function runProjectAgentLoop(run: AgentRun, ctx: ProjectLoopContext
           const isVisionRejection = hasImageContent && isImageRejectionError(errMsg);
           if (isVisionRejection) {
             markModelVisionUnsupported(activeModel);
-            console.log(`[chat] Model "${activeModel}" rejected image content — describing images and retrying text-only (future requests will skip the image attempt).`);
+            console.log(`[chat] Model "${activeModel}" rejected image content - describing images and retrying text-only (future requests will skip the image attempt).`);
             await stripImageContentWithVisionFallback(conversation, getUploadsDir());
 
             try {
@@ -237,7 +237,7 @@ export async function runProjectAgentLoop(run: AgentRun, ctx: ProjectLoopContext
             const planStillRunning = await isPlanStillRunning(activePlanContext.id);
             const isAskingUser = content.trimEnd().endsWith("?");
             if (planStillRunning && !isAskingUser) {
-              console.log(`[chat] Plan still executing — auto-continuing (turn ${turnCount})`);
+              console.log(`[chat] Plan still executing - auto-continuing (turn ${turnCount})`);
               conversation.push({ role: "assistant", content });
               conversation.push({ role: "user", content: "Continue executing the plan." });
               send("content", { text: "\n\n*Continuing plan execution...*\n\n" });
@@ -251,7 +251,7 @@ export async function runProjectAgentLoop(run: AgentRun, ctx: ProjectLoopContext
           const toolNames = allTools.map((t: any) => t.function?.name || t.name).filter(Boolean);
           const nudge = detectToolNarration(content, toolNames);
           if (nudge && turnCount < maxTurns) {
-            console.log(`[chat] Tool narration detected — nudging LLM to call the tool (turn ${turnCount})`);
+            console.log(`[chat] Tool narration detected - nudging LLM to call the tool (turn ${turnCount})`);
             conversation.push({ role: "assistant", content });
             conversation.push({ role: "user", content: nudge });
             content = "";
@@ -362,7 +362,7 @@ export async function runProjectAgentLoop(run: AgentRun, ctx: ProjectLoopContext
         const planStillRunning = await isPlanStillRunning(activePlanContext.id);
         if (planStillRunning) {
           planContinuations++;
-          console.log(`[chat] Plan still running after turn limit — auto-continuing (cycle ${planContinuations}/${MAX_PLAN_CONTINUATIONS})`);
+          console.log(`[chat] Plan still running after turn limit - auto-continuing (cycle ${planContinuations}/${MAX_PLAN_CONTINUATIONS})`);
           compactToolResults(conversation as any, 2);
           conversation.push({ role: "user", content: "Continue executing the plan from where you left off." });
           send("content", { text: "\n\n*Continuing plan execution...*\n\n" });
@@ -374,7 +374,7 @@ export async function runProjectAgentLoop(run: AgentRun, ctx: ProjectLoopContext
 
       if (turnCount >= maxTurns) {
         console.log(`[chat] Turn limit reached (${maxTurns})`);
-        send("content", { text: "\n\n*[Reached tool call limit — send another message to continue]*" });
+        send("content", { text: "\n\n*[Reached tool call limit - send another message to continue]*" });
       }
       break;
     }

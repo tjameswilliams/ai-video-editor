@@ -3,7 +3,7 @@ import { AbsoluteFill, Img } from "remotion";
 import type { ImageBasicProps } from "../../schemas";
 
 /**
- * image.basic — visual equivalent of the legacy image overlay.
+ * image.basic - visual equivalent of the legacy image overlay.
  * `src` is resolved by the caller (preview: HTTP URL; export: file:// or
  * absolute path). objectFit mirrors server/lib/overlayCanvas.ts renderImage.
  */

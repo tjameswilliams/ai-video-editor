@@ -232,7 +232,7 @@ export const markers = sqliteTable("markers", {
  * Cache of vision-LLM bounding-box lookups for a specific clip+time+target.
  * Populated by suggest_annotation_position (server/lib/tools/infographicOps.ts)
  * so repeated "circle the red car at 0:04" requests don't re-invoke vision.
- * No TTL — invalidates only if the source clip changes.
+ * No TTL - invalidates only if the source clip changes.
  */
 export const annotationSuggestions = sqliteTable("annotation_suggestions", {
   id: text("id").primaryKey(),
@@ -299,7 +299,7 @@ export const clipZooms = sqliteTable("clip_zooms", {
 }, (t) => [index("ix_clip_zooms_clip").on(t.clipId)]);
 
 /**
- * User-placed "hotspot" annotations on a clip — points at (time, x, y) marked
+ * User-placed "hotspot" annotations on a clip - points at (time, x, y) marked
  * as a click / typing / scroll / look-here moment. Hotspots are the source of
  * truth for derived zoom regions in `clip_zooms` (see hotspotRegenerate.ts).
  * Editing a hotspot regenerates its zoom region; deleting deletes it.
@@ -356,7 +356,7 @@ export const workflows = sqliteTable("workflows", {
   // when. Null on legacy rows, which keep the heuristic path verbatim.
   inputMap: text("input_map"),
   // none | draft | confirmed. "draft" means a mapping session produced a map
-  // the user hasn't accepted yet — the map is NOT used for generation until
+  // the user hasn't accepted yet - the map is NOT used for generation until
   // it's confirmed, so an abandoned session can never change render behavior.
   mapStatus: text("map_status").default("none"),
   isDefault: integer("is_default").default(0),
@@ -382,7 +382,7 @@ export const workflowMapSessions = sqliteTable("workflow_map_sessions", {
   // Full agent transcript (JSON: AgenticMessage[]) so a resumed session keeps
   // the reasoning that produced the draft, not just its result.
   messages: text("messages").notNull().default("[]"),
-  // Why the session was opened — "upload" | "replace" | "manual" | "failure".
+  // Why the session was opened - "upload" | "replace" | "manual" | "failure".
   // "failure" sessions also carry the generation error in openingContext.
   trigger: text("trigger").notNull().default("manual"),
   openingContext: text("opening_context"),
@@ -475,7 +475,7 @@ export const styleguides = sqliteTable("styleguides", {
 /**
  * Brand asset attached to a styleguide (logo, wordmark, etc.). Stores its own
  * file metadata rather than FKing to `assets` because brand assets aren't
- * project-scoped — they belong to the styleguide and can be reused anywhere.
+ * project-scoped - they belong to the styleguide and can be reused anywhere.
  */
 export const styleguideAssets = sqliteTable("styleguide_assets", {
   id: text("id").primaryKey(),
@@ -493,7 +493,7 @@ export const styleguideAssets = sqliteTable("styleguide_assets", {
 
 /**
  * A reusable Remotion animation tied to a styleguide. The underlying component
- * lives on disk at `infographics/custom/<componentHash>/` — this row names it
+ * lives on disk at `infographics/custom/<componentHash>/` - this row names it
  * and scopes it to a styleguide so the LLM can reference it by slug.
  */
 export const styleguideAnimations = sqliteTable("styleguide_animations", {
@@ -545,7 +545,7 @@ export const styleguideChatMessages = sqliteTable("styleguide_chat_messages", {
 /**
  * Chat history scoped to a single custom.<hash> Remotion component, so users
  * can iterate with the LLM on one animation without project-wide noise. Keyed
- * by hash because the artifact is the on-disk source — overlays and styleguide
+ * by hash because the artifact is the on-disk source - overlays and styleguide
  * animations referencing the same hash share the conversation. No FK: the
  * component lives under infographics/custom/<hash>/, not in the DB. Cleanup
  * happens in removeCustomComponent when the last reference goes away.

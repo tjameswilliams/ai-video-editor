@@ -3,7 +3,7 @@ import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
 import type { AudiogramBarsProps } from "../../schemas";
 
 /**
- * audiogram.bars — reactive visualization driven by a pre-computed `samples`
+ * audiogram.bars - reactive visualization driven by a pre-computed `samples`
  * array of 0..1 amplitude values uniformly distributed across the overlay's
  * duration. The builder tool fills this array from FFmpeg's waveform data
  * (server/lib/video.ts:generateWaveformData).
@@ -14,9 +14,9 @@ import type { AudiogramBarsProps } from "../../schemas";
  * and renders.
  *
  * Style options:
- *   - "bars"     — classic mirrored columns
- *   - "wave"     — continuous smooth SVG wave
- *   - "circular" — radial bars around a center
+ *   - "bars"     - classic mirrored columns
+ *   - "wave"     - continuous smooth SVG wave
+ *   - "circular" - radial bars around a center
  */
 
 function sampleAt(samples: number[], relT: number, totalDuration: number): number {

@@ -3,14 +3,14 @@ import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } fr
 import type { CaptionsKineticProps } from "../../schemas";
 
 /**
- * captions.kinetic — word-timed caption reveal driven by an array of spans.
+ * captions.kinetic - word-timed caption reveal driven by an array of spans.
  * The builder tool (server/lib/tools/captionsOps.ts) maps transcription rows
  * to spans whose start/end are OVERLAY-relative seconds (0 = overlay start).
  *
  * Styles:
- *   - "tiktok"   — current word scales in with spring, others shown dim/static.
- *   - "karaoke"  — full line visible; current word bright, past/future dim.
- *   - "subtitle" — classic: the span's line fades in at its start.
+ *   - "tiktok"   - current word scales in with spring, others shown dim/static.
+ *   - "karaoke"  - full line visible; current word bright, past/future dim.
+ *   - "subtitle" - classic: the span's line fades in at its start.
  *
  * If a span carries a `words` array, per-word timing is used; otherwise the
  * component distributes its text evenly across the span's duration.

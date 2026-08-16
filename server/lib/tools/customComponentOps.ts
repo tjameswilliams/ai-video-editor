@@ -1,5 +1,5 @@
 /**
- * `create_custom_infographic` — escape-hatch for when no built-in template
+ * `create_custom_infographic` - escape-hatch for when no built-in template
  * (infographics/manifest.ts) covers what the user wants. Drives the
  * server/lib/codegen authoring loop and, on success, inserts an overlay
  * on the timeline pointing at the new custom.<hash> component.
@@ -24,7 +24,7 @@ export const customComponentTools: Record<string, ToolHandler> = {
       return {
         success: false,
         result:
-          "Missing 'brief' — describe the motion graphic you want (content, style, animation). This tool generates a bespoke Remotion component when no built-in template from list_infographic_components fits.",
+          "Missing 'brief' - describe the motion graphic you want (content, style, animation). This tool generates a bespoke Remotion component when no built-in template from list_infographic_components fits.",
       };
     }
 
@@ -70,7 +70,7 @@ export const customComponentTools: Record<string, ToolHandler> = {
     );
 
     // Place the overlay. Defaults to full frame / centered since the LLM
-    // component wraps itself in <AbsoluteFill> — if it doesn't need the
+    // component wraps itself in <AbsoluteFill> - if it doesn't need the
     // whole frame it'll render transparent pixels around its own layout.
     const x = toNumber(args.x, 50);
     const y = toNumber(args.y, 50);
@@ -105,7 +105,7 @@ export const customComponentTools: Record<string, ToolHandler> = {
       await db.insert(schema.overlays).values({
         id: overlayId,
         trackId,
-        type: "shape", // legacy column — "custom" has no legacy equivalent
+        type: "shape", // legacy column - "custom" has no legacy equivalent
         component: componentId,
         schemaVersion: 1,
         name: (args.name as string) || `Custom: ${brief.slice(0, 48)}`,
@@ -117,7 +117,7 @@ export const customComponentTools: Record<string, ToolHandler> = {
         height,
         rotation,
         opacity,
-        // Custom components have no user-editable props — content is baked
+        // Custom components have no user-editable props - content is baked
         // into the source. We stash the original brief here so the properties
         // panel can show it and trigger a regeneration without re-reading
         // meta.json. Custom components don't destructure this prop.
@@ -151,12 +151,12 @@ export const customComponentTools: Record<string, ToolHandler> = {
       .where(eq(schema.overlays.id, overlayId));
     if (!verified) {
       console.error(
-        `[create_custom_infographic] VERIFY FAILED — overlay ${overlayId} not present after insert`,
+        `[create_custom_infographic] VERIFY FAILED - overlay ${overlayId} not present after insert`,
       );
       return {
         success: false,
         result:
-          "Overlay was not found after insert. This indicates a silent DB failure — check server logs.",
+          "Overlay was not found after insert. This indicates a silent DB failure - check server logs.",
       };
     }
 

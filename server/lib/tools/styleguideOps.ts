@@ -5,7 +5,7 @@ import { newId } from "../nanoid";
 import { webTools } from "./web";
 
 // Web research tools the styleguide agent may use (read-only: search + read pages).
-// download_image is intentionally excluded — it registers a project asset, which
+// download_image is intentionally excluded - it registers a project asset, which
 // has no meaning in the styleguide context.
 const STYLEGUIDE_WEB_TOOL_NAMES = ["web_search", "fetch_webpage"] as const;
 
@@ -148,7 +148,7 @@ export const styleguideTools: Record<string, StyleguideToolHandler> = {
       };
     }
 
-    // componentId looks like "custom.<hash>" — peel off the hash.
+    // componentId looks like "custom.<hash>" - peel off the hash.
     const prefix = "custom.";
     const componentHash = authored.componentId.startsWith(prefix)
       ? authored.componentId.slice(prefix.length)

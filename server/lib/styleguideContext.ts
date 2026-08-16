@@ -74,7 +74,7 @@ export async function loadAttachedStyleguides(projectId: string): Promise<Attach
 }
 
 /**
- * Render attached styleguides into a compact context block for a SUB-AGENT —
+ * Render attached styleguides into a compact context block for a SUB-AGENT -
  * appended to a generation sub-agent's system prompt, or merged into an
  * infographic authoring brief. The orchestrator receives styleguides in its own
  * system prompt, but each sub-agent runs in a FRESH context and can't see any of
@@ -83,7 +83,7 @@ export async function loadAttachedStyleguides(projectId: string): Promise<Attach
  */
 export function renderStyleguidesForSubAgent(styleguides: AttachedStyleguideForPrompt[]): string {
   if (!styleguides || styleguides.length === 0) return "";
-  let out = `\n\nBRAND STYLEGUIDE${styleguides.length === 1 ? "" : "S"} — follow these for voice, visual style, colors, typography, and asset usage:`;
+  let out = `\n\nBRAND STYLEGUIDE${styleguides.length === 1 ? "" : "S"} - follow these for voice, visual style, colors, typography, and asset usage:`;
   for (const sg of styleguides) {
     out += `\n\n=== Styleguide: "${sg.name}" ===`;
     if (sg.description) out += `\n${sg.description}`;
@@ -91,7 +91,7 @@ export function renderStyleguidesForSubAgent(styleguides: AttachedStyleguideForP
     if (sg.assets.length > 0) {
       out += `\n\nBRAND ASSETS (use these URLs when a brand element fits):`;
       for (const a of sg.assets) {
-        const labelPart = a.label ? ` — ${a.label}` : "";
+        const labelPart = a.label ? ` - ${a.label}` : "";
         out += `\n- [${a.role}] ${a.fileName}${labelPart} (${a.url})`;
       }
     }

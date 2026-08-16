@@ -52,7 +52,7 @@ export function RemotionEditorHeader() {
           {editingHash ? `custom.${editingHash}` : ""}
           {isOverlayScope && overlayCount > 1 && (
             <span className="ml-2 text-amber-400">
-              · used by {overlayCount} overlays — edits affect all
+              · used by {overlayCount} overlays - edits affect all
             </span>
           )}
           {styleguideAnimation && activeStyleguide && (
@@ -133,7 +133,7 @@ function RegenerateModal({
       await onSubmit(brief);
     } finally {
       // Modal closes via parent on success; reset local flag if it stays open
-      // due to a thrown error (rare — slice catches and surfaces via status).
+      // due to a thrown error (rare - slice catches and surfaces via status).
       setSubmitting(false);
     }
   };
@@ -159,7 +159,7 @@ function RegenerateModal({
             onChange={(e) => setBrief(e.target.value)}
             disabled={submitting}
             rows={14}
-            placeholder="Describe the motion graphic in detail — visuals, motion, timing, colors, copy."
+            placeholder="Describe the motion graphic in detail - visuals, motion, timing, colors, copy."
             className="w-full bg-zinc-950 border border-zinc-800 text-zinc-200 rounded px-2 py-1.5 font-mono text-[11px] focus:outline-none focus:border-blue-500 disabled:opacity-50 resize-none"
             autoFocus
           />
@@ -187,7 +187,7 @@ function RegenerateModal({
 
 function SaveStatusPill({ status }: { status: string }) {
   const config: Record<string, { label: string; cls: string }> = {
-    idle: { label: "—", cls: "text-zinc-500" },
+    idle: { label: "-", cls: "text-zinc-500" },
     dirty: { label: "Unsaved", cls: "text-amber-300" },
     saving: { label: "Saving…", cls: "text-blue-300" },
     saved: { label: "Saved", cls: "text-emerald-400" },

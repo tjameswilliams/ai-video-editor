@@ -4,7 +4,7 @@
  *
  * The draft never affects rendering. `workflows.inputMap` is written only by
  * /accept, so an abandoned or half-finished session cannot change how anything
- * generates — the worst case is a stale row you can resume or discard.
+ * generates - the worst case is a stale row you can resume or discard.
  */
 
 import { Hono } from "hono";
@@ -97,7 +97,7 @@ app.post("/plugins/comfyui/workflows/:id/map-sessions", async (c) => {
   if (!wf) return c.json({ error: "Workflow not found" }, 404);
   if (!wf.workflowJson) return c.json({ error: "Workflow has no JSON to map" }, 400);
 
-  // Resume an open session rather than stacking drafts for the same workflow —
+  // Resume an open session rather than stacking drafts for the same workflow -
   // reopening the panel should land you back where you were.
   if (!body.restart) {
     const [existing] = await db.select().from(schema.workflowMapSessions)
@@ -147,7 +147,7 @@ app.get("/plugins/comfyui/map-sessions/:id", async (c) => {
 
 /**
  * Replay the transcript for the panel. Tool calls become compact activity lines
- * rather than raw JSON — the panel shows what the agent did, not its wire format.
+ * rather than raw JSON - the panel shows what the agent did, not its wire format.
  */
 function renderTranscript(messages: AgenticMessage[]) {
   const out: Array<Record<string, unknown>> = [];
@@ -199,7 +199,7 @@ app.get("/plugins/comfyui/map-sessions/:id/stream", async (c) => {
 /**
  * Direct edit from the field table. Applied to the draft AND recorded as a user
  * message, so the agent sees the decision on its next turn and can revise the
- * field's guidance to match — the table and the conversation stay one state.
+ * field's guidance to match - the table and the conversation stay one state.
  */
 app.post("/plugins/comfyui/map-sessions/:id/field", async (c) => {
   const loaded = await loadSession(c.req.param("id"));
@@ -233,7 +233,7 @@ app.post("/plugins/comfyui/map-sessions/:id/field", async (c) => {
       if (unit !== field.unit) {
         field.unit = unit;
         notes.push(unit
-          ? `"${field.key}" takes its value in ${unit} — I set the unit explicitly.`
+          ? `"${field.key}" takes its value in ${unit} - I set the unit explicitly.`
           : `I cleared the declared unit on "${field.key}".`);
       }
     }

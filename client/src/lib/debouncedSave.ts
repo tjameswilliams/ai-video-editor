@@ -1,6 +1,6 @@
 /**
  * A small debounced-save coordinator. Schedules a save after a quiet window,
- * coalescing rapid changes into a single write of the latest value — but,
+ * coalescing rapid changes into a single write of the latest value - but,
  * crucially, exposes `flush()` so a component can persist the pending value on
  * unmount / context-switch instead of silently dropping it (the classic
  * "cleared the timer but never wrote" data-loss bug).

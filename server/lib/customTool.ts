@@ -18,7 +18,7 @@ const VALID_NAME = /^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/;
 
 /**
  * Read the user-authored tool plugin config from settings. Returns null when
- * any required field (URL, key, model, name, description) is blank — the
+ * any required field (URL, key, model, name, description) is blank - the
  * tool is disabled in that case. Falls back to the main LLM provider only
  * for URL/key (mirroring vision/authoring), but still requires a model and
  * the user-defined name + description to be present, since those are what
@@ -66,7 +66,7 @@ export function buildCustomToolDefinition(config: CustomToolConfig): CustomToolD
           prompt: {
             type: "string",
             description:
-              "The instruction or question to send to this tool. Include all context the tool needs to act — it does not see the main conversation.",
+              "The instruction or question to send to this tool. Include all context the tool needs to act - it does not see the main conversation.",
           },
           image_asset_ids: {
             type: "array",

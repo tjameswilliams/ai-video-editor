@@ -198,7 +198,7 @@ async function renderImage(ctx: SKRSContext2D, width: number, height: number, pr
   // overlay whose image reference couldn't be resolved) so one bad overlay skips
   // instead of throwing "Is a directory" and failing the whole export.
   if (!existsSync(filePath) || !statSync(filePath).isFile()) {
-    console.warn(`[overlay-canvas] skipping image overlay — not a readable file: ${filePath}`);
+    console.warn(`[overlay-canvas] skipping image overlay - not a readable file: ${filePath}`);
     return;
   }
   const image = await loadImage(filePath);
@@ -220,7 +220,7 @@ async function renderImage(ctx: SKRSContext2D, width: number, height: number, pr
     const dy = (height - dh) / 2;
     ctx.drawImage(image, dx, dy, dw, dh);
   } else {
-    // "fill" — stretch to fit
+    // "fill" - stretch to fit
     ctx.drawImage(image, 0, 0, width, height);
   }
 }

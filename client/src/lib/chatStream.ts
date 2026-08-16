@@ -27,8 +27,8 @@ interface StreamCtx {
 /**
  * Build the SSE event handler that applies streamed run events to the store.
  * Shared by the direct component/styleguide stream, the project run stream, and
- * reattach. Project runs skip client-side message saves — the server owns
- * persistence for detached runs — while component/styleguide chats still save on
+ * reattach. Project runs skip client-side message saves - the server owns
+ * persistence for detached runs - while component/styleguide chats still save on
  * `done` as before.
  */
 function makeEventHandler(ctx: StreamCtx) {
@@ -180,7 +180,7 @@ function makeEventHandler(ctx: StreamCtx) {
         status: tc.success ? "executed" : "rejected",
       };
       if (subagentIndex[delegateId] != null) {
-        // This delegate is already rendered as a live sub-agent card — finalize
+        // This delegate is already rendered as a live sub-agent card - finalize
         // it in place with the returned summary instead of adding a duplicate
         // tool chip. (After reload the persisted chip is what shows.)
         const summary = (tc.result as { summary?: string } | undefined)?.summary;
@@ -336,7 +336,7 @@ function makeEventHandler(ctx: StreamCtx) {
 async function streamProjectRun(runId: string, cursor: number, pid: string, assistantMsgId: string, signal: AbortSignal): Promise<void> {
   const res = await fetch(`/api/runs/${runId}/stream?cursor=${cursor}`, { signal });
   if (res.status === 404) {
-    // Run was disposed (finished + grace elapsed) — fall back to a DB reload.
+    // Run was disposed (finished + grace elapsed) - fall back to a DB reload.
     await useStore.getState().loadMessages();
     return;
   }
@@ -406,7 +406,7 @@ export async function sendChatMessage(content: string, attachments?: ChatAttachm
       });
 
       if (res.status === 409) {
-        // A run is already active for this project — attach to it instead.
+        // A run is already active for this project - attach to it instead.
         const body = await res.json().catch(() => ({} as { runId?: string }));
         if (body.runId) {
           focusedRunId = body.runId;
@@ -421,7 +421,7 @@ export async function sendChatMessage(content: string, attachments?: ChatAttachm
       await streamProjectRun(runId, 0, pid, assistantMsgId, runStreamAbort.signal);
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") {
-        // Detached — leave the run working in the background.
+        // Detached - leave the run working in the background.
       } else {
         const err = e instanceof Error ? e : new Error(String(e));
         setState({
@@ -498,7 +498,7 @@ export async function reattachActiveRun() {
   }
 }
 
-/** Stop watching a project run WITHOUT cancelling it — used when switching away. */
+/** Stop watching a project run WITHOUT cancelling it - used when switching away. */
 export function detachFocusedStream() {
   if (runStreamAbort) { runStreamAbort.abort(); runStreamAbort = null; }
   focusedRunId = null;

@@ -39,7 +39,7 @@ export const TOOL_BUCKETS: readonly ToolBucket[] = [
   {
     id: "timeline_editing",
     label: "Timeline Editing",
-    description: "Clip, track, and marker operations — adding, splitting, trimming, moving, deleting, speed, fade, chroma key, track mixing.",
+    description: "Clip, track, and marker operations - adding, splitting, trimming, moving, deleting, speed, fade, chroma key, track mixing.",
     alwaysOn: false,
     toolNames: [
       "add_clip", "split_clip", "trim_clip", "move_clip", "delete_clip",
@@ -96,7 +96,7 @@ export const TOOL_BUCKETS: readonly ToolBucket[] = [
   {
     id: "custom_components",
     label: "Custom Components (Codegen)",
-    description: "Bespoke Remotion components via codegen plus direct source edits. Long-running and token-heavy — leave off unless authoring.",
+    description: "Bespoke Remotion components via codegen plus direct source edits. Long-running and token-heavy - leave off unless authoring.",
     alwaysOn: false,
     toolNames: [
       "create_custom_infographic",
@@ -145,7 +145,7 @@ export const TOOL_BUCKETS: readonly ToolBucket[] = [
   {
     id: "workspace_organization",
     label: "Workspace Organization",
-    description: "List projects and organize them into folders — create, rename, and delete folders and move projects between them.",
+    description: "List projects and organize them into folders - create, rename, and delete folders and move projects between them.",
     alwaysOn: false,
     toolNames: [
       "list_projects",

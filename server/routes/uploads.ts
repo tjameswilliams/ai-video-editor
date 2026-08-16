@@ -61,7 +61,7 @@ app.post("/uploads", async (c) => {
 /**
  * Triggered by the chat input as soon as a user attaches an image. Runs the
  * vision describe and caches the result so the chat request itself doesn't
- * have to block on it. Safe to call multiple times — the underlying cache
+ * have to block on it. Safe to call multiple times - the underlying cache
  * dedupes concurrent and repeat calls.
  */
 app.post("/uploads/:filename/describe", async (c) => {

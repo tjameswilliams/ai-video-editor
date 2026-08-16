@@ -23,7 +23,7 @@ beforeEach(async () => {
   await db.delete(schema.projects);
 });
 
-describe("POST /styleguides/:id/messages — role allow-list", () => {
+describe("POST /styleguides/:id/messages - role allow-list", () => {
   test("rejects an arbitrary role with 400 and persists nothing", async () => {
     await seedStyleguide("s1");
     const r = await call(styleguides, "POST", "/styleguides/s1/messages", {
@@ -47,7 +47,7 @@ describe("POST /styleguides/:id/messages — role allow-list", () => {
   });
 });
 
-describe("POST /projects/:id/styleguides — attach", () => {
+describe("POST /projects/:id/styleguides - attach", () => {
   test("is idempotent: a duplicate attach still succeeds without a second row", async () => {
     await seedProject("p1");
     await seedStyleguide("s1");
@@ -55,7 +55,7 @@ describe("POST /projects/:id/styleguides — attach", () => {
     const first = await call(styleguides, "POST", "/projects/p1/styleguides", { styleguideId: "s1" });
     expect(first.status).toBe(200);
 
-    // Second attach hits the duplicate-key path — must be swallowed (success),
+    // Second attach hits the duplicate-key path - must be swallowed (success),
     // not surfaced as an error, and must not create a second link row.
     const second = await call(styleguides, "POST", "/projects/p1/styleguides", { styleguideId: "s1" });
     expect(second.status).toBe(200);

@@ -8,7 +8,7 @@ import { infographicsDir } from "./codegen/compile";
 /**
  * Build a focused system prompt for chat that's scoped to one custom.<hash>
  * Remotion component. The user is in code-edit mode iterating on this single
- * artifact — no project context, no styleguide context beyond "you're inside
+ * artifact - no project context, no styleguide context beyond "you're inside
  * styleguide X, animation Y" if applicable.
  */
 export async function getComponentSystemPrompt(hash: string): Promise<string> {
@@ -21,7 +21,7 @@ export async function getComponentSystemPrompt(hash: string): Promise<string> {
   }
 
   const source = await readFile(indexPath, "utf8");
-  let brief = "(no brief recorded — infer from source)";
+  let brief = "(no brief recorded - infer from source)";
   let createdAt = "";
   if (existsSync(metaPath)) {
     try {
@@ -51,7 +51,7 @@ export async function getComponentSystemPrompt(hash: string): Promise<string> {
 
 You do NOT have project tools. No clip ops, no track ops, no asset ops, no styleguide CRUD. If the user asks for those, tell them to close the editor and switch back to the project or styleguide chat.
 
-You MUST use tools to make changes. Never paste code in chat — call patch_component_source for surgical edits or rewrite_component_source for sweeping rewrites. After a successful tool call the server auto-runs a smoke render and returns \`smoke: { ok, error? }\`. If smoke.ok is false your edit broke the render — read the error and fix it. Confirm changes in one short sentence.
+You MUST use tools to make changes. Never paste code in chat - call patch_component_source for surgical edits or rewrite_component_source for sweeping rewrites. After a successful tool call the server auto-runs a smoke render and returns \`smoke: { ok, error? }\`. If smoke.ok is false your edit broke the render - read the error and fix it. Confirm changes in one short sentence.
 
 CONTEXT:
 - Hash: ${hash}
@@ -64,32 +64,32 @@ ${brief}
   if (styleguideAnims.length > 0) {
     prompt += `\n- Referenced by ${styleguideAnims.length} styleguide animation(s):`;
     for (const a of styleguideAnims) {
-      prompt += `\n  - "${a.name}" (slug: ${a.slug}, default ${a.defaultDurationSeconds ?? 3}s)${a.description ? ` — ${a.description}` : ""}`;
+      prompt += `\n  - "${a.name}" (slug: ${a.slug}, default ${a.defaultDurationSeconds ?? 3}s)${a.description ? ` - ${a.description}` : ""}`;
     }
   }
   if (overlayCount > 0) {
     prompt += `\n- Used by ${overlayCount} project overlay(s) on existing timelines.`;
   }
   if (styleguideAnims.length === 0 && overlayCount === 0) {
-    prompt += `\n- Currently unreferenced — the user may have just forked or be testing in isolation.`;
+    prompt += `\n- Currently unreferenced - the user may have just forked or be testing in isolation.`;
   }
 
   prompt += `
 
 REMOTION API CHEAT SHEET (the only imports you should use):
-- \`useCurrentFrame()\` — returns the current frame index (number).
-- \`useVideoConfig()\` — returns \`{ fps, durationInFrames, width, height }\`.
-- \`interpolate(input, [in0, in1], [out0, out1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })\` — linear remap.
-- \`spring({ frame, fps, config: { damping, stiffness, mass } })\` — physics-based 0..1 ramp.
-- \`AbsoluteFill\` — full-frame container; use as the root element.
-- \`Sequence\` — \`<Sequence from={n} durationInFrames={m}>...\` to time-shift children.
+- \`useCurrentFrame()\` - returns the current frame index (number).
+- \`useVideoConfig()\` - returns \`{ fps, durationInFrames, width, height }\`.
+- \`interpolate(input, [in0, in1], [out0, out1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })\` - linear remap.
+- \`spring({ frame, fps, config: { damping, stiffness, mass } })\` - physics-based 0..1 ramp.
+- \`AbsoluteFill\` - full-frame container; use as the root element.
+- \`Sequence\` - \`<Sequence from={n} durationInFrames={m}>...\` to time-shift children.
 - React hooks (useMemo, useState) are fine. No useEffect with side effects (no fetch, no timers).
 
 CONSTRAINTS:
 - Validator rejects \`fs\`, \`process\`, \`eval\`, \`Function\` constructor, dynamic \`import()\`, \`innerHTML\`/\`outerHTML\`, network calls, and any non-allowlisted import.
 - Allowed imports: \`react\`, \`remotion\`. That's it.
 - Default export must be a function/arrow component (a React FC).
-- Keep durationInFrames-aware logic — \`useVideoConfig()\` is the source of truth, do not hardcode.
+- Keep durationInFrames-aware logic - \`useVideoConfig()\` is the source of truth, do not hardcode.
 
 CURRENT SOURCE:
 \`\`\`tsx

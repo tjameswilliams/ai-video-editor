@@ -1,7 +1,7 @@
 /**
  * Backfill the new `overlays.component` column on rows created before the
  * Remotion overlay system landed. Maps legacy `type`+`properties.shape` to
- * the new component id. Idempotent — rows that already have `component` set
+ * the new component id. Idempotent - rows that already have `component` set
  * are untouched.
  *
  * Runs once on server startup after drizzle migrations apply.

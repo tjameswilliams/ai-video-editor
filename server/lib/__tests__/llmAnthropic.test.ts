@@ -33,7 +33,7 @@ describe("detectProvider", () => {
   });
 });
 
-describe("translateToAnthropic — system prompts", () => {
+describe("translateToAnthropic - system prompts", () => {
   test("extracts system messages out of the message list", () => {
     const out = translateToAnthropic([
       { role: "system", content: "You are helpful." },
@@ -66,7 +66,7 @@ describe("translateToAnthropic — system prompts", () => {
   });
 });
 
-describe("translateToAnthropic — assistant tool calls", () => {
+describe("translateToAnthropic - assistant tool calls", () => {
   test("assistant tool_calls become tool_use blocks; tool result becomes user tool_result", () => {
     const msgs: OAIMessage[] = [
       { role: "user", content: "split clip 1 at 5s" },
@@ -83,7 +83,7 @@ describe("translateToAnthropic — assistant tool calls", () => {
       { role: "user", content: "thanks" },
     ];
     const out = translateToAnthropic(msgs);
-    // The trailing user ("thanks") merges into the tool_result user turn —
+    // The trailing user ("thanks") merges into the tool_result user turn -
     // Anthropic requires alternating roles, so consecutive user messages are
     // coalesced rather than emitted as two back-to-back user turns.
     expect(out.messages).toHaveLength(3);
@@ -136,7 +136,7 @@ describe("translateToAnthropic — assistant tool calls", () => {
   });
 });
 
-describe("translateToAnthropic — multimodal content", () => {
+describe("translateToAnthropic - multimodal content", () => {
   test("base64 data URL → image block", () => {
     const msgs: OAIMessage[] = [{
       role: "user",
@@ -167,7 +167,7 @@ describe("translateToAnthropic — multimodal content", () => {
   });
 });
 
-describe("translateToAnthropic — tools", () => {
+describe("translateToAnthropic - tools", () => {
   test("translates OAI function tools and stamps cache_control on the last", () => {
     const tools: OAITool[] = [
       { type: "function", function: { name: "a", description: "first", parameters: { type: "object" } } },
@@ -408,7 +408,7 @@ describe("computeNextSafeCallTime", () => {
     expect(next).toBe(Date.parse(resetIso));
   });
 
-  test("takes the later of floor vs. adaptive — adaptive wins when low", () => {
+  test("takes the later of floor vs. adaptive - adaptive wins when low", () => {
     const resetIso = new Date(NOW + 10_000).toISOString();
     const headers = {
       "anthropic-ratelimit-input-tokens-limit": "400000",

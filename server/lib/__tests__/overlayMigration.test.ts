@@ -93,7 +93,7 @@ describe("backfillOverlayComponents (integration)", () => {
     expect(row.component).toBe("shape.circle");
   });
 
-  test("is idempotent — already-set component is untouched", async () => {
+  test("is idempotent - already-set component is untouched", async () => {
     const id = await insertOverlay({ type: "text", component: "callout.circle" });
     const result = await backfillOverlayComponents();
 

@@ -9,7 +9,7 @@
  * not even get a process slot ("Timed out after 20000ms while setting up the
  * headless browser"). Renders that *did* start ran at roughly 1/10th normal
  * speed, so 900-frame overlays blew through the per-render wall-clock budget
- * and fell back to static PNGs — the user-visible "infographics didn't
+ * and fell back to static PNGs - the user-visible "infographics didn't
  * render" symptom.
  *
  * Behavior:
@@ -20,7 +20,7 @@
  *     free slot first, so live export progress isn't blocked by background
  *     thumb jobs.
  *   - The cap can be overridden via REMOTION_RENDER_CONCURRENCY. Default is
- *     `min(4, cpus-1)` — empirically 4 Chromiums on a 16-core host keeps each
+ *     `min(4, cpus-1)` - empirically 4 Chromiums on a 16-core host keeps each
  *     render near dedicated-CPU throughput; more just thrashes.
  */
 import os from "os";

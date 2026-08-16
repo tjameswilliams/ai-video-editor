@@ -65,7 +65,7 @@ export function TrackContextMenu({
   );
   const canCrop = track.type === "video" && croppableClips.length > 0;
 
-  // "Crop to fill (center)" — scale each clip's source so it COVERS the project
+  // "Crop to fill (center)" - scale each clip's source so it COVERS the project
   // frame, centered, letting the overflow clip at the frame edges. This reuses
   // the canvas position/size system: the preview and the FFmpeg export filter
   // both already honor canvasX/Y/Width/Height, so the crop survives to render.

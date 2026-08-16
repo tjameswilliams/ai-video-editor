@@ -79,7 +79,7 @@ export function InfographicLayer({
   );
 
   // Sync play/pause edges and explicit scrubs. During play we only seek on
-  // the play edge and when seekVersion bumps — the Player's own clock drives
+  // the play edge and when seekVersion bumps - the Player's own clock drives
   // frames in between so animation runs at composition fps, not transport fps.
   useEffect(() => {
     const p = playerRef.current;
@@ -87,7 +87,7 @@ export function InfographicLayer({
     p.seekTo(targetFrame);
     if (isPlaying) p.play();
     else p.pause();
-    // targetFrame is intentionally omitted — we don't want to re-seek every
+    // targetFrame is intentionally omitted - we don't want to re-seek every
     // transport tick during playback.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPlaying, seekVersion]);
@@ -134,7 +134,7 @@ function safeJson(s: string): Record<string, unknown> {
  * URL. Do the resolution here so component code stays pure.
  *
  * `version` (overlay.updatedAt) is appended as ?v= so that an in-place asset
- * regeneration — which overwrites the same path — busts the browser cache.
+ * regeneration - which overwrites the same path - busts the browser cache.
  */
 function resolveClientProps(
   componentId: string | null,

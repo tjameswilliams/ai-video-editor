@@ -18,7 +18,7 @@ export type RecEvent = {
  * pause→resume pairs within it become PiP "holds" (frozen source). A segment
  * left open when recording stops is closed at `duration`. Events before the
  * first `play` (and any `pause`/`resume`/`end` with no open segment) are ignored
- * — those record-time stretches are commentary (webcam only, no source).
+ * - those record-time stretches are commentary (webcam only, no source).
  */
 export function foldSession(events: RecEvent[], duration: number): ReactionSession {
   const segments: ReactionSegment[] = [];

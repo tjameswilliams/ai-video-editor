@@ -14,11 +14,11 @@
  * are untouched.
  *
  * Allowed tables are restricted to project-independent ones (no FK chains
- * that would dangle on a fresh DB). Adding more is intentional — bulk-
+ * that would dangle on a fresh DB). Adding more is intentional - bulk-
  * copying a table with FK refs (clips → tracks → projects) would orphan
  * rows on the destination unless the parent rows happen to exist.
  */
-// Use bun:sqlite to match the project's runtime — better-sqlite3's native
+// Use bun:sqlite to match the project's runtime - better-sqlite3's native
 // addon doesn't load under Bun (oven-sh/bun#4290), and the script is run via
 // `bun scripts/...` per package.json shortcuts.
 import { Database } from "bun:sqlite";
@@ -80,7 +80,7 @@ function resolveDbPath(input: string): string {
   if (statSync(abs).isDirectory()) {
     const candidate = join(abs, "data.db");
     if (!existsSync(candidate)) {
-      throw new Error(`No data.db found inside ${abs} — pass the file directly or the dir that contains it.`);
+      throw new Error(`No data.db found inside ${abs} - pass the file directly or the dir that contains it.`);
     }
     return candidate;
   }
@@ -93,7 +93,7 @@ function main() {
   const dstPath = resolveDbPath(to);
 
   if (resolve(srcPath) === resolve(dstPath)) {
-    console.error("Source and destination resolve to the same file — nothing to do.");
+    console.error("Source and destination resolve to the same file - nothing to do.");
     process.exit(1);
   }
 

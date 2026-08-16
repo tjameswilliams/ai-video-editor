@@ -3,7 +3,7 @@ import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remo
 import type { DataVizTimerProps } from "../../schemas";
 
 /**
- * dataViz.timer — a real, frame-accurate on-screen clock.
+ * dataViz.timer - a real, frame-accurate on-screen clock.
  *
  * Counts DOWN from `startSeconds` to zero, or UP as a stopwatch (`mode`).
  * Unlike dataViz.counter (which just eases an arbitrary number over its own

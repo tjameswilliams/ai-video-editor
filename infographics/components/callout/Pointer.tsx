@@ -3,7 +3,7 @@ import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } fr
 import type { CalloutPointerProps } from "../../schemas";
 
 /**
- * callout.pointer — a pulsing dot with a text label just below. Lightweight
+ * callout.pointer - a pulsing dot with a text label just below. Lightweight
  * annotation when a full circle/arrow is too heavy.
  */
 export const CalloutPointer: React.FC<CalloutPointerProps> = ({

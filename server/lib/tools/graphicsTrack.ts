@@ -2,7 +2,7 @@
  * Shared helpers for routing infographic overlays to the right track.
  *
  * Overlays are only visible on the timeline when their parent track has
- * `type: "graphics"` — the tracks route, list_overlays, and the client
+ * `type: "graphics"` - the tracks route, list_overlays, and the client
  * preview all filter on that. Insertion code that trusts an arbitrary
  * `track_id` from the LLM has been bitten by this: the model sometimes
  * creates a track named "Infographics" with `type: "video"` (or reuses
@@ -50,7 +50,7 @@ export async function resolveGraphicsTrack(
       return {
         trackId: fallbackId,
         acceptedRequested: false,
-        reroutedReason: `requested track_id ${requestedTrackId} does not exist — routed to graphics track ${fallbackId} instead.`,
+        reroutedReason: `requested track_id ${requestedTrackId} does not exist - routed to graphics track ${fallbackId} instead.`,
       };
     }
     if (requested.projectId !== projectId) {
@@ -58,7 +58,7 @@ export async function resolveGraphicsTrack(
       return {
         trackId: fallbackId,
         acceptedRequested: false,
-        reroutedReason: `requested track ${requestedTrackId} belongs to a different project — routed to graphics track ${fallbackId} instead.`,
+        reroutedReason: `requested track ${requestedTrackId} belongs to a different project - routed to graphics track ${fallbackId} instead.`,
       };
     }
     if (requested.type !== "graphics") {
@@ -66,7 +66,7 @@ export async function resolveGraphicsTrack(
       return {
         trackId: fallbackId,
         acceptedRequested: false,
-        reroutedReason: `requested track ${requestedTrackId} is type "${requested.type}", not "graphics" — overlays on non-graphics tracks are hidden in the preview. Routed to graphics track ${fallbackId} instead.`,
+        reroutedReason: `requested track ${requestedTrackId} is type "${requested.type}", not "graphics" - overlays on non-graphics tracks are hidden in the preview. Routed to graphics track ${fallbackId} instead.`,
       };
     }
     return { trackId: requested.id, acceptedRequested: true };

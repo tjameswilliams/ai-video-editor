@@ -33,9 +33,9 @@ await esbuild.build({
     // esbuild ships its parser as a native binary that the JS API locates
     // via a relative path from the API source. Bundling it breaks that
     // path resolution and any transformSync/transform call hangs or
-    // throws at runtime — used by codegen/validate.ts.
+    // throws at runtime - used by codegen/validate.ts.
     "esbuild",
-    // bun:sqlite is only imported conditionally under Bun — never reached in Node
+    // bun:sqlite is only imported conditionally under Bun - never reached in Node
     "bun:sqlite",
     "drizzle-orm/bun-sqlite",
     "drizzle-orm/bun-sqlite/migrator",

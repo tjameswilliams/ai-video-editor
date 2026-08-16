@@ -261,7 +261,7 @@ describe("set_clip_chroma_key", () => {
   });
 });
 
-describe("set_clip_lock — additional", () => {
+describe("set_clip_lock - additional", () => {
   test("returns error for non-existent clip", async () => {
     const result = await clipOpsTools.set_clip_lock(
       { clip_id: "nope", locked: true },
@@ -286,7 +286,7 @@ describe("set_clip_lock — additional", () => {
   });
 });
 
-describe("set_clip_speed — additional", () => {
+describe("set_clip_speed - additional", () => {
   test("rejects speed below 0.25", async () => {
     const clipId = await createTestClip(trackId);
     const result = await clipOpsTools.set_clip_speed({ clip_id: clipId, speed: 0.1 }, projectId);
@@ -352,7 +352,7 @@ describe("set_clip_speed — additional", () => {
   });
 });
 
-describe("split_clip — cascade", () => {
+describe("split_clip - cascade", () => {
   test("locked linked audio clip is split alongside its video clip", async () => {
     // cascadeSplit copies the audio file on disk, so we need a real file there.
     ensureUploadFixture("audio.wav");
@@ -395,7 +395,7 @@ describe("split_clip — cascade", () => {
   });
 });
 
-describe("delete_clip — additional", () => {
+describe("delete_clip - additional", () => {
   test("returns error for non-existent clip", async () => {
     const result = await clipOpsTools.delete_clip({ clip_id: "nope" }, projectId);
     expect(result.success).toBe(false);
@@ -414,7 +414,7 @@ describe("delete_clip — additional", () => {
   });
 });
 
-describe("trim_clip — additional", () => {
+describe("trim_clip - additional", () => {
   test("only trim_start updates leave trim_end alone", async () => {
     const clipId = await createTestClip(trackId, { duration: 10, trimEnd: 10 });
     await clipOpsTools.trim_clip({ clip_id: clipId, trim_start: 2 }, projectId);

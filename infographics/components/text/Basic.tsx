@@ -3,7 +3,7 @@ import { AbsoluteFill } from "remotion";
 import type { TextBasicProps } from "../../schemas";
 
 /**
- * text.basic — visual equivalent of the legacy canvas/HTML text overlay
+ * text.basic - visual equivalent of the legacy canvas/HTML text overlay
  * rendered by server/lib/overlayCanvas.ts:renderText and the preview in
  * client/src/lib/overlayRenderer.ts:computeOverlayStyle.
  *

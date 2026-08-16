@@ -2,7 +2,7 @@
  * Verifies the content-addressed render cache short-circuits on a second
  * render of the same overlay. We measure wall-clock time for a cold render
  * and then a warm render; the warm one must return in well under the cold
- * time (an order of magnitude faster in practice — no Chromium spin-up,
+ * time (an order of magnitude faster in practice - no Chromium spin-up,
  * no renderMedia invocation, just an fs.existsSync + return).
  */
 
@@ -70,11 +70,11 @@ test(
     expect(warm.path).toBe(cold.path);
 
     // The cache is persistent, so the returned tempFile on the warm path
-    // must be null (do-not-delete) — the caller can safely skip cleanup.
+    // must be null (do-not-delete) - the caller can safely skip cleanup.
     expect(warm.tempFile).toBeNull();
 
     // Warm must be dramatically faster than cold. We use a conservative
-    // cap — the cache hit is just an fs stat; even on slow CI it stays
+    // cap - the cache hit is just an fs stat; even on slow CI it stays
     // under 200ms while a cold Remotion render is multi-second.
     expect(warmMs).toBeLessThan(Math.max(500, Math.floor(coldMs / 3)));
     console.log(`[remotion-cache] cold=${coldMs}ms warm=${warmMs}ms`);

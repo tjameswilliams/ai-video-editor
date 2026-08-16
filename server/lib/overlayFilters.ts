@@ -32,7 +32,7 @@ interface OverlaySpec {
    * If true, `filePath` points to a video (WebM with alpha) that already
    * contains real timed frames. The filter chain will skip `-loop 1` on the
    * input and will NOT inject enter/exit fade filters (animations are baked
-   * into the Remotion render — though Phase 1's text.basic is still static,
+   * into the Remotion render - though Phase 1's text.basic is still static,
    * so FFmpeg fades are still applied; flip this to true once components
    * handle their own enter/exit).
    */

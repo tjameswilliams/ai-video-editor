@@ -15,7 +15,7 @@ import { RemotionEditorIssuesPane } from "./RemotionEditorIssuesPane";
  *   ├────────────────────── Issues (max-h-32) ───────────────┤
  *   └────────────────────────────────────────────────────────┘
  *
- * The split-pane is resizable by dragging the divider — pattern from App.tsx.
+ * The split-pane is resizable by dragging the divider - pattern from App.tsx.
  */
 export function RemotionEditorPane() {
   const editing = useStore((s) => s.editingComponentHash);

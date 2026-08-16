@@ -23,7 +23,7 @@ describe("resolveChatSaveTarget", () => {
       .toBeNull();
   });
 
-  test("is deterministic for a given snapshot — the same scope always routes the same way", () => {
+  test("is deterministic for a given snapshot - the same scope always routes the same way", () => {
     // This is the whole point: user-message save and assistant-message save call
     // this with the SAME snapshot, so they can never diverge mid-stream.
     const snapshot = { editingHash: null, styleguideId: "s1", projectId: "p1" };

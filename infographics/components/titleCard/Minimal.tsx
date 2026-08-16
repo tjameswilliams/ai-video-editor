@@ -3,7 +3,7 @@ import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remo
 import type { TitleCardMinimalProps } from "../../schemas";
 
 /**
- * titleCard.minimal — thin horizontal lines draw in from each side, meeting
+ * titleCard.minimal - thin horizontal lines draw in from each side, meeting
  * in the middle where the title fades + rises into place.
  */
 export const TitleCardMinimal: React.FC<TitleCardMinimalProps> = ({

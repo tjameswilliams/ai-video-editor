@@ -36,7 +36,7 @@ describe("resolveGraphicsTrack", () => {
 
   test("reroutes when track_id points at a video track", async () => {
     // The user-reported bug: LLM creates a track named "Infographics" with
-    // type=video, then inserts overlays there — preview and list_overlays
+    // type=video, then inserts overlays there - preview and list_overlays
     // silently hide them. We reroute to the real graphics track instead.
     const r = await resolveGraphicsTrack(projectId, videoTrackId);
     expect(r.trackId).toBe(existingGraphicsTrackId);

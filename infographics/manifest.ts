@@ -1,5 +1,5 @@
 /**
- * ComponentManifest — single source of truth for the infographic library.
+ * ComponentManifest - single source of truth for the infographic library.
  *
  * Consumed by:
  *   - list_infographic_components (LLM discovery)
@@ -62,7 +62,7 @@ export const MANIFEST: Record<string, ComponentManifest> = {
     name: "Text",
     category: "legacy",
     description:
-      "A plain text overlay — headline, caption, or label. Legacy-compatible; renders through the fast canvas path when using only fade/slide presets.",
+      "A plain text overlay - headline, caption, or label. Legacy-compatible; renders through the fast canvas path when using only fade/slide presets.",
     propsSchema: textBasicSchema,
     exampleProps: {
       text: "Hello",
@@ -102,7 +102,7 @@ export const MANIFEST: Record<string, ComponentManifest> = {
     name: "Circle",
     category: "legacy",
     description:
-      "A solid or outlined circle/ellipse. Fills the bounding box — use square size for a true circle.",
+      "A solid or outlined circle/ellipse. Fills the bounding box - use square size for a true circle.",
     propsSchema: shapeCircleSchema,
     exampleProps: {
       fillColor: "transparent",
@@ -216,7 +216,7 @@ export const MANIFEST: Record<string, ComponentManifest> = {
     name: "Lower third (modern)",
     category: "branding",
     description:
-      "Minimal lower third — thick accent bar scales in, title + subtitle fade up with no solid background.",
+      "Minimal lower third - thick accent bar scales in, title + subtitle fade up with no solid background.",
     propsSchema: lowerThirdModernSchema,
     exampleProps: { title: "Jane Doe", subtitle: "Senior Engineer", barColor: "#ff3b30", titleColor: "#ffffff", subtitleColor: "#d1d5db", titleSize: 54, subtitleSize: 26 },
     defaultDuration: 4,
@@ -246,7 +246,7 @@ export const MANIFEST: Record<string, ComponentManifest> = {
     name: "Title card (minimal)",
     category: "branding",
     description:
-      "Understated title with thin rules to each side. Transparent by default — sits over the video as chapter/scene headings.",
+      "Understated title with thin rules to each side. Transparent by default - sits over the video as chapter/scene headings.",
     propsSchema: titleCardMinimalSchema,
     exampleProps: { title: "Chapter One", lineColor: "#ffffff", titleColor: "#ffffff", backgroundColor: "transparent", titleSize: 96 },
     defaultDuration: 3,
@@ -302,7 +302,7 @@ export const MANIFEST: Record<string, ComponentManifest> = {
     name: "Timer / countdown clock",
     category: "dataViz",
     description:
-      "A real, frame-accurate on-screen clock. Counts DOWN from `startSeconds` to zero, or UP as a stopwatch (`mode`). Formats as mm:ss / h:mm:ss / m:ss / raw seconds, with optional decimals for sub-second precision. Unlike dataViz.counter (which just eases a number over its own duration), this tracks TRUE elapsed time on the timeline, so a countdown is exact. Optional warning color + pulse when a countdown drops below `warnThreshold` seconds — good for deadlines and 'time remaining' urgency. IMPORTANT: the clock advances for as long as the overlay is placed, so to show a full N-second countdown reach zero, place the overlay N seconds long (endTime = startTime + startSeconds).",
+      "A real, frame-accurate on-screen clock. Counts DOWN from `startSeconds` to zero, or UP as a stopwatch (`mode`). Formats as mm:ss / h:mm:ss / m:ss / raw seconds, with optional decimals for sub-second precision. Unlike dataViz.counter (which just eases a number over its own duration), this tracks TRUE elapsed time on the timeline, so a countdown is exact. Optional warning color + pulse when a countdown drops below `warnThreshold` seconds - good for deadlines and 'time remaining' urgency. IMPORTANT: the clock advances for as long as the overlay is placed, so to show a full N-second countdown reach zero, place the overlay N seconds long (endTime = startTime + startSeconds).",
     propsSchema: dataVizTimerSchema,
     exampleProps: {
       mode: "down", startSeconds: 60, format: "mm:ss", decimals: 0, freezeAtZero: true,

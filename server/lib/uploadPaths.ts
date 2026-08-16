@@ -11,8 +11,8 @@ export function ensureUploadsDir(): string {
 
 /**
  * Derive a safe file extension from a user-supplied filename. Only short
- * alphanumeric extensions are allowed; anything else — including path
- * separators smuggled through a crafted name like `x.png/../../evil` — collapses
+ * alphanumeric extensions are allowed; anything else - including path
+ * separators smuggled through a crafted name like `x.png/../../evil` - collapses
  * to `bin`. Stored names are built as `<server-id>.<ext>`, so constraining the
  * extension closes the path-traversal-on-write vector at the source.
  */

@@ -3,9 +3,9 @@ import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } fr
 import type { LowerThirdModernProps } from "../../schemas";
 
 /**
- * lowerThird.modern — minimal: a thick horizontal bar scales in from the
+ * lowerThird.modern - minimal: a thick horizontal bar scales in from the
  * left, title + subtitle fade in above it. No solid background behind the
- * text — lets the video show through.
+ * text - lets the video show through.
  */
 export const LowerThirdModern: React.FC<LowerThirdModernProps> = ({
   title,

@@ -1,5 +1,5 @@
 /**
- * Overlay parity smoke test — verifies that for each legacy-equivalent
+ * Overlay parity smoke test - verifies that for each legacy-equivalent
  * component, both the canvas fast path (server/lib/overlayCanvas.ts) and the
  * Remotion path (infographics/ + @remotion/renderer) produce a valid PNG of
  * the requested dimensions with visible alpha content.
@@ -132,7 +132,7 @@ test(
       expect(result, `Remotion produced a render result for ${name}`).not.toBeNull();
       if (!result) continue;
       // File should exist and be non-trivial. We don't decode WebM frames here
-      // — the FFmpeg export pipeline is what actually consumes this; the
+      // - the FFmpeg export pipeline is what actually consumes this; the
       // round-trip is covered by the integration-level export smoke test.
       const stat = await readFile(result.path);
       expect(stat.length, `${name} WebM is non-empty`).toBeGreaterThan(256);

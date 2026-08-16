@@ -3,7 +3,7 @@ import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } fr
 import type { DataVizBarChartProps } from "../../schemas";
 
 /**
- * dataViz.barChart — horizontal bars grow with staggered spring animation.
+ * dataViz.barChart - horizontal bars grow with staggered spring animation.
  * Values appear after the bars finish animating. Title at top if present.
  */
 export const DataVizBarChart: React.FC<DataVizBarChartProps> = ({

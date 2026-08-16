@@ -6,7 +6,7 @@
  * cut to the moment, place on the timeline). The design principle is
  * download-the-least: we read a candidate's subtitles first (cheap, no media),
  * locate the quote, and only then pull the exact span via yt-dlp's
- * --download-sections. yt-dlp doubles as our "general web video" support — its
+ * --download-sections. yt-dlp doubles as our "general web video" support - its
  * extractors cover YouTube, X/Twitter, Vimeo, news embeds, etc.
  *
  * yt-dlp is not a project dependency; ensureYtDlp() bootstraps a self-contained
@@ -43,7 +43,7 @@ function cachedBinPath(): string {
 
 // yt-dlp releases are date-versioned (YYYY.MM.DD). YouTube regularly ships
 // extractor-breaking changes, so anything older than this is treated as stale
-// and refreshed — a stale binary fails with nsig/"format not available" errors.
+// and refreshed - a stale binary fails with nsig/"format not available" errors.
 const MAX_YTDLP_AGE_DAYS = 60;
 
 /**
@@ -98,7 +98,7 @@ let ytDlpPromise: Promise<string> | null = null;
 
 /**
  * Resolve a usable, RECENT yt-dlp path, bootstrapping one if needed. Order:
- *   1. a yt-dlp on PATH, if it's fresh (< MAX_YTDLP_AGE_DAYS old) — respect the
+ *   1. a yt-dlp on PATH, if it's fresh (< MAX_YTDLP_AGE_DAYS old) - respect the
  *      user's install, but not a stale one (YouTube breaks old versions).
  *   2. a previously bootstrapped copy in <dataDir>/bin, if still fresh.
  *   3. download the latest release binary into <dataDir>/bin.
@@ -119,7 +119,7 @@ export function ensureYtDlp(): Promise<string> {
     try {
       await downloadYtDlpBinary(cached);
     } catch (err) {
-      // Download failed — fall back to any working PATH binary, even if stale.
+      // Download failed - fall back to any working PATH binary, even if stale.
       if (pathDate) return onPath;
       throw err;
     }
@@ -259,7 +259,7 @@ async function fetchVideoMeta(bin: string, url: string): Promise<VideoMeta> {
 /**
  * Probe a video URL for subtitles WITHOUT downloading the media. Prefers manual
  * subtitles, falls back to auto-generated captions. Returns hasSubtitles=false
- * (with title/duration still populated) when none are available — the caller
+ * (with title/duration still populated) when none are available - the caller
  * then falls back to downloading + transcribing.
  */
 export async function probeSubtitles(url: string, langs = "en.*,en"): Promise<SubtitleProbe> {
@@ -287,7 +287,7 @@ export async function probeSubtitles(url: string, langs = "en.*,en"): Promise<Su
       : [];
     if (vttFiles.length === 0) {
       // No subtitles available (res.code may be non-zero purely because there
-      // were no subs to write) — signal the fallback lane.
+      // were no subs to write) - signal the fallback lane.
       return { title: meta.title, durationSeconds: meta.duration, hasSubtitles: false, language: null, cues: [] };
     }
     // Prefer a manual sub track (larger, cleaner) over auto captions by size.
@@ -330,7 +330,7 @@ export async function downloadVideoFile(
   // Prefer H.264 (avc1) + AAC (mp4a) so the resulting MP4 is decodable by the
   // browser/Electron preview <video>. YouTube's newer VP9/AV1 variants remux
   // into MP4 fine for the export's ffmpeg, but Chromium can't decode them
-  // ("Unsupported pixel format") — the source then shows black in the preview.
+  // ("Unsupported pixel format") - the source then shows black in the preview.
   // Falls back to any codec if no H.264 rendition exists at this resolution.
   const fmt =
     `bv*[vcodec^=avc1][height<=${maxHeight}]+ba[acodec^=mp4a]/` +

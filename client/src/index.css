@@ -34,7 +34,7 @@
   --color-track-graphics: #c026d3;
   --color-track-text: #db2777;
 
-  /* Mono — system stack only, no webfont */
+  /* Mono - system stack only, no webfont */
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
 }
 

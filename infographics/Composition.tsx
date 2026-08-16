@@ -49,7 +49,7 @@ export const InfographicFrame: React.FC<Record<string, unknown>> = (raw) => {
 };
 
 /**
- * RemotionRoot — registered entry point used by @remotion/bundler.
+ * RemotionRoot - registered entry point used by @remotion/bundler.
  * The `id` is referenced in renderMedia() calls on the server.
  */
 export const RemotionRoot: React.FC = () => {

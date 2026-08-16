@@ -16,7 +16,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 /**
- * A cut-down MiniMax H3 reference-to-video graph — the shape that broke the
+ * A cut-down MiniMax H3 reference-to-video graph - the shape that broke the
  * heuristics: the prompt lives on a string primitive WIRED INTO the generating
  * node, duration feeds a math expression no regex can invert, and one LoadAudio
  * serves as an OPTIONAL reference the heuristics claim as both the audio input
@@ -94,7 +94,7 @@ const ROW = {
 
 describe("validateInputMap", () => {
   test("rejects a target on a wired input and points at the upstream literal", () => {
-    // 136.prompt is a link to 138 — the mistake an LLM reading the graph makes.
+    // 136.prompt is a link to 138 - the mistake an LLM reading the graph makes.
     const bad: WorkflowInputMap = {
       version: 1,
       fields: [{
@@ -257,7 +257,7 @@ describe("prepareWorkflow with a confirmed map", () => {
       "http://unused",
     );
     expect(wf["132"].inputs.value).toBe(4);
-    // The expression itself must be untouched — it encodes the model's
+    // The expression itself must be untouched - it encodes the model's
     // frame-count-multiple-of-17 constraint.
     expect(wf["131"].inputs.expression).toContain("% 17");
   });
@@ -289,7 +289,7 @@ describe("prepareWorkflow with a confirmed map", () => {
     expect(wf["138"].inputs.value).toBe("a lighthouse, cinematic, 35mm");
   });
 
-  test("a draft map is ignored — only a confirmed map affects rendering", async () => {
+  test("a draft map is ignored - only a confirmed map affects rendering", async () => {
     // defaultVoiceFile is cleared here on purpose: with no map to own node 142,
     // the legacy voice branch would try to upload it into the reference-audio
     // slot. That collision is exactly what the map prevents (covered above);
@@ -306,7 +306,7 @@ describe("prepareWorkflow with a confirmed map", () => {
 /**
  * Regression: an fflf workflow rendered with only the FIRST image replaced.
  * Node 139 kept its export-time filename because nothing could supply an end
- * frame — generate_video's schema didn't declare `end_frame`, so the model had
+ * frame - generate_video's schema didn't declare `end_frame`, so the model had
  * no parameter to pass, and the map marked end_image "when_asked" so its
  * absence was treated as legitimate.
  */
@@ -372,7 +372,7 @@ describe("fflf end-frame handling", () => {
         },
         "http://unused",
       );
-      // Both loaders must move off their baked-in values — the original bug was
+      // Both loaders must move off their baked-in values - the original bug was
       // that 139 silently kept its export-time filename.
       expect(wf["137"].inputs.image).toBe("uploaded-first.png");
       expect(wf["139"].inputs.image).toBe("uploaded-last.png");
@@ -415,8 +415,8 @@ describe("fflf end-frame handling", () => {
 });
 
 /**
- * Length units. Workflows disagree — LTX takes a frame count, MiniMax takes
- * seconds — and before units were declared, supplying the "wrong" one was a
+ * Length units. Workflows disagree - LTX takes a frame count, MiniMax takes
+ * seconds - and before units were declared, supplying the "wrong" one was a
  * silent no-op in both directions: the value matched no field, and declaring a
  * duration role also suppressed the legacy frame override.
  */
@@ -535,7 +535,7 @@ describe("length units", () => {
       },
       "http://unused",
     );
-    // 240 frames @ 24fps = 10s, written to the duration primitive — not 240.
+    // 240 frames @ 24fps = 10s, written to the duration primitive - not 240.
     expect(wf["132"].inputs.value).toBe(10);
   });
 });

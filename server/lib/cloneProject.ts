@@ -59,7 +59,7 @@ async function copyThumbnailDir(oldClipId: string, newClipId: string): Promise<v
  *   1. (async) Read every source row and copy the referenced upload/thumbnail
  *      files, building the full set of new rows in memory. No DB writes happen
  *      here, so a failure aborts before anything is persisted.
- *   2. (sync)  Insert every row inside a single db.transaction — better-sqlite3
+ *   2. (sync)  Insert every row inside a single db.transaction - better-sqlite3
  *      /bun:sqlite transactions are synchronous, which is why all awaited file
  *      IO has to finish first. Any insert failure rolls the whole thing back.
  *
@@ -210,7 +210,7 @@ export async function cloneProject(sourceProjectId: string, newName?: string): P
   }
   counts.sceneDescriptions = newSceneRows.length;
 
-  // 9. Hotspots (clip-scoped) — collect map first so clip_zooms.sourceHotspotIds can remap
+  // 9. Hotspots (clip-scoped) - collect map first so clip_zooms.sourceHotspotIds can remap
   const sourceClipIds = sourceClips.map((c: typeof schema.clips.$inferSelect) => c.id);
   const sourceHotspots = sourceClipIds.length
     ? await db.select().from(schema.hotspots).where(inArray(schema.hotspots.clipId, sourceClipIds))

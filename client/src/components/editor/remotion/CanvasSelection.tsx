@@ -16,7 +16,7 @@ const HANDLE =
  * (`infographics/buildPlugins/sourceLocationPlugin.ts`) to inject
  * `data-rsl="<line>:<col>:<endLine>:<endCol>"` attributes into every JSX
  * element within `infographics/custom/**`. Without that plugin active, no
- * elements will be selectable — the layer simply renders nothing.
+ * elements will be selectable - the layer simply renders nothing.
  */
 export function CanvasSelection({
   frameStyle,
@@ -99,7 +99,7 @@ export function CanvasSelection({
         if (edge.includes("w")) w = Math.max(4, start.w - dx);
         if (edge.includes("s")) h = Math.max(4, start.h + dy);
         if (edge.includes("n")) h = Math.max(4, start.h - dy);
-        // Visual feedback only during drag — no state writes per move.
+        // Visual feedback only during drag - no state writes per move.
         setBbox({ ...start, w, h });
       };
       const onUp = (ev: MouseEvent) => {
@@ -129,7 +129,7 @@ export function CanvasSelection({
       className="absolute pointer-events-none"
       style={frameStyle}
     >
-      {/* Capture clicks anywhere inside the overlay box — but only when nothing
+      {/* Capture clicks anywhere inside the overlay box - but only when nothing
           else handles them. The actual hit-testing walks up to [data-rsl]. */}
       <div
         className="absolute inset-0 z-10 pointer-events-auto"

@@ -5,7 +5,7 @@ import { newId } from "../nanoid";
 
 /**
  * Workspace-organization tools. Unlike most tools these are NOT scoped to the
- * active project — folders are a global workspace concept and projects can be
+ * active project - folders are a global workspace concept and projects can be
  * moved between them. The `projectId` handler arg is used only as the default
  * subject for move_project_to_folder ("move the current project").
  *

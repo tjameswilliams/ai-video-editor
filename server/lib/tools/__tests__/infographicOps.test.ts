@@ -135,7 +135,7 @@ describe("add_infographic", () => {
   });
 });
 
-describe("suggest_annotation_position (cache path only — vision calls not exercised)", () => {
+describe("suggest_annotation_position (cache path only - vision calls not exercised)", () => {
   test("returns cached bbox without hitting vision when prior call exists", async () => {
     const clipId = "nonexistent";
     const now = new Date().toISOString();

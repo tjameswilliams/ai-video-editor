@@ -63,10 +63,10 @@ export function getComponentToolDefinitions() {
         name: "patch_component_source",
         description:
           "Find a unique substring in the current TSX source and replace it. Fails if the search " +
-          "string is missing or appears more than once — make it more specific in that case. " +
+          "string is missing or appears more than once - make it more specific in that case. " +
           "Prefer this over rewrite for surgical changes; it's faster and minimizes accidental regressions. " +
           "On success the server validates, writes to disk, refreshes the registry, and runs a smoke render. " +
-          "The result includes `smoke: { ok, error?, frame? }` — if smoke.ok is false, your edit broke the render.",
+          "The result includes `smoke: { ok, error?, frame? }` - if smoke.ok is false, your edit broke the render.",
         parameters: {
           type: "object",
           properties: {
@@ -91,7 +91,7 @@ export function getComponentToolDefinitions() {
           "Replace the entire TSX source of this Remotion component with new content. " +
           "Use for sweeping rewrites or restructures; for small targeted changes prefer patch_component_source. " +
           "The server validates (TS parse, default export, banned imports). On failure the result includes " +
-          "`errors: string[]` — read them, don't retry blindly. On success a smoke render runs and the result " +
+          "`errors: string[]` - read them, don't retry blindly. On success a smoke render runs and the result " +
           "includes `smoke: { ok, error?, frame? }`.",
         parameters: {
           type: "object",

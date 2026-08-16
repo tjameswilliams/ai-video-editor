@@ -128,7 +128,7 @@ describe("getSystemPrompt", () => {
     expect(prompt).toContain("VISION-MODEL ANALYSIS");
     expect(prompt).toContain("do NOT tell the user you cannot see their images");
     expect(prompt).toContain("view_image");
-    // The escalation order is the useful part — it must name a next step.
+    // The escalation order is the useful part - it must name a next step.
     expect(prompt).toContain("get_asset_info");
     expect(prompt).not.toContain("user-authored notes");
   });

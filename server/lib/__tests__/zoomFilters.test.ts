@@ -125,7 +125,7 @@ describe("clampZoomCenter (move-to-center semantics)", () => {
     expect(s1.scale).toBeCloseTo(2, 4);
     expect(s1.centerXPct).toBe(75);
     expect(s1.centerYPct).toBe(25);
-    // At mid-transition the scale is between 1 and 2 — the visible window
+    // At mid-transition the scale is between 1 and 2 - the visible window
     // is wider than at full zoom, so the clamped center sits closer to 50.
     const sMid = evaluateZoomAt([r], 1.2);
     expect(sMid.scale).toBeGreaterThan(1);
@@ -135,8 +135,8 @@ describe("clampZoomCenter (move-to-center semantics)", () => {
   });
 });
 
-describe("evaluateZoomAt — region back-to-back", () => {
-  test("two regions touching at end/start — no drift between", () => {
+describe("evaluateZoomAt - region back-to-back", () => {
+  test("two regions touching at end/start - no drift between", () => {
     const a: ZoomRegion = { ...baseRegion, startTime: 1, endTime: 3 };
     const b: ZoomRegion = { ...baseRegion, startTime: 3, endTime: 5, scale: 3, targetX: 20 };
     const sA = evaluateZoomAt([a, b], 2.0); // mid-A
@@ -186,7 +186,7 @@ describe("buildZoomCropFilter", () => {
 
   test("each crop expression is self-contained (init-time eval doesn't share st/ld state)", () => {
     const result = buildZoomCropFilter([baseRegion], 1920, 1080)!;
-    // h, x, y must not reference ld() — at filter init crop evaluates
+    // h, x, y must not reference ld() - at filter init crop evaluates
     // each expression independently and ld() returns 0, breaking it.
     // We accept the inline duplication.
     expect(result).not.toContain("ld(");

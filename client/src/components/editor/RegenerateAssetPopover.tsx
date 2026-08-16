@@ -73,7 +73,7 @@ export function RegenerateAssetPopover({
       return;
     }
     // Fold the dedicated CFG field into the params override. Empty input means
-    // "don't override" — the workflow's stored defaultCfg (or whatever's in
+    // "don't override" - the workflow's stored defaultCfg (or whatever's in
     // generationParams already) wins. The dedicated field takes precedence
     // over any cfg value typed into the JSON params box, since this is the
     // more visible control.
@@ -124,7 +124,7 @@ export function RegenerateAssetPopover({
           onChange={(e) => setPrompt(e.target.value)}
           rows={3}
           className="bg-zinc-950 border border-zinc-800 text-zinc-200 rounded px-1.5 py-1 font-mono text-[10px]"
-          placeholder="(no prompt stored — type one to override)"
+          placeholder="(no prompt stored - type one to override)"
         />
       </label>
 
@@ -189,7 +189,7 @@ export function RegenerateAssetPopover({
           {busy ? "Regenerating…" : "Regenerate"}
         </button>
         <span className="text-zinc-600">
-          Overwrites the file in place — timeline position preserved.
+          Overwrites the file in place - timeline position preserved.
         </span>
       </div>
       {error && <div className="text-red-400 mt-1">{error}</div>}

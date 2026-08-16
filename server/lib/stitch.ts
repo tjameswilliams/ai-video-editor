@@ -1,7 +1,7 @@
 /**
  * Stitch adjacent clips on a track into one. Two modes, chosen automatically:
  *  - merge  (lossless): the clips are contiguous slices of the SAME file at 1x
- *    with matching canvas — just extend the first clip's trim over all of them
+ *    with matching canvas - just extend the first clip's trim over all of them
  *    and drop the rest. Instant, no re-encode.
  *  - concat (re-encode): otherwise render the selection (laid out back-to-back,
  *    closing any gaps) into one new file via the normal compose pipeline, then

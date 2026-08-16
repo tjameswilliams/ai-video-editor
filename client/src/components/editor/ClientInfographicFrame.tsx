@@ -10,7 +10,7 @@ import { useDynamicComponent } from "../../lib/dynamicComponent";
  *
  *   - The bundled registry doesn't have the component (newly authored
  *     after the last `vite build`), OR
- *   - The caller passes `__forceDynamic` (the in-editor canvas — the
+ *   - The caller passes `__forceDynamic` (the in-editor canvas - the
  *     bundled version is stale-by-design after every patch).
  *
  * Lives client-only because @remotion/renderer on the server uses scoped

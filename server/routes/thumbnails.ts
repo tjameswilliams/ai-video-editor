@@ -21,7 +21,7 @@ app.get("/thumbnails/:clipId/:filename", async (c) => {
   let filePath = resolveWithin(thumbRoot, clipId, filename);
 
   // Fallback: split/duplicate ops create new clipIds but propagate the parent
-  // clip's `thumbnailsPath` instead of generating fresh thumbs — the dir on
+  // clip's `thumbnailsPath` instead of generating fresh thumbs - the dir on
   // disk is still keyed by the *original* clip id. Reconstruct under the
   // current uploads root using the stored path's basename so a moved data dir
   // still resolves.

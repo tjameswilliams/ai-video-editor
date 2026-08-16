@@ -221,7 +221,7 @@ export function VideoPreview() {
       seen.add(id);
       items.push({ id, kind });
     }
-    if (items.length === 0) return; // empty area — leave the native menu alone
+    if (items.length === 0) return; // empty area - leave the native menu alone
     e.preventDefault();
     e.stopPropagation();
     setCanvasMenu({ x: e.clientX, y: e.clientY, items });
@@ -295,7 +295,7 @@ export function VideoPreview() {
       className="h-full w-full flex items-center justify-center bg-black relative"
       onContextMenuCapture={handleCanvasContextMenu}
     >
-      {/* Render all visible tracks in layer order — video and graphics interleaved */}
+      {/* Render all visible tracks in layer order - video and graphics interleaved */}
       {visibleTracks.map((track, idx) => {
         const zIndex = totalLayers - idx;
 
@@ -399,8 +399,8 @@ function VideoTrackLayer({
   const chromaProcessorRef = useRef<ReturnType<typeof createChromaKeyProcessor> | null>(null);
   const loadedClipIdRef = useRef<string | null>(null);
   // The <video> src actually loaded. Keyed on file URL (not clip id) so that a
-  // single file sliced into several contiguous clips — a reaction take split
-  // into commentary/PiP segments, or silence-removed pieces — plays straight
+  // single file sliced into several contiguous clips - a reaction take split
+  // into commentary/PiP segments, or silence-removed pieces - plays straight
   // through instead of reloading (and stalling) at every clip boundary.
   const loadedSrcRef = useRef<string | null>(null);
   const lastSeekVersionRef = useRef(seekVersion);
@@ -449,7 +449,7 @@ function VideoTrackLayer({
     : false;
   const isPlacingHotspot = !!hotspotPlaceMode?.active && !!activeClip;
 
-  // Hotspots visible at the current playhead — render as small dots on the preview.
+  // Hotspots visible at the current playhead - render as small dots on the preview.
   const visibleHotspots = useMemo<Hotspot[]>(() => {
     if (!activeClip || !activeClip.hotspots) return [];
     return activeClip.hotspots.filter(
@@ -459,7 +459,7 @@ function VideoTrackLayer({
     );
   }, [activeClip, outT]);
 
-  // Click capture for "set zoom target" mode — converts a click on the
+  // Click capture for "set zoom target" mode - converts a click on the
   // posStyle div to a (x%, y%) within the clip's content rect and writes
   // it back to the pending zoom region. With object-fit: contain the
   // letterbox is approximate, but ≈ matches FFmpeg crop coordinates for
@@ -474,7 +474,7 @@ function VideoTrackLayer({
     setPendingZoomTargetId(null);
   }, [isZoomTargeting, pendingZoomTargetId, updateClipZoom, setPendingZoomTargetId]);
 
-  // Click capture for hotspot placement — drops a hotspot at (currentTime
+  // Click capture for hotspot placement - drops a hotspot at (currentTime
   // relative to clip) with the kind currently selected in the editor panel.
   // Stays in place mode for multi-placement (toggled off via the panel).
   const handleHotspotPlaceClick = useCallback(async (e: React.MouseEvent) => {
@@ -657,11 +657,11 @@ function VideoTrackLayer({
         }
       }, { once: true });
     } else {
-      // Same underlying file — a contiguous slice of an already-loaded clip
+      // Same underlying file - a contiguous slice of an already-loaded clip
       // (reaction commentary↔PiP, or silence-removed pieces). Don't reload; that
       // stalls playback. Just adopt the new clip, refresh its playback rate, and
       // correct the position only on an explicit scrub or a real (non-contiguous)
-      // jump — smooth continuous playback needs no seek.
+      // jump - smooth continuous playback needs no seek.
       loadedClipIdRef.current = result.clip.id;
       const c = result.clip;
       const ri = c.speedRampIn || 0;
@@ -821,7 +821,7 @@ function VideoTrackLayer({
         )}
         {tintStyle && <div style={tintStyle} />}
 
-        {/* Hotspot dots — visible when scrubbed within ±0.5s of a hotspot */}
+        {/* Hotspot dots - visible when scrubbed within ±0.5s of a hotspot */}
         {visibleHotspots.map((h) => {
           const isSel = h.id === selectedHotspotId;
           const color = HOTSPOT_COLORS[h.kind];
@@ -834,7 +834,7 @@ function VideoTrackLayer({
                 e.stopPropagation();
                 setSelectedHotspotId(h.id);
               }}
-              title={`${h.kind} @ ${h.time.toFixed(2)}s${h.label ? ` — ${h.label}` : ""}`}
+              title={`${h.kind} @ ${h.time.toFixed(2)}s${h.label ? ` - ${h.label}` : ""}`}
               style={{
                 position: "absolute",
                 left: `${h.targetX}%`,
@@ -855,7 +855,7 @@ function VideoTrackLayer({
           );
         })}
 
-        {/* Resize handles — shown when selected */}
+        {/* Resize handles - shown when selected */}
         {isSelected && (
           <>
             <div className={handleStyle} style={{ top: -4, left: -4, cursor: "nw-resize" }} onMouseDown={(e) => handleResizeStart("nw", e)} />
@@ -1078,7 +1078,7 @@ function DraggableOverlay({
         fps={fps}
       />
 
-      {/* Resize handles — shown when selected */}
+      {/* Resize handles - shown when selected */}
       {isSelected && (
         <>
           {/* Corners */}

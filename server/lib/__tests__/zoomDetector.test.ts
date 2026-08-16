@@ -28,7 +28,7 @@ const scroll = (startTime: number, endTime: number, x = 50, y = 50): DetectedEve
   detectionCount: 4,
 });
 
-describe("eventsToSuggestions — best-practice shaping", () => {
+describe("eventsToSuggestions - best-practice shaping", () => {
   test("single click extends with pre-roll and hold-after", () => {
     const out = eventsToSuggestions([click(5, 5.5)], 30);
     expect(out).toHaveLength(1);
@@ -53,8 +53,8 @@ describe("eventsToSuggestions — best-practice shaping", () => {
     expect(s.scale).toBe(1.4);
   });
 
-  test("nearby events (within MERGE_GAP) merge into ONE region — no bouncing", () => {
-    // Two clicks 1.5s apart — well within MERGE_GAP (2.5s)
+  test("nearby events (within MERGE_GAP) merge into ONE region - no bouncing", () => {
+    // Two clicks 1.5s apart - well within MERGE_GAP (2.5s)
     const out = eventsToSuggestions([
       click(5, 5.5, 30, 30),
       click(7.5, 8, 70, 70),
@@ -71,7 +71,7 @@ describe("eventsToSuggestions — best-practice shaping", () => {
   test("distant events (gap > MERGE_GAP) stay separate", () => {
     const out = eventsToSuggestions([
       click(5, 5.5),
-      click(15, 15.5), // 10s gap — way past MERGE_GAP
+      click(15, 15.5), // 10s gap - way past MERGE_GAP
     ], 30);
     expect(out).toHaveLength(2);
   });

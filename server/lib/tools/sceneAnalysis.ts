@@ -196,7 +196,7 @@ export const sceneAnalysisTools: Record<string, ToolHandler> = {
     if (!existsSync(framePath) || statSync(framePath).size === 0) {
       return {
         success: false,
-        result: `Frame extraction at source time ${sourceTime.toFixed(2)}s produced no output — the requested time may be past the clip's source duration.`,
+        result: `Frame extraction at source time ${sourceTime.toFixed(2)}s produced no output - the requested time may be past the clip's source duration.`,
       };
     }
 
@@ -255,7 +255,7 @@ export const sceneAnalysisTools: Record<string, ToolHandler> = {
     }
 
     const duration = asset.duration ?? 0;
-    // Default to the midpoint — the opening frame of many generated clips is
+    // Default to the midpoint - the opening frame of many generated clips is
     // black or near-black, and the midpoint is a more representative sample.
     const time = typeof requestedTime === "number"
       ? requestedTime
@@ -283,7 +283,7 @@ export const sceneAnalysisTools: Record<string, ToolHandler> = {
     if (!existsSync(framePath) || statSync(framePath).size === 0) {
       return {
         success: false,
-        result: `Frame extraction at ${time.toFixed(2)}s produced no output — the requested time may be past the asset's source duration.`,
+        result: `Frame extraction at ${time.toFixed(2)}s produced no output - the requested time may be past the asset's source duration.`,
       };
     }
 
@@ -300,7 +300,7 @@ export const sceneAnalysisTools: Record<string, ToolHandler> = {
     // Accept either a clip_id (timeline-aware: respects trimEnd and speed)
     // or an asset_id (uses the asset's full source duration). The whole
     // point of this tool is that the agent never has to compute the right
-    // "near-end" timestamp itself — trimming, split clips, and decoder
+    // "near-end" timestamp itself - trimming, split clips, and decoder
     // duration mismatches are all handled here.
     const clipId = args.clip_id as string | undefined;
     const assetId = args.asset_id as string | undefined;

@@ -5,13 +5,13 @@
  * from user-placed hotspots) and applies the polish that makes them feel
  * intentional:
  *
- *   1. Merge regions whose padded windows abut or overlap — "don't bounce"
+ *   1. Merge regions whose padded windows abut or overlap - "don't bounce"
  *      (no zoom-out / zoom-in stutter for events within MERGE_GAP).
  *   2. Enforce a cooldown gap between unmerged regions for breathing room.
  *   3. Drop sub-minimum regions (too brief to read as a zoom).
  *
  * Per-region params (scale, easing, transitions) come in already populated
- * by the caller — auto-detect bakes in defaults-by-event-type; hotspots
+ * by the caller - auto-detect bakes in defaults-by-event-type; hotspots
  * carry user-editable values per row.
  *
  * Best-practice constants are centralized here so both paths stay in sync
@@ -33,7 +33,7 @@ export interface RawZoomRegion {
   startTime: number;
   /** Padded end (event/hotspot time plus its hold-after), clamped to clip dur. */
   endTime: number;
-  /** Unpadded start — used to bound cooldown rollback (don't push past here). */
+  /** Unpadded start - used to bound cooldown rollback (don't push past here). */
   rawStart: number;
   /** Centroid in 0-100% of the post-pad source frame. */
   centerX: number;
@@ -68,7 +68,7 @@ export interface ShapedZoomRegion {
 export function shapeRegionsToSuggestions(raw: RawZoomRegion[]): ShapedZoomRegion[] {
   if (raw.length === 0) return [];
 
-  // 1. Merge nearby regions — "don't bounce"
+  // 1. Merge nearby regions - "don't bounce"
   const merged: RawZoomRegion[] = [];
   for (const r of raw) {
     const last = merged[merged.length - 1];

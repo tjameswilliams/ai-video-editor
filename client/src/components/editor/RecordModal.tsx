@@ -59,7 +59,7 @@ function savePrefs(patch: Partial<CapturePrefs>) {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify({ ...loadPrefs(), ...patch }));
   } catch {
-    /* Private mode / quota — remembering the setup is a nicety, not a must. */
+    /* Private mode / quota - remembering the setup is a nicety, not a must. */
   }
 }
 
@@ -89,10 +89,10 @@ export function RecordModal({
   const [actualRes, setActualRes] = useState<string>("");
   // Software rotation, baked into the recording via a canvas (below). A
   // DSLR/mirrorless (e.g. Canon EOS R50) always outputs a landscape frame with
-  // no orientation metadata, so shooting vertical arrives sideways — rotating
+  // no orientation metadata, so shooting vertical arrives sideways - rotating
   // 90°/270° turns it upright. 0 leaves the native feed untouched.
   const [rotation, setRotation] = useState<Rotation>(initialPrefs.rotation);
-  // Optical/digital zoom — the only web-standard control that maps to "use a
+  // Optical/digital zoom - the only web-standard control that maps to "use a
   // different lens" on cameras (incl. iPhone Continuity Camera, which exposes
   // its lenses as one device + a zoom range rather than separate devices).
   // Null when the active camera reports no zoom capability.
@@ -214,7 +214,7 @@ export function RecordModal({
   }, []);
 
   // Enumerate cameras/mics independently of a live preview so the pickers stay
-  // populated even when the stream fails to open — e.g. a just-replugged DSLR
+  // populated even when the stream fails to open - e.g. a just-replugged DSLR
   // (Canon EOS R50 via EOS Webcam Utility) that briefly becomes the system
   // default before its virtual device is frame-ready. Without this, a failed
   // getUserMedia leaves the list empty ("No camera found") and the user can't
@@ -248,7 +248,7 @@ export function RecordModal({
       // The modal may have unmounted while getUserMedia was resolving. If so,
       // the unmount cleanup already ran (and saw a null streamRef), so we must
       // stop this freshly-acquired stream ourselves and bail before touching
-      // state — otherwise the camera stays live with no way to turn it off.
+      // state - otherwise the camera stays live with no way to turn it off.
       if (cancelledRef.current) {
         stream.getTracks().forEach((t) => t.stop());
         return false;
@@ -272,8 +272,8 @@ export function RecordModal({
       });
 
       // Expose zoom/lens controls only when the camera actually advertises a
-      // zoom range. On macOS, Continuity Camera (and most webcams) report none —
-      // the OS doesn't surface lens/zoom to web APIs — so we show an honest note
+      // zoom range. On macOS, Continuity Camera (and most webcams) report none -
+      // the OS doesn't surface lens/zoom to web APIs - so we show an honest note
       // instead of a control that can't work. `zoom` is non-standard, so it's
       // typed loosely here.
       const caps = (vTrack?.getCapabilities?.() ?? {}) as { zoom?: { min: number; max: number; step?: number } };
@@ -342,7 +342,7 @@ export function RecordModal({
   }, []);
 
   // While rotating in software we always want the full, uncropped sensor feed
-  // to rotate — a pre-cropped portrait frame rotated 90° would just be a
+  // to rotate - a pre-cropped portrait frame rotated 90° would just be a
   // sideways portrait. So the effective capture mode is "native" when rotated.
   const effectiveMode = (mode: CaptureMode): CaptureMode => (rotation !== 0 ? "native" : mode);
 
@@ -369,7 +369,7 @@ export function RecordModal({
     if (crossingZero) openStream(videoId, audioId, deg !== 0 ? "native" : captureMode);
   };
 
-  // Apply zoom live on the active track — no stream restart needed. Works while
+  // Apply zoom live on the active track - no stream restart needed. Works while
   // recording too, so it's allowed in any phase.
   const changeZoom = (value: number) => {
     setZoom(value);
@@ -497,7 +497,7 @@ export function RecordModal({
 
   // When a rotation is applied, continuously mirror the live feed onto a canvas
   // rotated to match. This canvas is both the preview (so it's WYSIWYG) and the
-  // recording source (see startRecording) — a CSS transform on the <video>
+  // recording source (see startRecording) - a CSS transform on the <video>
   // would rotate the preview but NOT the MediaRecorder output. Runs during
   // setup and recording; idle in review and when upright (rotation 0).
   useEffect(() => {
@@ -532,7 +532,7 @@ export function RecordModal({
   // separate devices), so these buttons are how the user actually reaches the
   // ultra-wide / wide / tele framings.
   // Click-outside is only honoured while setting up: once recording has started
-  // — or a take is sitting in review, unsaved — closing has to be deliberate,
+  // - or a take is sitting in review, unsaved - closing has to be deliberate,
   // via Cancel/Discard or the header's ✕.
   const backdrop = useBackdropDismiss(onClose, phase !== "setup");
 
@@ -626,7 +626,7 @@ export function RecordModal({
 
           {isReaction && phase === "review" && (
             <div className="text-[12px] text-zinc-300 bg-zinc-800/60 border border-zinc-700 rounded px-3 py-2">
-              Captured <b>{segmentCount}</b> reaction {segmentCount === 1 ? "segment" : "segments"}. Adding places your take as a corner PiP over the source clips on synced <b>Reaction</b> + <b>Source</b> tracks — your commentary between clips stays full-frame.
+              Captured <b>{segmentCount}</b> reaction {segmentCount === 1 ? "segment" : "segments"}. Adding places your take as a corner PiP over the source clips on synced <b>Reaction</b> + <b>Source</b> tracks - your commentary between clips stays full-frame.
             </div>
           )}
 
@@ -776,7 +776,7 @@ export function RecordModal({
                 </select>
                 <span className="block text-[10px] text-zinc-500">
                   {rotation !== 0
-                    ? "Rotation is on — capturing the full native feed and rotating it into the frame."
+                    ? "Rotation is on - capturing the full native feed and rotating it into the frame."
                     : "If your camera only offers landscape, pick “Camera default” to capture the full feed, then right-click the track → “Crop to fill frame”."}
                 </span>
               </label>
@@ -801,7 +801,7 @@ export function RecordModal({
                   ))}
                 </div>
                 <span className="block text-[10px] text-zinc-500">
-                  A DSLR/mirrorless (e.g. Canon EOS R50) always outputs landscape with no orientation flag, so shooting vertical arrives sideways. Pick 90° or 270° to record upright — it’s baked into the file.
+                  A DSLR/mirrorless (e.g. Canon EOS R50) always outputs landscape with no orientation flag, so shooting vertical arrives sideways. Pick 90° or 270° to record upright - it’s baked into the file.
                 </span>
               </label>
 
@@ -843,7 +843,7 @@ export function RecordModal({
                     className="w-full accent-blue-500"
                   />
                   <span className="block text-[10px] text-zinc-500">
-                    iPhone (Continuity Camera) lenses aren’t separate devices — tap a preset (0.5× ultra-wide, 1× wide, 2–3× tele) or drag to reach each framing.
+                    iPhone (Continuity Camera) lenses aren’t separate devices - tap a preset (0.5× ultra-wide, 1× wide, 2–3× tele) or drag to reach each framing.
                   </span>
                 </div>
               )}
@@ -852,7 +852,7 @@ export function RecordModal({
                 <div className="col-span-2 text-[10px] text-zinc-500 leading-relaxed flex items-start gap-1.5">
                   <span aria-hidden className="mt-px">ⓘ</span>
                   <span>
-                    This camera exposes no zoom or lens control on macOS — the
+                    This camera exposes no zoom or lens control on macOS - the
                     system doesn’t offer it to the app. For an iPhone, pick
                     “Camera default” above to capture the full native feed, then
                     reframe on the timeline (right-click a clip → “Crop to fill
@@ -911,7 +911,7 @@ export function RecordModal({
 /**
  * Build getUserMedia video constraints for a capture mode. We use `ideal`
  * (not `exact`) so the browser picks the nearest *native* camera mode rather
- * than cropping — asking for portrait dimensions nudges a camera that supports
+ * than cropping - asking for portrait dimensions nudges a camera that supports
  * a portrait mode (e.g. an iPhone held upright via Continuity Camera) to
  * deliver its full portrait feed instead of defaulting to 16:9 landscape.
  */
@@ -943,7 +943,7 @@ function buildVideoConstraints(
     frameRate: { ideal: 30 },
     // Request pan/tilt/zoom. Chromium only surfaces a camera's zoom range in
     // getCapabilities() (and grants the PTZ permission) when zoom is asked for
-    // here — without it an iPhone's lenses, which are reachable ONLY via zoom,
+    // here - without it an iPhone's lenses, which are reachable ONLY via zoom,
     // show no control at all. `zoom` isn't in the standard constraint type, and
     // a plain boolean in the basic set is advisory (ignored on cameras that
     // don't support it), so this is safe for regular webcams too.

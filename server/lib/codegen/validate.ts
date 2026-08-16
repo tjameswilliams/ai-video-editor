@@ -12,7 +12,7 @@
  *   3. Network/persistence: block `fetch`, `XMLHttpRequest`, `WebSocket`,
  *      `navigator.sendBeacon`, cookies, localStorage, IndexedDB. Even inside
  *      the Chromium sandbox these are egress channels we don't want.
- *   4. Node-shaped escapes: block `process`, `require` — esbuild might still
+ *   4. Node-shaped escapes: block `process`, `require` - esbuild might still
  *      compile them even though they won't resolve at runtime, and the
  *      presence signals prompt injection.
  *   5. Shape: require a default export that's a function/arrow (a React FC),
@@ -110,7 +110,7 @@ export async function validateComponentSource(source: string): Promise<Validatio
     return { ok: false, errors: [`source exceeds ${MAX_SOURCE_BYTES} bytes`] };
   }
 
-  // Syntax check via esbuild. ts.createSourceFile is lenient — it swallows
+  // Syntax check via esbuild. ts.createSourceFile is lenient - it swallows
   // syntax errors and returns a SourceFile with partial/broken trees, which
   // is fine for TS's own recovery-oriented compiler but lets typo'd JSX
   // like `{ opacity: containerOverflow: 'hidden' }` pass our AST walk and
@@ -121,7 +121,7 @@ export async function validateComponentSource(source: string): Promise<Validatio
   // wall-clock timeout. esbuild spawns its native binary as a child
   // process; in packaged Electron the binary path can fail to resolve and
   // the call hangs indefinitely waiting for stdout. Treat such a hang as
-  // "skip syntax check, proceed to AST walk" — the LLM-authored source
+  // "skip syntax check, proceed to AST walk" - the LLM-authored source
   // still gets the rest of our checks and the smoke render is the final
   // line of defense.
   const ESBUILD_TIMEOUT_MS = 10_000;
@@ -149,7 +149,7 @@ export async function validateComponentSource(source: string): Promise<Validatio
     }
     const msg = (err as Error).message;
     if (msg.startsWith("esbuild transform timeout")) {
-      // Don't fail the validation — esbuild is unreachable, not the
+      // Don't fail the validation - esbuild is unreachable, not the
       // source code. Log loudly so the symptom is visible.
       console.warn(
         `[codegen-validate] ${msg}; falling back to TS AST walk only`,
@@ -189,7 +189,7 @@ export async function validateComponentSource(source: string): Promise<Validatio
       }
     }
 
-    // export = foo; (CommonJS-style) — block as suspicious.
+    // export = foo; (CommonJS-style) - block as suspicious.
     if (ts.isExportAssignment(node) && node.isExportEquals) {
       errors.push("`export =` is not allowed; use `export default`");
     }
@@ -297,7 +297,7 @@ export async function validateComponentSource(source: string): Promise<Validatio
 
   if (!hasDefaultExport) {
     errors.push(
-      "missing `export default` — the component must be the default export",
+      "missing `export default` - the component must be the default export",
     );
   }
 
@@ -323,16 +323,16 @@ function isBareGlobalRead(node: ts.Identifier): boolean {
   const parent = node.parent;
   if (!parent) return true;
 
-  // `foo.X` where X is the identifier — that's a property name, not a global.
+  // `foo.X` where X is the identifier - that's a property name, not a global.
   if (ts.isPropertyAccessExpression(parent) && parent.name === node) return false;
-  // `obj[X]` — bracket access still reads the global X, so count it.
+  // `obj[X]` - bracket access still reads the global X, so count it.
   // Handled by default.
 
-  // `{ X: ... }` — property name in an object literal.
+  // `{ X: ... }` - property name in an object literal.
   if (ts.isPropertyAssignment(parent) && parent.name === node) return false;
   if (ts.isShorthandPropertyAssignment(parent) && parent.name === node) return false;
 
-  // `import { X } from "..."` / `export { X }` — import/export names.
+  // `import { X } from "..."` / `export { X }` - import/export names.
   if (ts.isImportSpecifier(parent)) return false;
   if (ts.isExportSpecifier(parent)) return false;
   if (ts.isImportClause(parent)) return false;
@@ -386,7 +386,7 @@ function hasModifier(
 /**
  * Return the statically-known name of an object-literal property, or null
  * when it's a spread, computed name, or otherwise not decidable at parse
- * time. We only use this for duplicate-key detection — missing a dynamic
+ * time. We only use this for duplicate-key detection - missing a dynamic
  * computed name is fine, a false positive on it would be worse.
  */
 function objectLiteralPropertyName(prop: ts.ObjectLiteralElementLike): string | null {
@@ -396,6 +396,6 @@ function objectLiteralPropertyName(prop: ts.ObjectLiteralElementLike): string | 
   if (ts.isIdentifier(name)) return name.text;
   if (ts.isStringLiteral(name)) return name.text;
   if (ts.isNumericLiteral(name)) return name.text;
-  // ComputedPropertyName, PrivateIdentifier — skip.
+  // ComputedPropertyName, PrivateIdentifier - skip.
   return null;
 }

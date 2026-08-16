@@ -25,7 +25,7 @@ describe("chromaDistance", () => {
   });
 
   test("opposite hues produce large distance", () => {
-    // green vs magenta — far apart in chroma
+    // green vs magenta - far apart in chroma
     const d = chromaDistance(255, 0, 255, 0, 255, 0);
     expect(d).toBeGreaterThan(200);
   });

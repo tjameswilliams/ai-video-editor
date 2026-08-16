@@ -3,7 +3,7 @@ import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remo
 import type { CalloutCircleProps } from "../../schemas";
 
 /**
- * callout.circle — animated circle drawn around a target region.
+ * callout.circle - animated circle drawn around a target region.
  * The stroke draws in via strokeDasharray offset, then gently pulses to
  * keep attention. Intended to be positioned (x,y,width,height) so the
  * bounding box tightly frames the item (returned by suggest_annotation_position).

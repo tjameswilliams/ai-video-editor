@@ -224,7 +224,7 @@ app.patch("/styleguides/:id/animations/:animId", async (c) => {
   if (body.slug !== undefined) updates.slug = body.slug;
   if (body.defaultDurationSeconds !== undefined) updates.defaultDurationSeconds = body.defaultDurationSeconds;
   if (body.brief !== undefined) updates.brief = body.brief;
-  // componentHash rebinds this slug to a different on-disk component — the
+  // componentHash rebinds this slug to a different on-disk component - the
   // editor uses this after Regenerate. Validate the shape so a malformed
   // request can't corrupt the row.
   if (body.componentHash !== undefined) {
@@ -254,7 +254,7 @@ app.delete("/styleguides/:id/animations/:animId", async (c) => {
   await db.delete(schema.styleguideAnimations).where(eq(schema.styleguideAnimations.id, animId));
 
   // Orphan cleanup: remove on-disk component only if nothing references its
-  // hash anymore — no other styleguide animation AND no project overlay.
+  // hash anymore - no other styleguide animation AND no project overlay.
   const remainingAnims = await db.select().from(schema.styleguideAnimations)
     .where(eq(schema.styleguideAnimations.componentHash, row.componentHash));
   const overlaysUsingHash = await db.select().from(schema.overlays)

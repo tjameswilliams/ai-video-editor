@@ -12,7 +12,7 @@
  *     what was actually played and placed at its record-relative offset, so it
  *     lines up under the reaction PiP. A pause splits a source into multiple
  *     play spans; the frozen gap between them is left empty (blank behind the
- *     PiP) — a freeze-frame fill is a later refinement.
+ *     PiP) - a freeze-frame fill is a later refinement.
  *
  * Keeping this pure (no DB / fs) makes the offset/trim math unit-testable; the
  * route resolves media info and inserts the rows.
@@ -30,7 +30,7 @@ export interface MediaInfo {
   frameRate?: number | null;
   codec?: string | null;
   thumbnailsPath?: string | null;
-  // Audio metadata — REQUIRED for the export to include the clip's sound: the
+  // Audio metadata - REQUIRED for the export to include the clip's sound: the
   // export gates audio on `clip.sampleRate` being set (see exportRoute.ts).
   sampleRate?: number | null;
   channels?: number | null;
@@ -68,7 +68,7 @@ const EPS = 0.04; // ignore sub-frame slivers
 
 /**
  * Canvas transform that scales a source to COVER the output frame (centered,
- * overflow cropped) rather than letterbox it — so a landscape clip fills a
+ * overflow cropped) rather than letterbox it - so a landscape clip fills a
  * vertical frame. Mirrors "Crop to fill" in TrackContextMenu, which both the
  * preview and the ffmpeg export honor. Returns null (→ full-frame default) when
  * dimensions are unknown or already match the frame.
@@ -175,7 +175,7 @@ export function planReactionClips(
       width: take.width, height: take.height, frameRate: take.frameRate,
       codec: take.codec, thumbnailsPath: take.thumbnailsPath,
       sampleRate: take.sampleRate, channels: take.channels, audioCodec: take.audioCodec,
-      // full-frame (defaults) — leave canvas unset
+      // full-frame (defaults) - leave canvas unset
     });
   };
 

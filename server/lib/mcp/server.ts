@@ -257,10 +257,10 @@ const toolSchemas: Record<string, { description: string; inputSchema: Record<str
     },
   },
   generate_video: {
-    description: "Generate a video using the configured generation plugin. Supports T2V, I2V, and IA2V (image+audio to video). For IA2V you MUST also pass `audio_duration` (seconds) — ComfyUI does not auto-derive video length from the audio file; the workflow uses audio_duration to clip the audio and derive frame count.",
+    description: "Generate a video using the configured generation plugin. Supports T2V, I2V, and IA2V (image+audio to video). For IA2V you MUST also pass `audio_duration` (seconds) - ComfyUI does not auto-derive video length from the audio file; the workflow uses audio_duration to clip the audio and derive frame count.",
     inputSchema: {
       type: "object",
-      properties: { prompt: { type: "string" }, width: { type: "number" }, height: { type: "number" }, frames: { type: "number" }, source_clip_id: { type: "string" }, start_frame: { type: "string" }, source_audio: { type: "string" }, source_audio_clip_id: { type: "string" }, audio_duration: { type: "number", description: "Required for IA2V — duration in seconds of the source audio to drive the video." }, ...projectIdProp },
+      properties: { prompt: { type: "string" }, width: { type: "number" }, height: { type: "number" }, frames: { type: "number" }, source_clip_id: { type: "string" }, start_frame: { type: "string" }, source_audio: { type: "string" }, source_audio_clip_id: { type: "string" }, audio_duration: { type: "number", description: "Required for IA2V - duration in seconds of the source audio to drive the video." }, ...projectIdProp },
       required: ["prompt"],
     },
   },
@@ -289,7 +289,7 @@ const toolSchemas: Record<string, { description: string; inputSchema: Record<str
     },
   },
   run_fflf_workflow: {
-    description: "Generate a video by interpolating motion between a first frame and a last frame (FFLF). Both frames are required — start_frame + end_frame as paths (bare filenames from generate_image work directly), or source_clip_id (uses the clip's last frame) with end_frame.",
+    description: "Generate a video by interpolating motion between a first frame and a last frame (FFLF). Both frames are required - start_frame + end_frame as paths (bare filenames from generate_image work directly), or source_clip_id (uses the clip's last frame) with end_frame.",
     inputSchema: {
       type: "object",
       properties: {
@@ -374,7 +374,7 @@ const toolSchemas: Record<string, { description: string; inputSchema: Record<str
   },
 };
 
-// Workspace-organization tools are global — they operate across projects and
+// Workspace-organization tools are global - they operate across projects and
 // must NOT be gated by the "active project" requirement below.
 const globalFolderTools = new Set([
   "list_folders",

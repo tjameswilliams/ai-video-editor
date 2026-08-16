@@ -169,7 +169,7 @@ function ToolCallSegment({ toolCall }: { toolCall: ToolCall }) {
 function SubAgentSegment({ activity }: { activity: SubAgentActivity }) {
   const running = activity.status === "running";
   const [manualToggle, setManualToggle] = useState<boolean | null>(null);
-  // Auto-open while running; auto-collapse to the summary once done — unless the
+  // Auto-open while running; auto-collapse to the summary once done - unless the
   // user has manually toggled it.
   const expanded = manualToggle !== null ? manualToggle : running;
   const statusColor =
@@ -340,7 +340,7 @@ function AssistantMessage({ msg, isLast, isStreaming: streaming }: { msg: ChatMe
  * Compact context-usage strip: progress bar + manual "Summarize" button.
  * Renders below the chat header once the backend has reported tokens used
  * (happens on the first assistant turn). Colors shift to amber at 60%, red
- * at 80% — the same thresholds the server uses to auto-summarize.
+ * at 80% - the same thresholds the server uses to auto-summarize.
  */
 function ContextUsageBar() {
   const contextStatus = useStore((s) => s.contextStatus);
@@ -350,7 +350,7 @@ function ContextUsageBar() {
   const messages = useStore((s) => s.messages);
 
   // Hide entirely only when the chat is empty. The bar needs to be visible
-  // after reload too — contextStatus is only populated after a live chat
+  // after reload too - contextStatus is only populated after a live chat
   // turn, so we render the Summarize button without a progress fill until
   // the server reports back.
   if (messages.length === 0) return null;
@@ -374,7 +374,7 @@ function ContextUsageBar() {
           )}
         </div>
         <span className={`text-[10px] tabular-nums shrink-0 ${textColor}`}>
-          {hasLiveStatus ? `${Math.round(pct)}%` : "—"}
+          {hasLiveStatus ? `${Math.round(pct)}%` : "-"}
         </span>
       </div>
       <button
@@ -453,7 +453,7 @@ export function ChatPane() {
 
         // Kick off the vision describe immediately so the chat request can
         // pick the cached result up instead of blocking on it. Fire-and-forget
-        // — chatHelpers falls back to inline describe if this hasn't completed.
+        // - chatHelpers falls back to inline describe if this hasn't completed.
         if (type.startsWith("image/")) {
           const storedFilename = result.url.replace(/^\/api\/uploads\//, "");
           api.describeImage(storedFilename, file.name)
@@ -485,7 +485,7 @@ export function ChatPane() {
     let content = input.trim() || "(attached files)";
     // In planning mode, instruct the AI to create a plan instead of executing directly
     if (planningMode && !activePlan) {
-      content = `[PLAN MODE] Create a detailed step-by-step plan for this task. Do NOT execute yet — just present the plan for my review.\n\n${content}`;
+      content = `[PLAN MODE] Create a detailed step-by-step plan for this task. Do NOT execute yet - just present the plan for my review.\n\n${content}`;
     }
     sendChatMessage(content, attachments.length > 0 ? attachments : undefined);
     setInput("");
@@ -589,15 +589,15 @@ export function ChatPane() {
         </div>
       )}
 
-      {/* Context usage + manual summarize (project chat only — no auto-summarization in scoped chats) */}
+      {/* Context usage + manual summarize (project chat only - no auto-summarization in scoped chats) */}
       {!inComponentMode && !inStyleguideMode && <ContextUsageBar />}
 
-      {/* Active Plan (project mode only — no plans in scoped chats) */}
+      {/* Active Plan (project mode only - no plans in scoped chats) */}
       {!inComponentMode && !inStyleguideMode && activePlan && activePlan.status !== "completed" && activePlan.status !== "cancelled" && (
         <div className="px-3 pt-2 shrink-0">
           <PlanChecklist
             plan={activePlan}
-            onApprove={() => sendChatMessage("Looks good — go ahead and execute the plan.")}
+            onApprove={() => sendChatMessage("Looks good - go ahead and execute the plan.")}
             onCancel={() => sendChatMessage("Cancel the plan.")}
             onDismiss={dismissPlan}
           />

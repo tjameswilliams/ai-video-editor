@@ -170,7 +170,7 @@ app.post("/projects/:projectId/tracks/reaction-upload", async (c) => {
   // 1. Persist the take, then NORMALIZE it to a clean, seekable H.264 MP4. The
   //    take gets sliced into many clips and overlaid as a PiP, which browser
   //    WebM/fragmented-MP4 captures handle unreliably (sparse keyframes, no seek
-  //    index) — so re-encode once here before slicing.
+  //    index) - so re-encode once here before slicing.
   const takeKey = newId();
   const uploadsDir = getUploadsDir();
   if (!existsSync(uploadsDir)) mkdirSync(uploadsDir, { recursive: true });
@@ -527,7 +527,7 @@ app.post("/tracks/:trackId/clips/:clipId/split", async (c) => {
   return c.json(result);
 });
 
-// Freeze frame — split clip and insert a still frame
+// Freeze frame - split clip and insert a still frame
 app.post("/clips/:clipId/freeze-frame", async (c) => {
   const clipId = c.req.param("clipId");
   const body = await c.req.json();

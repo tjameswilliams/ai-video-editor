@@ -5,7 +5,7 @@ import type { ConversationRef } from "./conversationKey";
 /**
  * Server-owned persistence of project chat messages. Previously the client
  * wrote messages after a stream finished; for background runs that survive the
- * client switching away, the server must own this — the client may be gone when
+ * client switching away, the server must own this - the client may be gone when
  * the run completes. Only the "project" scope is detached today, so this writes
  * to chat_messages.
  */

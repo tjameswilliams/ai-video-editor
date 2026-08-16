@@ -3,7 +3,7 @@ import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } fr
 import type { ListChecklistProps } from "../../schemas";
 
 /**
- * list.checklist — bullets reveal one after another with a stagger. Each
+ * list.checklist - bullets reveal one after another with a stagger. Each
  * item shows a check box that fills when done=true. Title at top if set.
  */
 export const ListChecklist: React.FC<ListChecklistProps> = ({

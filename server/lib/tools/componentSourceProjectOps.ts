@@ -2,7 +2,7 @@
  * Project-chat-scoped variants of the component-editor's source tools. The
  * per-component code-editor route binds `hash` from the URL; the project chat
  * has no such binding, so each tool here takes a `component_id` argument
- * (e.g. "custom.a1b2c3" — exactly the form returned by list_overlays).
+ * (e.g. "custom.a1b2c3" - exactly the form returned by list_overlays).
  *
  * Source edits are content-addressed: writing to `custom.<hash>` updates every
  * overlay backed by that hash. We surface `affectedOverlays` (count within the
@@ -31,12 +31,12 @@ function parseComponentId(raw: unknown): { ok: true; hash: string } | { ok: fals
     return {
       ok: false,
       error:
-        "source-editing only applies to custom.<hash> components — built-in templates and styleguide animations are not editable this way",
+        "source-editing only applies to custom.<hash> components - built-in templates and styleguide animations are not editable this way",
     };
   }
   const hash = id.slice("custom.".length);
   if (!HASH_RE.test(hash)) {
-    return { ok: false, error: `invalid component_id '${id}' — expected 'custom.<hex-hash>'` };
+    return { ok: false, error: `invalid component_id '${id}' - expected 'custom.<hex-hash>'` };
   }
   return { ok: true, hash };
 }

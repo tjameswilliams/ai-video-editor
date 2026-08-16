@@ -127,7 +127,7 @@ export async function cascadeTrim(
 }
 
 /**
- * Cascade a delete operation — delete all locked linked audio clips.
+ * Cascade a delete operation - delete all locked linked audio clips.
  */
 export async function cascadeDelete(videoClipId: string): Promise<void> {
   const linked = await getLockedLinkedClips(videoClipId);

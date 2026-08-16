@@ -3,7 +3,7 @@ import { DEBUG_EXPORT, debugExport } from "../debugLog";
 
 describe("debugExport", () => {
   test("is disabled by default so normal runs don't spew filtergraphs/argv", () => {
-    // The test env sets no AVE_DEBUG flag — this is the release default.
+    // The test env sets no AVE_DEBUG flag - this is the release default.
     expect(DEBUG_EXPORT).toBe(false);
 
     const spy = spyOn(console, "log").mockImplementation(() => {});

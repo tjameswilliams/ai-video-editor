@@ -126,7 +126,7 @@ export const viewImageTools: Record<string, ToolHandler> = {
       return {
         success: true,
         result: {
-          message: `Loaded ${label} for visual inspection — the image is attached below. Inspect it and, if changes are needed, use the appropriate edit/generation tools (e.g. regenerate_asset, generate_image with input_image, or overlay tools).`,
+          message: `Loaded ${label} for visual inspection - the image is attached below. Inspect it and, if changes are needed, use the appropriate edit/generation tools (e.g. regenerate_asset, generate_image with input_image, or overlay tools).`,
           source: label,
           __injectImages: images,
         },

@@ -275,7 +275,7 @@ export type ListTimelineProps = z.infer<typeof listTimelineSchema>;
 
 /**
  * One timed caption span. Either whole-segment ("sentence") or individual word
- * — the component handles both. Timings are in ABSOLUTE seconds within the
+ * - the component handles both. Timings are in ABSOLUTE seconds within the
  * overlay's timeline (0 = overlay start). The server-side builder tool maps
  * project-timeline timestamps into this relative space.
  */

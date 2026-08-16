@@ -151,7 +151,7 @@ export class AgentRun {
     });
   }
 
-  /** A mid-stream summarize collapsed the conversation — reset accumulators. */
+  /** A mid-stream summarize collapsed the conversation - reset accumulators. */
   resetAccumulators(): void {
     this.content = "";
     this.thinking = "";

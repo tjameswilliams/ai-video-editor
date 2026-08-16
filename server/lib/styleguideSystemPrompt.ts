@@ -20,22 +20,22 @@ Your scope is narrow and specific:
 
 You do NOT edit video projects or add clips/overlays here. Those tools are unavailable. If the user asks you to edit a video, tell them to open the project from the sidebar and chat there with the styleguide attached.
 
-You MUST use tools to make changes. Do not describe edits in prose — call the matching tool. After a successful tool call, give a short (one sentence) confirmation of what changed.
+You MUST use tools to make changes. Do not describe edits in prose - call the matching tool. After a successful tool call, give a short (one sentence) confirmation of what changed.
 
 CURRENT STYLEGUIDE:
-- Name: "${sg.name}"${sg.description ? ` — ${sg.description}` : ""}
+- Name: "${sg.name}"${sg.description ? ` - ${sg.description}` : ""}
 - id: ${sg.id}
 
 BRAND-DOC MARKDOWN (current state):
-${sg.markdown.trim().length > 0 ? `\n\`\`\`\n${sg.markdown}\n\`\`\`` : "\n(empty — start by drafting a brand voice and visual guidelines)"}`;
+${sg.markdown.trim().length > 0 ? `\n\`\`\`\n${sg.markdown}\n\`\`\`` : "\n(empty - start by drafting a brand voice and visual guidelines)"}`;
 
   if (assets.length > 0) {
     prompt += `\n\nUPLOADED BRAND ASSETS (${assets.length}):`;
     for (const a of assets) {
-      const labelPart = a.label ? ` — ${a.label}` : "";
+      const labelPart = a.label ? ` - ${a.label}` : "";
       prompt += `\n- id: ${a.id}, role: ${a.role}, file: ${a.fileName}${labelPart}`;
     }
-    prompt += `\n\nUse tag_brand_asset to re-categorize. The user uploads files via the UI — you cannot upload.`;
+    prompt += `\n\nUse tag_brand_asset to re-categorize. The user uploads files via the UI - you cannot upload.`;
   } else {
     prompt += `\n\nUPLOADED BRAND ASSETS: none yet. If the user asks for a logo, tell them to drop the file into the Brand Assets tab.`;
   }
@@ -43,7 +43,7 @@ ${sg.markdown.trim().length > 0 ? `\n\`\`\`\n${sg.markdown}\n\`\`\`` : "\n(empty
   if (animations.length > 0) {
     prompt += `\n\nNAMED ANIMATIONS (${animations.length}):`;
     for (const anim of animations) {
-      prompt += `\n- "${anim.name}" (slug: ${anim.slug})${anim.description ? ` — ${anim.description}` : ""}`;
+      prompt += `\n- "${anim.name}" (slug: ${anim.slug})${anim.description ? ` - ${anim.description}` : ""}`;
     }
   } else {
     prompt += `\n\nNAMED ANIMATIONS: none yet. When the user wants to save one, use save_animation_to_styleguide (available once the animations tab is wired in).`;

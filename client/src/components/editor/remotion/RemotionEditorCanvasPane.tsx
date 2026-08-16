@@ -27,7 +27,7 @@ export function RemotionEditorCanvasPane() {
   const setSelectedElement = useStore((s) => s.setRemotionEditorSelectedElement);
 
   // In overlay scope we use the real overlay row so handle drags persist back
-  // to the timeline. In styleguide-animation scope there's no overlay — we
+  // to the timeline. In styleguide-animation scope there's no overlay - we
   // synthesize a full-frame anchor whose only job is to feed InfographicLayer
   // a component id + duration; nothing here writes to a DB row.
   const overlay = useMemo<Overlay | null>(() => {
@@ -197,7 +197,7 @@ export function RemotionEditorCanvasPane() {
             <div style={overlayBoxStyle} className="pointer-events-none">
               {/* Player itself can't receive pointer events (pointerEvents: none in InfographicLayer),
                   so element selection is handled by CanvasSelection layered above.
-                  Keying on previewVersion forces a full remount on Reload — picks up
+                  Keying on previewVersion forces a full remount on Reload - picks up
                   HMR-fresh registry in dev and re-fetches the smoke poster in packaged mode. */}
               <PreviewErrorBoundary key={previewVersion}>
                 <InfographicLayer
@@ -209,7 +209,7 @@ export function RemotionEditorCanvasPane() {
                   outputHeight={outputHeight}
                   fps={fps}
                   cacheBust={previewVersion}
-                  // Always use the dynamic-compile path in the editor —
+                  // Always use the dynamic-compile path in the editor -
                   // the bundled component reference goes stale the moment
                   // the LLM patches the source. The dynamic module is
                   // recompiled fresh from disk on every reload.

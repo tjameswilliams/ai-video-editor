@@ -23,7 +23,7 @@ async function getSTTConfig(): Promise<STTConfig> {
     // whisper-1 is the only OpenAI model that returns per-word timestamps
     // (verbose_json + timestamp_granularities=word), which kinetic captions
     // need to lock onto each spoken word. gpt-4o-transcribe-diarize adds
-    // speaker labels but only segment-level timing — switch to it explicitly
+    // speaker labels but only segment-level timing - switch to it explicitly
     // if you need diarization and can accept looser caption sync.
     model: map.sttModel || "whisper-1",
   };
@@ -146,7 +146,7 @@ async function transcribeChunk(
 
     if (isDiarizeModel(config.model)) {
       // NOTE: OpenAI's gpt-4o-transcribe-diarize supports ONLY json/text/
-      // diarized_json and explicitly rejects timestamp_granularities[] — it
+      // diarized_json and explicitly rejects timestamp_granularities[] - it
       // returns speaker segments, never word-level timing. So we do NOT request
       // word granularity here (it would 400). Word-accurate captions require a
       // word-capable model like whisper-1 (the verbose_json branch below).

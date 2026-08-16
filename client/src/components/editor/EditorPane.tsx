@@ -111,7 +111,7 @@ export function EditorPane() {
   const editingComponentHash = useStore((s) => s.editingComponentHash);
   const editingScope = useStore((s) => s.editingScope);
   const activeStyleguideId = useStore((s) => s.activeStyleguideId);
-  // Only intercept here for overlay-scoped editing — styleguide-scoped editing
+  // Only intercept here for overlay-scoped editing - styleguide-scoped editing
   // swaps inside StyleguideBuilderPane so the user lands back on the
   // animations tab when they're done, not the project timeline.
   if (editingComponentHash && editingScope === "overlay") return <RemotionEditorPane />;
@@ -140,7 +140,7 @@ function ProjectEditorPane() {
   const selectOverlay = useStore((s) => s.selectOverlay);
   const createOverlay = useStore((s) => s.createOverlay);
 
-  // Reaction queue: video clips from tracks marked as reaction sources — either
+  // Reaction queue: video clips from tracks marked as reaction sources - either
   // the AI clip-hunt review track OR any track the user flags via its context
   // menu. Ordered top-to-bottom by track, then left-to-right by offset. When
   // non-empty, the recorder opens in reaction mode (play each while recording).
@@ -675,7 +675,7 @@ function ProjectEditorPane() {
 
 /**
  * Right-click menu for one or more selected clips. Its headline action is
- * "Stitch" — combine the selected clips into one (lossless when they're
+ * "Stitch" - combine the selected clips into one (lossless when they're
  * contiguous pieces of the same source, otherwise a re-encoded concat). Only
  * enabled for 2+ video clips on the same track.
  */
@@ -1207,7 +1207,7 @@ function OverlayActionBar({ overlayId }: { overlayId: string }) {
 // Custom-speed field bounds. The slider/presets cover the common 0.25–4× range;
 // the numeric field can go beyond for e.g. heavily sped-up long recordings. The
 // render pipeline handles arbitrary speeds (setpts for video, chained atempo for
-// audio — see server/lib/video.ts), so these are just sane UI guardrails.
+// audio - see server/lib/video.ts), so these are just sane UI guardrails.
 const MIN_SPEED_INPUT = 0.1;
 const MAX_SPEED_INPUT = 20;
 
@@ -1301,7 +1301,7 @@ function ClipPropertiesPanel({ clipId }: { clipId: string }) {
               onKeyDown={(e) => {
                 if (e.key === "Enter") { commitSpeed((e.target as HTMLInputElement).value); (e.target as HTMLInputElement).blur(); }
               }}
-              title="Custom speed — type any value"
+              title="Custom speed - type any value"
               className="w-11 text-right tabular-nums bg-zinc-800 text-zinc-200 rounded px-1 py-0.5 outline-none focus:ring-1 focus:ring-cyan-500"
             />
             <span className="text-zinc-400">x</span>
@@ -1354,7 +1354,7 @@ function ClipPropertiesPanel({ clipId }: { clipId: string }) {
         </div>
       </div>
 
-      {/* Speed ramp & pitch controls — only relevant when speed != 1 */}
+      {/* Speed ramp & pitch controls - only relevant when speed != 1 */}
       {speed !== 1 && (
         <>
           <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[10px] mt-2">
@@ -1405,7 +1405,7 @@ function ClipPropertiesPanel({ clipId }: { clipId: string }) {
         </>
       )}
 
-      {/* Chroma Key (Green Screen) — only for video clips */}
+      {/* Chroma Key (Green Screen) - only for video clips */}
       {clip.type === "video" && (
         <div className="mt-2 pt-2 border-t border-zinc-800">
           <div className="flex items-center gap-2 mb-1.5">
@@ -1472,13 +1472,13 @@ function ClipPropertiesPanel({ clipId }: { clipId: string }) {
         </div>
       )}
 
-      {/* Hotspots — only for video clips. Manual user-placed annotations
+      {/* Hotspots - only for video clips. Manual user-placed annotations
           that drive derived zoom regions automatically. */}
       {clip.type === "video" && (
         <HotspotsSection clip={clip} />
       )}
 
-      {/* Zoom cuts — only for video clips */}
+      {/* Zoom cuts - only for video clips */}
       {clip.type === "video" && (
         <ZoomCutsSection clip={clip} currentTime={currentTime} />
       )}
@@ -1548,7 +1548,7 @@ function HotspotsSection({ clip }: { clip: Clip }) {
   }, [placeActive, placeKind, setHotspotPlaceMode]);
 
   const setKind = useCallback((kind: HotspotKind) => {
-    // Changing the kind preserves the current placement state — it must not
+    // Changing the kind preserves the current placement state - it must not
     // force placement mode on when it was off.
     setHotspotPlaceMode({ active: placeActive, kind });
   }, [placeActive, setHotspotPlaceMode]);
@@ -1818,7 +1818,7 @@ function ZoomCutsSection({ clip, currentTime }: { clip: Clip; currentTime: numbe
     try {
       const suggestions = await suggestClipZooms(clip.id);
       if (!suggestions) {
-        setError("Suggestion failed — see console.");
+        setError("Suggestion failed - see console.");
         return;
       }
       // Insert each suggestion sequentially, ignoring overlap errors
@@ -1892,7 +1892,7 @@ function ZoomCutsSection({ clip, currentTime }: { clip: Clip; currentTime: numbe
 
 /**
  * Read-only summary row for hotspot-derived zooms. Shows the times/scale/target
- * but doesn't let the user edit them directly — those edits would be wiped on
+ * but doesn't let the user edit them directly - those edits would be wiped on
  * the next regenerate. An "Edit hotspot" button selects the source hotspot so
  * the user lands in the SelectedHotspotEditor where their changes actually stick.
  */
@@ -1922,7 +1922,7 @@ function DerivedZoomRow({ zoom }: { zoom: ClipZoom }) {
           className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 disabled:opacity-50"
           title={merged
             ? "Open the first contributing hotspot. Edit it (or each contributor) to change the merged zoom."
-            : "Open this hotspot in the editor — change Hold to extend the zoom"}
+            : "Open this hotspot in the editor - change Hold to extend the zoom"}
         >
           Edit hotspot
         </button>

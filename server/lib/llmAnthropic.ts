@@ -3,7 +3,7 @@
  * api.anthropic.com directly so we get prompt caching and per-tier rate-limit
  * headers without losing OpenAI-compat support for Ollama / OpenRouter / etc.
  *
- * Translation only — call sites continue to speak OpenAI's chat-completions
+ * Translation only - call sites continue to speak OpenAI's chat-completions
  * shape; this file converts to/from Anthropic's /v1/messages shape.
  */
 
@@ -88,7 +88,7 @@ export type Provider = "anthropic" | "openai";
 
 /**
  * Pick a provider based on settings. `auto` (default) routes to anthropic
- * when the base URL is api.anthropic.com — every other URL (Ollama,
+ * when the base URL is api.anthropic.com - every other URL (Ollama,
  * OpenRouter, LiteLLM, vLLM, …) goes through the OpenAI-compat path even if
  * the model name starts with "claude-".
  */
@@ -145,7 +145,7 @@ export interface TranslatedRequest {
 
 /**
  * Convert OpenAI-shape messages + tools to Anthropic /v1/messages shape.
- * Applies cache_control to the last system block and the last tool — those
+ * Applies cache_control to the last system block and the last tool - those
  * are the two stable prefixes that benefit most from caching.
  */
 export function translateToAnthropic(
@@ -179,7 +179,7 @@ export function translateToAnthropic(
         tool_use_id: m.tool_call_id || "",
         content: typeof m.content === "string" ? m.content : JSON.stringify(m.content),
       };
-      // Coalesce consecutive tool results into one user message — Anthropic
+      // Coalesce consecutive tool results into one user message - Anthropic
       // requires alternating user/assistant turns.
       const last = out[out.length - 1];
       if (last && last.role === "user") {
@@ -215,8 +215,8 @@ export function translateToAnthropic(
     const lastUser = out[out.length - 1];
     if (lastUser && lastUser.role === "user") {
       // Anthropic requires alternating user/assistant turns. Merge consecutive
-      // user messages — e.g. a tool-result turn immediately followed by an
-      // injected image (view_image) — into a single user turn.
+      // user messages - e.g. a tool-result turn immediately followed by an
+      // injected image (view_image) - into a single user turn.
       if (blocks.length) lastUser.content.push(...blocks);
     } else {
       out.push({ role: "user", content: blocks.length ? blocks : [{ type: "text", text: "" }] });
@@ -470,7 +470,7 @@ export class AnthropicSSEToOpenAITranslator {
 //      doesn't fire ten requests in the same second.
 //   2. When the response's anthropic-ratelimit-input-tokens-remaining
 //      header shows we're nearly out, delay the next call until the
-//      window resets. This is adaptive — we only slow down when we're
+//      window resets. This is adaptive - we only slow down when we're
 //      close to the edge, not every time.
 
 const MIN_CALL_SPACING_MS = 400;
@@ -694,7 +694,7 @@ export async function anthropicStream(opts: AnthropicCallOpts): Promise<Response
   let upstream: Response | null = null;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     await awaitNextSafeCallTime();
-    // Bound the *connection* time (headers) only — a valid streaming response
+    // Bound the *connection* time (headers) only - a valid streaming response
     // can legitimately run for many minutes, so we clear the timer as soon
     // as fetch resolves and let the body stream continue under the consumer's
     // control. Without this, a stalled Anthropic router never returns a
@@ -743,12 +743,12 @@ export async function anthropicStream(opts: AnthropicCallOpts): Promise<Response
   const enc = new TextEncoder();
   const out = new ReadableStream({
     async pull(controller) {
-      // Loop until we enqueue at least one chunk or upstream closes — a
+      // Loop until we enqueue at least one chunk or upstream closes - a
       // bare ping/heartbeat shouldn't stall the consumer.
       while (true) {
         const { done, value } = await reader.read();
         if (done) {
-          console.log(`[llm/anthropic] stream done — events=${totalEvents} chunks=${totalEnqueued}`);
+          console.log(`[llm/anthropic] stream done - events=${totalEvents} chunks=${totalEnqueued}`);
           controller.enqueue(enc.encode("data: [DONE]\n\n"));
           controller.close();
           return;
@@ -771,7 +771,7 @@ export async function anthropicStream(opts: AnthropicCallOpts): Promise<Response
               totalEnqueued++;
             }
           } catch (parseErr) {
-            console.warn(`[llm/anthropic] parse error: ${(parseErr as Error).message} — line: ${line.slice(0, 200)}`);
+            console.warn(`[llm/anthropic] parse error: ${(parseErr as Error).message} - line: ${line.slice(0, 200)}`);
           }
         }
         if (enqueued) return;

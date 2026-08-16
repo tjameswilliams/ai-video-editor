@@ -54,7 +54,7 @@ export async function detectScenes(filePath: string, threshold: number = 0.3): P
  * Extract a single frame from a video at a specific timestamp.
  *
  * Uses *accurate* seek (`-i` before `-ss`) so the seek is frame-accurate
- * regardless of keyframe layout — fast seek (`-ss` before `-i`) silently
+ * regardless of keyframe layout - fast seek (`-ss` before `-i`) silently
  * produced empty output near the end of ComfyUI-generated clips whose only
  * keyframe is near the start. On empty output (which still happens when a
  * container reports a duration slightly past its decodable range, as some
@@ -84,7 +84,7 @@ export async function extractFrameAtTime(
   let result = await tryAt(time);
   if (result.success) return result;
 
-  // Retry slightly earlier — encoders sometimes report a duration that's
+  // Retry slightly earlier - encoders sometimes report a duration that's
   // a frame or two past the actual decodable range.
   for (const backoff of [0.1, 0.5, 1.0]) {
     if (time - backoff < 0) break;

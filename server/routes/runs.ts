@@ -15,13 +15,13 @@ app.get("/runs/active", (c) => {
 /**
  * Subscribe (SSE) to a run's event stream. Replays buffered events past
  * `cursor`, then live-tails until the run finishes. Disconnecting here does NOT
- * cancel the run — that's the whole point; switching away leaves it running.
+ * cancel the run - that's the whole point; switching away leaves it running.
  */
 app.get("/runs/:runId/stream", (c) => {
   const runId = c.req.param("runId");
   const run = registry.get(runId);
   if (!run) {
-    // Disposed or never existed — the client should fall back to a DB reload.
+    // Disposed or never existed - the client should fall back to a DB reload.
     return c.json({ error: "run not found", disposed: true }, 404);
   }
   const cursor = parseInt(c.req.query("cursor") || "0", 10) || 0;

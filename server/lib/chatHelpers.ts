@@ -39,7 +39,7 @@ export async function processAttachments(
               image_url: { url: `data:${prepared.mediaType};base64,${base64}` },
             });
           } else {
-            console.warn(`[chat] Skipping "${att.name}" (${att.type}) — not a format the vision API accepts and it could not be converted`);
+            console.warn(`[chat] Skipping "${att.name}" (${att.type}) - not a format the vision API accepts and it could not be converted`);
             contentParts.push({
               type: "text",
               text: `[Attached image "${att.name}" (${att.type}) could not be converted to a format the model can see. Supported formats: PNG, JPEG, GIF, WebP, SVG.]`,
@@ -57,12 +57,12 @@ export async function processAttachments(
       }
       // Always include a text reference so the AI can use the path in tool
       // calls. It also states that the image is a project asset carrying a
-      // stored vision description — without that, an agent whose model has no
+      // stored vision description - without that, an agent whose model has no
       // vision (or that is planning several turns later) concludes it has
       // nothing to go on and asks the user to describe images they just sent.
       contentParts.push({
         type: "text",
-        text: `[Attached image: "${att.name}" — available at ${att.url}. Use this path as start_frame for generate_video, input_image for generate_image, or an entry in reference_images. ` +
+        text: `[Attached image: "${att.name}" - available at ${att.url}. Use this path as start_frame for generate_video, input_image for generate_image, or an entry in reference_images. ` +
           `It is also a project asset: it was analyzed by the vision model on upload, so list_assets / get_asset_info will give you a description of what it shows, and view_image loads its actual pixels. Look those up rather than asking the user what the image contains.]`,
       });
     } else {
@@ -79,7 +79,7 @@ export async function processAttachments(
             textContent = await extractPdfText(filePath, att.name);
           } catch (err) {
             console.error("[chat] PDF parse error:", (err as Error).message);
-            textContent = `[PDF document: "${att.name}" — PDF parsing failed: ${(err as Error).message}. Ask the user to share key content as text.]`;
+            textContent = `[PDF document: "${att.name}" - PDF parsing failed: ${(err as Error).message}. Ask the user to share key content as text.]`;
           }
         } else {
           textContent = `[Attached file: "${att.name}" (${att.type})]`;
@@ -206,14 +206,14 @@ export async function stripImageContentWithVisionFallback(
       // Replace the image_url part with a text description. When the vision
       // model produced nothing (none configured, or it shares the same
       // non-vision model that just rejected the image), leave a visible note
-      // rather than silently dropping the image — otherwise the assistant
+      // rather than silently dropping the image - otherwise the assistant
       // answers as if no image was sent. The "[Attached image: …]" path
       // reference added alongside each image stays intact for tool calls.
       const idx = msg.content.indexOf(imgPart);
       if (idx !== -1) {
         msg.content[idx] = description
-          ? { type: "text", text: `[Visual description of "${imgName}" (vision-model analysis of the actual image — treat this as seeing it): ${description}]` }
-          : { type: "text", text: `[Image "${imgName}" could not be analyzed — the current model has no vision support and no separate vision model is configured. Configure a vision model in Settings to let the assistant see images.]` };
+          ? { type: "text", text: `[Visual description of "${imgName}" (vision-model analysis of the actual image - treat this as seeing it): ${description}]` }
+          : { type: "text", text: `[Image "${imgName}" could not be analyzed - the current model has no vision support and no separate vision model is configured. Configure a vision model in Settings to let the assistant see images.]` };
       }
     }
 

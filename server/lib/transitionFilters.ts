@@ -43,7 +43,7 @@ export function buildTransitionPipeline(
   }
 
   if (clips.length === 1 || transitions.length === 0) {
-    // No transitions — use regular concat
+    // No transitions - use regular concat
     if (clips.length === 1) {
       return {
         filterParts: [`[${clips[0].label}]copy[vout]`],
@@ -92,7 +92,7 @@ export function buildTransitionPipeline(
       currentLabel = outLabel;
       accumulatedDuration = offset + clips[i].effectiveDuration;
     } else {
-      // No transition between these clips — concat them
+      // No transition between these clips - concat them
       // settb normalises the timebase so a subsequent xfade doesn't error
       // with "timebase do not match"
       const rawLabel = `vcatraw${i}`;

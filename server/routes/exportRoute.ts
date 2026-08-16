@@ -25,8 +25,8 @@ app.post("/projects/:projectId/export", async (c) => {
   const videoTrackSpecs: VideoTrackSpec[] = [];
 
   for (const track of tracks) {
-    // Hiding a VIDEO track (`visible=0`) drops its whole layer — picture AND its
-    // embedded audio — to match the preview. `muted` suppresses audio only.
+    // Hiding a VIDEO track (`visible=0`) drops its whole layer - picture AND its
+    // embedded audio - to match the preview. `muted` suppresses audio only.
     // (`set_track_enabled` flips both flags together for "fully off".)
 
     if (track.type === "graphics" && track.visible) {
@@ -110,7 +110,7 @@ app.post("/projects/:projectId/export", async (c) => {
         trackVideoClips.push(clipSpec);
       }
       // A hidden VIDEO track contributes neither picture (excluded above) nor
-      // sound — matching the preview, where hiding removes the track's whole
+      // sound - matching the preview, where hiding removes the track's whole
       // layer (video + its embedded audio). Audio-type tracks stay governed by
       // `muted`, not visibility.
       const hiddenVideoTrack = track.type === "video" && !track.visible;
@@ -175,7 +175,7 @@ app.post("/projects/:projectId/export", async (c) => {
 
   const resString = resolutionOverride || project.resolution || "1920x1080";
   const [w, h] = resString.split("x").map(Number);
-  // Design resolution the project (and its overlays) was authored at — used
+  // Design resolution the project (and its overlays) was authored at - used
   // to size infographic renders so text stays proportional to the overlay
   // box when the export resolution differs. Falls back to the export
   // resolution when the project has none set.
@@ -210,7 +210,7 @@ app.post("/projects/:projectId/export", async (c) => {
       // A long export can outlive the client's EventSource connection. When the
       // client disconnects the runtime closes `controller`, but composeTimeline
       // keeps running and its ffmpeg progress callback fires from a socket-data
-      // event tick — OUTSIDE the try/catch below — so an unguarded enqueue()
+      // event tick - OUTSIDE the try/catch below - so an unguarded enqueue()
       // throws ERR_INVALID_STATE ("Controller is already closed") as an uncaught
       // exception and takes down the Electron main process. Guard every send.
       let closed = false;
@@ -224,7 +224,7 @@ app.post("/projects/:projectId/export", async (c) => {
         try {
           controller.enqueue(encoder.encode(`event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`));
         } catch {
-          // Client vanished between the `closed` check and here — stop emitting.
+          // Client vanished between the `closed` check and here - stop emitting.
           closed = true;
         }
       }
@@ -259,7 +259,7 @@ app.post("/projects/:projectId/export", async (c) => {
         });
 
         if (!result.success) {
-          // Mirror the FFmpeg failure to the server console — the SSE stream
+          // Mirror the FFmpeg failure to the server console - the SSE stream
           // is the only other consumer, so without this log a failed export
           // disappears into the client UI without leaving a server-side trail
           // to diagnose against.

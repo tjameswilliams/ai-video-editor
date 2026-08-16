@@ -236,7 +236,7 @@ export function AssetBrowser() {
                           handleRegenerate();
                         }
                       }}
-                      placeholder='Optional prompt — e.g. "list every object" or "describe the colors". Leave blank for default.'
+                      placeholder='Optional prompt - e.g. "list every object" or "describe the colors". Leave blank for default.'
                       rows={2}
                       disabled={regenerating}
                       className="w-full px-2 py-1 text-xs bg-zinc-800 border border-zinc-700 rounded text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-zinc-500 resize-y disabled:opacity-60"
@@ -436,7 +436,7 @@ function AssetInfoModal({ assetId, onClose }: { assetId: string; onClose: () => 
             </pre>
           ) : (
             <div className="text-xs text-zinc-500">
-              No workflow JSON stored for this asset. Generations made before this feature was added won't have one — regenerate the asset to capture it.
+              No workflow JSON stored for this asset. Generations made before this feature was added won't have one - regenerate the asset to capture it.
             </div>
           )}
         </div>

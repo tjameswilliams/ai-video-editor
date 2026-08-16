@@ -3,7 +3,7 @@ import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remo
 import type { AnnotationHighlightProps } from "../../schemas";
 
 /**
- * annotation.highlight — semi-transparent "marker highlight" that wipes in
+ * annotation.highlight - semi-transparent "marker highlight" that wipes in
  * from left to right over the bounding box. Great for calling attention to
  * a region of UI without obscuring it.
  */

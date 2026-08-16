@@ -3,7 +3,7 @@
  * `/api/uploads/foo.png` resolve against the API server during Remotion
  * export, not against Remotion's bundle-serve origin (random localhost
  * ports). Editor preview goes through Vite's `/api` proxy so it doesn't
- * need this — `apiOrigin` is only passed in by the server-side renderer.
+ * need this - `apiOrigin` is only passed in by the server-side renderer.
  *
  * Called synchronously during the InfographicFrame render so the base is
  * present in the DOM before React commits any child <img>/<Img>/<image>

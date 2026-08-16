@@ -3,7 +3,7 @@ import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } fr
 import type { ListTimelineProps } from "../../schemas";
 
 /**
- * list.timeline — vertical timeline. Each step animates in with a dot
+ * list.timeline - vertical timeline. Each step animates in with a dot
  * expanding on an accent-colored rail, then the label/caption fade up.
  */
 export const ListTimeline: React.FC<ListTimelineProps> = ({

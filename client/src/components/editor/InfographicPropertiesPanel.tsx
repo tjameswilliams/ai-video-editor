@@ -195,7 +195,7 @@ function CustomBriefPanel({
         if (!cancelled) setBrief(meta.brief || "");
       })
       .catch(() => {
-        if (!cancelled) setError("Could not load brief — meta.json missing.");
+        if (!cancelled) setError("Could not load brief - meta.json missing.");
       })
       .finally(() => {
         if (!cancelled) setLoadingMeta(false);
@@ -446,7 +446,7 @@ function ColorField({
   value: string;
   onChange: (v: string) => void;
 }) {
-  // Color inputs can't represent "transparent" / rgba() — fall back to text for those.
+  // Color inputs can't represent "transparent" / rgba() - fall back to text for those.
   const isPlainHex = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(value);
   return (
     <label className="flex flex-col">
@@ -478,7 +478,7 @@ function ArrayField({
   value: unknown[];
   onChange: (v: unknown[]) => void;
 }) {
-  // Simple JSON editor for arrays — works for checklist items, chart data, etc.
+  // Simple JSON editor for arrays - works for checklist items, chart data, etc.
   return (
     <label className="flex flex-col col-span-2">
       <span className="text-zinc-500 mb-0.5">{label} (JSON array)</span>

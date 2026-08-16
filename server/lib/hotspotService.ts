@@ -1,5 +1,5 @@
 /**
- * Shared CRUD logic for hotspots — used by both the REST routes and the
+ * Shared CRUD logic for hotspots - used by both the REST routes and the
  * chat-agent tools. Every mutation calls `regenerateZoomsForClip` so the
  * derived `clip_zooms` rows stay in sync with hotspot edits.
  */
@@ -123,7 +123,7 @@ export async function updateHotspot(
 
   // If kind is changing AND the user didn't supply per-field overrides,
   // re-apply that kind's defaults for the unset fields. This makes the
-  // "switch a click to typing" UX clean — scale/holdAfter follow the kind.
+  // "switch a click to typing" UX clean - scale/holdAfter follow the kind.
   let kindChanged = false;
   if (input.kind !== undefined && isHotspotKind(input.kind) && input.kind !== existing.kind) {
     kindChanged = true;

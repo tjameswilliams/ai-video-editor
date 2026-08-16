@@ -8,10 +8,10 @@
  *   - line: 1-indexed
  *   - column: 0-indexed
  *
- * We do **not** round-trip through a printer — that would reformat unrelated
+ * We do **not** round-trip through a printer - that would reformat unrelated
  * code. Instead we locate the existing object-literal text and splice a new
  * one in place. Existing non-literal initializers (e.g. `style={dynamic}`) are
- * rejected so the user is forced into the code pane for those — that's
+ * rejected so the user is forced into the code pane for those - that's
  * intentional, since visual edits would silently overwrite the binding.
  */
 
@@ -49,7 +49,7 @@ export function applyElementStylePatch(
 
   if (styleAttr === "non-literal") {
     throw new Error(
-      "style attribute is bound to a non-literal expression — edit in code instead",
+      "style attribute is bound to a non-literal expression - edit in code instead",
     );
   }
 

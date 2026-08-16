@@ -136,7 +136,7 @@ describe("session memory across delegations", () => {
   });
 });
 
-describe("delegationAdvice — what the orchestrator reads", () => {
+describe("delegationAdvice - what the orchestrator reads", () => {
   test("an unresolved failure is reported as BLOCKED with the error inline", () => {
     const { note } = delegationAdvice([
       { tool: "generate_video", error: "No r2v workflow configured.", resolved: false },

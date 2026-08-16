@@ -4,7 +4,7 @@ import { db, schema } from "../../db/client";
 import { call } from "./routeHarness";
 
 beforeEach(async () => {
-  // routes use the full schema — wipe the projects table between tests.
+  // routes use the full schema - wipe the projects table between tests.
   await db.delete(schema.projects);
 });
 

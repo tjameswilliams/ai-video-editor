@@ -85,7 +85,7 @@ app.post("/assets/:id/describe", async (c) => {
   }
 });
 
-// Stripped list-view shape — `executed_workflow_json` can be 5–50KB per row
+// Stripped list-view shape - `executed_workflow_json` can be 5–50KB per row
 // and is only needed when inspecting a single asset, so we exclude it from
 // list/search responses to keep the payload light.
 function stripWorkflowJson<T extends { executedWorkflowJson?: string | null }>(asset: T): Omit<T, "executedWorkflowJson"> {

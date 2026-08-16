@@ -81,7 +81,7 @@ describe("buildSegments", () => {
 });
 
 // ----------------------------------------------------------------------------
-// remove_silence — DB restructuring (silence detection is monkeypatched so the
+// remove_silence - DB restructuring (silence detection is monkeypatched so the
 // test is deterministic and doesn't depend on a real media file / ffmpeg).
 // ----------------------------------------------------------------------------
 
@@ -97,7 +97,7 @@ beforeAll(async () => {
 });
 
 afterEach(async () => {
-  // Restore only our own spy — never mock.restore() globally; that resets every
+  // Restore only our own spy - never mock.restore() globally; that resets every
   // module mock in the shared test process and breaks unrelated test files.
   detectSpy?.mockRestore();
   detectSpy = null;
@@ -110,7 +110,7 @@ function stubSilences(intervals: Array<{ start: number; end: number }>) {
     intervals.map((i) => ({ ...i, duration: i.end - i.start })));
 }
 
-describe("remove_silence — remove", () => {
+describe("remove_silence - remove", () => {
   test("cuts a mid-clip silence and closes the gap", async () => {
     // 10s clip; silence 4-6s. With 0.1 padding the cut is 4.1-5.9 (1.8s removed).
     stubSilences([{ start: 4, end: 6 }]);
@@ -154,7 +154,7 @@ describe("remove_silence — remove", () => {
   });
 });
 
-describe("remove_silence — speed_up", () => {
+describe("remove_silence - speed_up", () => {
   test("keeps every section but speeds up the silent one", async () => {
     stubSilences([{ start: 4, end: 6 }]); // cut region 4.1-5.9 = 1.8s of silence
     const clipId = await createTestClip(trackId, { duration: 10, trimEnd: 10, offset: 0 });
@@ -174,7 +174,7 @@ describe("remove_silence — speed_up", () => {
   });
 });
 
-describe("remove_silence — guards", () => {
+describe("remove_silence - guards", () => {
   test("rejects a clip that already has a speed change", async () => {
     stubSilences([{ start: 4, end: 6 }]);
     const clipId = await createTestClip(trackId, { duration: 10, trimEnd: 10, speed: 2 });

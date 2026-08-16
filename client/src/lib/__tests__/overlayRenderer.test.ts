@@ -73,7 +73,7 @@ describe("interpolateKeyframes", () => {
     expect(interpolateKeyframes(kfs, 0, {})).toEqual({ x: 50 });
   });
 
-  test("non-numeric values are not interpolated — uses 'before'", () => {
+  test("non-numeric values are not interpolated - uses 'before'", () => {
     const kfs: Keyframe[] = [
       { time: 0, properties: { color: "red" } },
       { time: 10, properties: { color: "blue" } },
@@ -131,7 +131,7 @@ describe("computeOverlayBoxStyle", () => {
     expect(style.top).toBe(200);
   });
 
-  test("applies enter fade — opacity ramps 0 → full over enterDuration", () => {
+  test("applies enter fade - opacity ramps 0 → full over enterDuration", () => {
     const overlay = makeOverlay({
       enterAnimation: "fade", enterDuration: 1, opacity: 1,
       startTime: 0, endTime: 10,

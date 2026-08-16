@@ -135,7 +135,7 @@ app.put("/plugins/comfyui/workflows/:id", async (c) => {
       if (issues.some((i) => i.severity === "error")) {
         updates.mapStatus = "draft";
         mapDemoted = true;
-        console.warn(`[comfyui] Workflow ${id}: replaced JSON invalidated its input map — demoted to draft.`);
+        console.warn(`[comfyui] Workflow ${id}: replaced JSON invalidated its input map - demoted to draft.`);
       }
     }
   }

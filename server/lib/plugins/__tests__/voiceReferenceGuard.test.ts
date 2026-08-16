@@ -17,8 +17,8 @@ function prompt(opts: { audioLine: string; dialogue?: string }) {
   ].join("\n");
 }
 
-const VOICE_LINE = "<Audio 1> is the voice-timbre reference for <Subject 1> (S1) — warm, breathy, measured.";
-const MUSIC_LINE = "<Audio 1> is the musical-style reference for the score — sparse piano, slow pulse.";
+const VOICE_LINE = "<Audio 1> is the voice-timbre reference for <Subject 1> (S1) - warm, breathy, measured.";
+const MUSIC_LINE = "<Audio 1> is the musical-style reference for the score - sparse piano, slow pulse.";
 const DIALOGUE = "<Subject 1> (S1) whispers, <d>[English] What... what is that?</d>";
 
 describe("dropsUnusedVoiceReference", () => {
@@ -35,18 +35,18 @@ describe("dropsUnusedVoiceReference", () => {
   });
 
   test("keeps a MUSIC reference in a wordless clip", () => {
-    // A score or ambience reference is entirely legitimate with no dialogue —
+    // A score or ambience reference is entirely legitimate with no dialogue -
     // dropping it would break silent-but-scored shots.
     expect(dropsUnusedVoiceReference(prompt({ audioLine: MUSIC_LINE }), AUDIO)).toBe(false);
   });
 
   test("keeps an ambience reference in a wordless clip", () => {
-    const ambience = "<Audio 1> is the ambience reference for the nighttime street — distant traffic, wet-road tyre noise.";
+    const ambience = "<Audio 1> is the ambience reference for the nighttime street - distant traffic, wet-road tyre noise.";
     expect(dropsUnusedVoiceReference(prompt({ audioLine: ambience }), AUDIO)).toBe(false);
   });
 
   test("fires on a speaker binding even when the word 'voice' is absent", () => {
-    const bound = "<Audio 1> guides <Subject 1> (S1) — low and measured.";
+    const bound = "<Audio 1> guides <Subject 1> (S1) - low and measured.";
     expect(dropsUnusedVoiceReference(prompt({ audioLine: bound }), AUDIO)).toBe(true);
   });
 

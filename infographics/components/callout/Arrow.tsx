@@ -14,7 +14,7 @@ const DIR_DELTAS: Record<string, { dx: number; dy: number }> = {
 };
 
 /**
- * callout.arrow — animated arrow that draws from the opposite edge toward
+ * callout.arrow - animated arrow that draws from the opposite edge toward
  * the target, with an optional label at the origin end.
  */
 export const CalloutArrow: React.FC<CalloutArrowProps> = ({

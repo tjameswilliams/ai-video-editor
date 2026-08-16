@@ -64,7 +64,7 @@ describe("computeRenderedTimelineOffset", () => {
   });
 
   test("single xfade pulls offset forward by overlap", () => {
-    // Two clips of 10s, joined by a 1s xfade — second clip visually starts at 9s, not 10s.
+    // Two clips of 10s, joined by a 1s xfade - second clip visually starts at 9s, not 10s.
     // Audio at offset 10 (the user's authored position) should adjust to 9.
     const result = computeRenderedTimelineOffset(10, {
       videoTransitions: [{ clipAIndex: 0, clipBIndex: 1, type: "fade", duration: 1 }],
@@ -82,7 +82,7 @@ describe("computeRenderedTimelineOffset", () => {
     const durs = [14.709, 16.042, 9.709, 12.375, 6.042, 7.375, 12.375, 12.375, 18.709,
       14.709, 3.375, 14.709, 16.042, 18.709, 14.709, 12.375, 9.709, 18.709, 24.709,
       22.375, 24.709, 18.709, 14.709, 24.709];
-    // Back-to-back offsets — clips on the timeline are not staggered, so each
+    // Back-to-back offsets - clips on the timeline are not staggered, so each
     // clip starts exactly where the previous one ended.
     const offsets = durs.reduce<number[]>((acc, d, i) => {
       acc.push(i === 0 ? 0 : acc[i - 1] + durs[i - 1]);
@@ -114,7 +114,7 @@ describe("computeRenderedTimelineOffset", () => {
   });
 
   test("staggered clips: user-applied overlap is not double-compensated", () => {
-    // User drags clip B leftward by 1s so it visually overlaps clip A — the UI
+    // User drags clip B leftward by 1s so it visually overlaps clip A - the UI
     // timeline is already compressed by the transition amount. The export's
     // xfade produces the same output length, so audio authored against the UI
     // should play at its raw timeline offset (no adjustment).
@@ -171,7 +171,7 @@ describe("computeRenderedTimelineOffset", () => {
 
   test("returns timelineOffset when computation would yield NaN", () => {
     // Defensive: if videoEffectiveDurs is shorter than videoClipOffsets, never
-    // return NaN — that would silently disable the silence prefix and overlay
+    // return NaN - that would silently disable the silence prefix and overlay
     // every audio clip at t=0.
     const result = computeRenderedTimelineOffset(20, {
       videoTransitions: [{ clipAIndex: 1, clipBIndex: 2, type: "fade", duration: 0.5 }],

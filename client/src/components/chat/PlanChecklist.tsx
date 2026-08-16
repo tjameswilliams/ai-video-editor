@@ -160,7 +160,7 @@ export function PlanChecklist({
         </div>
       )}
 
-      {/* Draft action buttons — outside scroll area so always visible */}
+      {/* Draft action buttons - outside scroll area so always visible */}
       {!collapsed && plan.status === "draft" && (
         <div className="flex gap-2 px-3 py-2 border-t border-zinc-800">
           <button

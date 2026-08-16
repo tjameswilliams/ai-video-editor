@@ -5,7 +5,7 @@
  * can edit any field independently. We re-apply these only when the user
  * explicitly changes the kind without overriding params (clean kind-switch UX).
  *
- * Numbers reflect the best-practice timing codified in zoomShaping.ts —
+ * Numbers reflect the best-practice timing codified in zoomShaping.ts -
  * see plan: "Best practices for zoom cuts in screen recordings".
  */
 
@@ -24,13 +24,13 @@ const TRANSITION_IN = 0.3;
 const TRANSITION_OUT = 0.55;
 const EASING = "easeInOut" as const;
 
-// Generous defaults — better to err on holding too long than too short.
+// Generous defaults - better to err on holding too long than too short.
 // Users tweak per-hotspot via the SelectedHotspotEditor.
 const TABLE: Record<HotspotKind, HotspotDefaults> = {
   click: {
     scale: 2.3,
     preRoll: 0.5,
-    holdAfter: 3.0,    // bumped from 1.5 — covers click → modal/animation → linger
+    holdAfter: 3.0,    // bumped from 1.5 - covers click → modal/animation → linger
     transitionIn: TRANSITION_IN,
     transitionOut: TRANSITION_OUT,
     easing: EASING,
@@ -38,7 +38,7 @@ const TABLE: Record<HotspotKind, HotspotDefaults> = {
   typing: {
     scale: 1.8,
     preRoll: 0.5,
-    holdAfter: 4.0,    // bumped from 2.0 — typing sessions are longer than they feel
+    holdAfter: 4.0,    // bumped from 2.0 - typing sessions are longer than they feel
     transitionIn: TRANSITION_IN,
     transitionOut: TRANSITION_OUT,
     easing: EASING,
@@ -54,7 +54,7 @@ const TABLE: Record<HotspotKind, HotspotDefaults> = {
   look: {
     scale: 1.5,
     preRoll: 0.3,
-    holdAfter: 3.0,    // bumped from 2.0 — "look here" needs time to register
+    holdAfter: 3.0,    // bumped from 2.0 - "look here" needs time to register
     transitionIn: TRANSITION_IN,
     transitionOut: TRANSITION_OUT,
     easing: EASING,
