@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "bash scripts/check-port.sh && bun run dev:server & bun run dev:client",
     "dev:server": "bun run --hot server/index.ts",
-    "dev:client": "cd client && bun run dev",
+    "dev:client": "bun run scripts/regenerate-registry.ts && cd client && bun run dev",
     "db:push": "bunx drizzle-kit push",
     "db:studio": "bunx drizzle-kit studio",
     "test": "bun test",
