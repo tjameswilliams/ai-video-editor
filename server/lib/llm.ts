@@ -567,6 +567,10 @@ export function getToolDefinitions() {
               type: "string",
               description: "Timeline clip whose video becomes the r2v EDIT SOURCE (<Video 1>): the clip's trimmed segment is resolved to a file and prepended to reference_videos, and task defaults to 'edit'. Use for 'change X about this clip' requests. Do not also pass a slice_video_tail slice of the same clip.",
             },
+            downscale_source: {
+              type: "boolean",
+              description: "Set ONLY after the tool refused because a reference/source video is much larger than the workflow's render resolution AND you have asked the user what to do. true = downscale the oversized video(s) to the workflow's resolution before sending (much faster, usually the right choice); false = send at native resolution anyway. Never set it preemptively - the user decides.",
+            },
             source_audio: { type: "string", description: "Path to audio file for IA2V (image+audio to video) generation" },
             source_audio_clip_id: { type: "string", description: "Audio clip ID to use for IA2V generation" },
             audio_duration: { type: "number", description: "REQUIRED for IA2V: duration in seconds of the source audio to drive the video. ComfyUI will not auto-derive video length from the audio file, so you must pass this explicitly (use the audio's full duration, or a shorter value to trim)." },

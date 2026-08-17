@@ -164,6 +164,29 @@ export async function transcodeToH264Mp4(srcPath: string, destPath: string): Pro
   return res.success;
 }
 
+/**
+ * Downscale a video to fit within maxWidth x maxHeight, preserving aspect ratio
+ * and never upscaling (a source already inside the box passes through the
+ * encoder at its own size). Used to shrink oversized edit/reference sources
+ * before uploading them to ComfyUI, where native-resolution ingest dominates
+ * the render time.
+ */
+export async function scaleVideoToFit(
+  srcPath: string,
+  destPath: string,
+  maxWidth: number,
+  maxHeight: number,
+): Promise<{ success: boolean; error?: string }> {
+  return runFFmpeg([
+    "-i", srcPath,
+    "-vf", `scale='min(${Math.round(maxWidth)},iw)':'min(${Math.round(maxHeight)},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2`,
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-g", "60",
+    "-c:a", "aac", "-b:a", "192k",
+    "-movflags", "+faststart",
+    "-y", destPath,
+  ]);
+}
+
 /** Codecs the browser preview (Chromium) and our export both handle cleanly. */
 function isExportFriendly(info: MediaInfo): boolean {
   const codec = (info.videoCodec || "").toLowerCase();

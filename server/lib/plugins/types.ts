@@ -46,6 +46,14 @@ export interface VideoGenerationParams {
    * the r2v workflow. Absent means infer from the supplied references.
    */
   task?: "assemble" | "edit" | "continue";
+  /**
+   * The user's answer to the oversized-source question. Undefined means not yet
+   * asked: when a reference/source video is much larger than the workflow's
+   * render resolution the plugin refuses and tells the agent to ask the user.
+   * true = downscale oversized videos to the workflow resolution before upload;
+   * false = send them at native resolution anyway.
+   */
+  downscaleSource?: boolean;
   seed?: number;
   workflowId?: string;
   cfg?: number;

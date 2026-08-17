@@ -1,10 +1,17 @@
-import { resolve } from "path";
+import { resolve, basename } from "path";
 import { unlinkSync } from "fs";
 import type { VideoGeneratorPlugin, VideoGenerationParams, GenerationResult, ConfigSchema } from "./types";
 import { getComfyConfig, resolveWorkflow, executeWorkflow, getConfirmedMap } from "../comfyuiClient";
 import { requiresSourceImage, producesEmbeddedAudio } from "../workflowTypes";
 import { getUploadsDir } from "../config";
-import { trimLastFrames } from "../video";
+import { trimLastFrames, getMediaInfo, scaleVideoToFit } from "../video";
+import {
+  resolveTargetResolution,
+  needsDownscale,
+  downscaleBoxFor,
+  buildDownscaleQuestion,
+  type OversizedVideo,
+} from "../videoResolutionGate";
 import { newId } from "../nanoid";
 
 export class ComfyUIVideoPlugin implements VideoGeneratorPlugin {
@@ -65,7 +72,9 @@ export class ComfyUIVideoPlugin implements VideoGeneratorPlugin {
     const suppliedAudio = params.referenceAudio ?? [];
     const voiceRefUnused = dropsUnusedVoiceReference(params.prompt, suppliedAudio);
     const referenceAudio = voiceRefUnused ? [] : suppliedAudio;
-    const referenceVideos = params.referenceVideos ?? [];
+    // Copied, not aliased: the resolution gate below may swap oversized entries
+    // for their downscaled versions without mutating the caller's array.
+    const referenceVideos = [...(params.referenceVideos ?? [])];
     // Note this deliberately reads the SUPPLIED audio, not the filtered list:
     // a caller who passed only a voice reference is still asking for r2v, and
     // must not be silently rerouted to t2v because we dropped it.
@@ -189,6 +198,55 @@ export class ComfyUIVideoPlugin implements VideoGeneratorPlugin {
       };
     }
 
+    // Oversized edit/reference videos are the top cause of pathological ComfyUI
+    // render times: the graph ingests every frame at native resolution before
+    // any internal resize. When an input is much larger than what the workflow
+    // renders, refuse until the agent has asked the user (downscaleSource
+    // carries the answer), and downscale before upload when they said yes.
+    let downscaledSources: string | undefined;
+    if (wfType === "r2v" && referenceVideos.length > 0) {
+      const target = resolveTargetResolution({
+        map,
+        workflowJson: workflow.workflowJson,
+        paramWidth: params.width,
+        paramHeight: params.height,
+        workflowInputs: params.workflowInputs,
+      });
+      if (target) {
+        const oversized: OversizedVideo[] = [];
+        for (const path of referenceVideos) {
+          try {
+            const info = await getMediaInfo(path);
+            if (info.hasVideo && info.width && info.height &&
+                needsDownscale({ width: info.width, height: info.height }, target)) {
+              oversized.push({ path, width: info.width, height: info.height });
+            }
+          } catch { /* unprobeable file: let the upload surface the real error */ }
+        }
+        if (oversized.length > 0 && params.downscaleSource === undefined) {
+          return { success: false, error: buildDownscaleQuestion(oversized, target, workflow.name) };
+        }
+        if (oversized.length > 0 && params.downscaleSource) {
+          const notes: string[] = [];
+          for (const o of oversized) {
+            const box = downscaleBoxFor(o, target);
+            const outPath = resolve(getUploadsDir(), `downscaled_${newId()}.mp4`);
+            const scaled = await scaleVideoToFit(o.path, outPath, box.width, box.height);
+            if (!scaled.success) {
+              return {
+                success: false,
+                error: `Failed to downscale ${basename(o.path)} to fit ${box.width}x${box.height}: ${scaled.error || "ffmpeg failed"}. Retry with downscale_source: false to send it at native resolution.`,
+              };
+            }
+            referenceVideos[referenceVideos.indexOf(o.path)] = outPath;
+            notes.push(`${basename(o.path)} ${o.width}x${o.height} -> fits ${box.width}x${box.height}`);
+          }
+          downscaledSources = `Source video(s) downscaled to the workflow resolution before upload: ${notes.join("; ")}.`;
+          console.log(`[comfyui-video] ${downscaledSources}`);
+        }
+      }
+    }
+
     const baseUrl = workflow.overrideBaseUrl || defaultBaseUrl;
     const result = await executeWorkflow(baseUrl, workflow.workflowJson, {
       prompt: params.prompt,
@@ -231,6 +289,8 @@ export class ComfyUIVideoPlugin implements VideoGeneratorPlugin {
           }
         : {}),
       ...(taskTagNote(task, params.prompt) ? { taskTagMismatch: taskTagNote(task, params.prompt) } : {}),
+      // Surfaced in the tool result so the agent can tell the user what ran.
+      ...(downscaledSources ? { downscaledSources } : {}),
       ...(result.executedWorkflow ? { executedWorkflow: result.executedWorkflow } : {}),
     };
 

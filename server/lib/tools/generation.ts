@@ -351,6 +351,7 @@ export const generationTools: Record<string, ToolHandler> = {
       referenceAudio,
       referenceVideos,
       task,
+      downscaleSource: args.downscale_source as boolean | undefined,
       seed: args.seed as number | undefined,
       workflowId: args.workflow_id as string | undefined,
       workflowInputs: args.workflow_inputs as Record<string, unknown> | undefined,
@@ -378,6 +379,9 @@ export const generationTools: Record<string, ToolHandler> = {
           ...(referenceVideos.length ? { reference_videos: referenceVideos } : {}),
           ...(task ? { task } : {}),
           ...(args.source_video_clip_id ? { source_video_clip_id: args.source_video_clip_id } : {}),
+          // Stored so a regenerate repeats the user's downscale decision
+          // instead of re-asking the resolution question.
+          ...(args.downscale_source !== undefined ? { downscale_source: args.downscale_source } : {}),
         },
         executedWorkflow: result.metadata?.executedWorkflow as Record<string, unknown> | undefined,
       });
@@ -411,6 +415,9 @@ export const generationTools: Record<string, ToolHandler> = {
             : {}),
           ...(result.metadata?.taskTagMismatch
             ? { taskTagMismatch: result.metadata.taskTagMismatch }
+            : {}),
+          ...(result.metadata?.downscaledSources
+            ? { downscaledSources: result.metadata.downscaledSources }
             : {}),
         },
       };
