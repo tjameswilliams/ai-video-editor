@@ -14,6 +14,37 @@ let abortController: AbortController | null = null;
 let runStreamAbort: AbortController | null = null;
 let focusedRunId: string | null = null;
 
+// During a run, successful tool calls trigger timeline/asset refetches. An
+// agent chaining many clip ops would otherwise refetch (and re-render) the
+// whole timeline after every single call, so reloads are coalesced into one
+// trailing fetch per burst.
+const RELOAD_DEBOUNCE_MS = 400;
+let tracksReloadTimer: ReturnType<typeof setTimeout> | null = null;
+let assetsReloadTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleTracksReload() {
+  if (tracksReloadTimer != null) return;
+  tracksReloadTimer = setTimeout(() => {
+    tracksReloadTimer = null;
+    void useStore.getState().loadTracks();
+  }, RELOAD_DEBOUNCE_MS);
+}
+
+function scheduleAssetsReload() {
+  if (assetsReloadTimer != null) return;
+  assetsReloadTimer = setTimeout(() => {
+    assetsReloadTimer = null;
+    void useStore.getState().loadAssets();
+  }, RELOAD_DEBOUNCE_MS);
+}
+
+function cancelScheduledReloads(): { tracksPending: boolean; assetsPending: boolean } {
+  const pending = { tracksPending: tracksReloadTimer != null, assetsPending: assetsReloadTimer != null };
+  if (tracksReloadTimer != null) { clearTimeout(tracksReloadTimer); tracksReloadTimer = null; }
+  if (assetsReloadTimer != null) { clearTimeout(assetsReloadTimer); assetsReloadTimer = null; }
+  return pending;
+}
+
 type SaveTarget = "project" | "styleguide" | "component" | null;
 
 interface StreamCtx {
@@ -33,7 +64,7 @@ interface StreamCtx {
  */
 function makeEventHandler(ctx: StreamCtx) {
   const { getState, setState } = useStore;
-  const { saveTarget, editingHash, styleguideId, pid } = ctx;
+  const { saveTarget, editingHash, styleguideId } = ctx;
   const isProject = saveTarget === "project";
 
   let assistantContent = "";
@@ -97,6 +128,35 @@ function makeEventHandler(ctx: StreamCtx) {
     return { messages: [...state.messages, { id: assistantMsgId, role: "assistant" as const, ...data, timestamp: new Date().toISOString() }] };
   });
 
+  // Streamed tokens arrive far faster than the transcript can re-render, and
+  // every store flush re-renders the streaming message (including a markdown
+  // re-parse of its live segment). Coalesce token flushes to one per FLUSH_MS
+  // window; structural events (tool chips, sub-agent cards, done/error) flush
+  // immediately via flushNow so their ordering stays exact.
+  const FLUSH_MS = 80;
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastFlushAt = 0;
+  const cancelScheduledFlush = () => {
+    if (flushTimer == null) return false;
+    clearTimeout(flushTimer);
+    flushTimer = null;
+    return true;
+  };
+  const scheduleFlush = () => {
+    if (flushTimer != null) return;
+    const delay = Math.max(0, FLUSH_MS - (Date.now() - lastFlushAt));
+    flushTimer = setTimeout(() => {
+      flushTimer = null;
+      lastFlushAt = Date.now();
+      flushMessage();
+    }, delay);
+  };
+  const flushNow = () => {
+    cancelScheduledFlush();
+    lastFlushAt = Date.now();
+    flushMessage();
+  };
+
   // Immutably replace a live sub-agent segment via an updater (so React sees a
   // new object). No-op if the card doesn't exist (e.g. a stray late event).
   const updateSubagent = (delegateId: string, updater: (a: SubAgentActivity) => SubAgentActivity) => {
@@ -119,7 +179,7 @@ function makeEventHandler(ctx: StreamCtx) {
     });
   };
 
-  return async (parsed: Record<string, unknown>) => {
+  const onEvent = async (parsed: Record<string, unknown>) => {
     if (parsed.type === "assistant_msg_id") {
       assistantMsgId = parsed.id as string;
     }
@@ -136,8 +196,13 @@ function makeEventHandler(ctx: StreamCtx) {
         if (priorEmpty) {
           // Nothing streamed yet: drop the empty in-flight bubble (the server
           // deleted its placeholder row too).
+          cancelScheduledFlush();
           const priorId = assistantMsgId;
           setState((state) => ({ messages: state.messages.filter((m) => m.id !== priorId) }));
+        } else {
+          // Push any coalesced tail of the previous assistant turn before the
+          // accumulators reset for the new one.
+          flushNow();
         }
         assistantContent = "";
         assistantThinking = "";
@@ -164,16 +229,7 @@ function makeEventHandler(ctx: StreamCtx) {
         segments.push({ type: "thinking", content: (parsed.content || parsed.text || "") as string });
         currentSegmentType = "thinking";
       }
-      setState((state) => {
-        const existing = state.messages.find((m) => m.id === assistantMsgId);
-        const msgData = { thinking: assistantThinking, segments: [...segments] };
-        if (existing) {
-          return { messages: state.messages.map((m) => m.id === assistantMsgId ? { ...m, ...msgData } : m) };
-        }
-        return {
-          messages: [...state.messages, { id: assistantMsgId, role: "assistant" as const, content: "", ...msgData, timestamp: new Date().toISOString() }],
-        };
-      });
+      scheduleFlush();
     }
 
     if (parsed.type === "content") {
@@ -184,16 +240,7 @@ function makeEventHandler(ctx: StreamCtx) {
         segments.push({ type: "text", content: (parsed.content || parsed.text || "") as string });
         currentSegmentType = "text";
       }
-      setState((state) => {
-        const existing = state.messages.find((m) => m.id === assistantMsgId);
-        const msgData = { content: assistantContent, thinking: assistantThinking || undefined, segments: [...segments] };
-        if (existing) {
-          return { messages: state.messages.map((m) => m.id === assistantMsgId ? { ...m, ...msgData } : m) };
-        }
-        return {
-          messages: [...state.messages, { id: assistantMsgId, role: "assistant" as const, ...msgData, timestamp: new Date().toISOString() }],
-        };
-      });
+      scheduleFlush();
     }
 
     // A tool execution just started - render a live pending chip so long tools
@@ -205,7 +252,7 @@ function makeEventHandler(ctx: StreamCtx) {
         segments.push({ type: "tool_call", toolCall: tc });
         pendingToolIndex[id] = segments.length - 1;
         currentSegmentType = null;
-        flushMessage();
+        flushNow();
       }
       return;
     }
@@ -260,7 +307,8 @@ function makeEventHandler(ctx: StreamCtx) {
           ? { ...a, status: parsed.status === "error" ? "rejected" : parsed.status === "cancelled" ? "cancelled" : "executed" }
           : a);
       }
-      flushMessage();
+      if (kind === "content" || kind === "thinking") scheduleFlush();
+      else flushNow();
       return;
     }
 
@@ -286,7 +334,7 @@ function makeEventHandler(ctx: StreamCtx) {
           status: a.status === "cancelled" ? "cancelled" : tc.success ? "executed" : "rejected",
           summary: summary ?? a.summary,
         }));
-        flushMessage();
+        flushNow();
       } else {
         toolCalls.push(toolCall);
         const pendingIdx = pendingToolIndex[delegateId];
@@ -298,11 +346,7 @@ function makeEventHandler(ctx: StreamCtx) {
           segments.push({ type: "tool_call", toolCall });
           currentSegmentType = null;
         }
-        setState((state) => ({
-          messages: state.messages.map((m) =>
-            m.id === assistantMsgId ? { ...m, toolCalls: [...toolCalls], segments: [...segments] } : m
-          ),
-        }));
+        flushNow();
       }
 
       if (tc.success) {
@@ -336,10 +380,10 @@ function makeEventHandler(ctx: StreamCtx) {
             await getState().loadStyleguide(styleguideId);
           }
         } else {
-          await getState().loadTracks();
+          scheduleTracksReload();
           const genTools = ["generate_video", "generate_image", "generate_tts", "generate_audio", "extract_last_frame", "run_fflf_workflow", "slice_video_tail", "delegate_generation"];
           if (genTools.includes(tc.name as string)) {
-            getState().loadAssets();
+            scheduleAssetsReload();
           }
           // Workspace-organization tools change the projects/folders panes,
           // which live outside the timeline that loadTracks() refreshes.
@@ -376,7 +420,9 @@ function makeEventHandler(ctx: StreamCtx) {
 
     if (parsed.type === "context_summarized") {
       // The server already collapsed persisted history (summary + latest user
-      // turn) for project runs, so just mirror that in memory.
+      // turn) for project runs, so just mirror that in memory. A pending
+      // coalesced flush would re-add the pre-summary assistant bubble.
+      cancelScheduledFlush();
       const summary = parsed.summary as string;
       const summaryMsg: ChatMessage = { id: nanoid(), role: "system", content: summary, timestamp: new Date().toISOString() };
       const currentMessages = getState().messages;
@@ -385,7 +431,8 @@ function makeEventHandler(ctx: StreamCtx) {
     }
 
     if (parsed.type === "done") {
-      if (sweepPending()) flushMessage();
+      const hadPendingFlush = cancelScheduledFlush();
+      if (sweepPending() || hadPendingFlush) flushMessage();
       setState((state) => {
         const existing = state.messages.find((m) => m.id === assistantMsgId);
         if (!existing && (assistantContent || assistantThinking || toolCalls.length > 0)) {
@@ -424,7 +471,11 @@ function makeEventHandler(ctx: StreamCtx) {
       }
 
       if (toolCalls.length > 0 && saveTarget === "project") {
+        // Collapse any debounced mid-run reloads into one final authoritative
+        // fetch now that the run is over.
+        const { assetsPending } = cancelScheduledReloads();
         await getState().loadTracks();
+        if (assetsPending) getState().loadAssets();
       }
 
       if (needsRegistryReload) {
@@ -433,13 +484,19 @@ function makeEventHandler(ctx: StreamCtx) {
     }
 
     if (parsed.type === "error") {
-      if (sweepPending()) flushMessage();
+      const hadPendingFlush = cancelScheduledFlush();
+      if (sweepPending() || hadPendingFlush) flushMessage();
       console.error("[chat] Server error:", parsed.error || parsed.message);
       setState({
         messages: [...getState().messages, { id: nanoid(), role: "assistant", content: `Error: ${parsed.error || parsed.message}`, timestamp: new Date().toISOString() }],
       });
     }
   };
+
+  // dispose: the stream is over (completed, errored, or detached). Drop any
+  // still-scheduled coalesced flush so it can't fire into whatever chat the
+  // user has focused since; a normal `done` already flushed everything.
+  return { onEvent, dispose: () => { cancelScheduledFlush(); } };
 }
 
 /** Subscribe to a detached project run's SSE stream and apply its events. */
@@ -451,8 +508,12 @@ async function streamProjectRun(runId: string, cursor: number, pid: string, assi
     return;
   }
   if (!res.ok || !res.body) throw new Error(`Run stream error: ${res.statusText}`);
-  const onEvent = makeEventHandler({ saveTarget: "project", editingHash: null, styleguideId: null, pid, assistantMsgId });
-  await parseSSEStream(res.body.getReader(), { onEvent });
+  const handler = makeEventHandler({ saveTarget: "project", editingHash: null, styleguideId: null, pid, assistantMsgId });
+  try {
+    await parseSSEStream(res.body.getReader(), { onEvent: handler.onEvent });
+  } finally {
+    handler.dispose();
+  }
 }
 
 /**
@@ -607,8 +668,12 @@ export async function sendChatMessage(content: string, attachments?: ChatAttachm
 
     if (!res.ok) throw new Error(`Chat error: ${res.statusText}`);
 
-    const onEvent = makeEventHandler({ saveTarget, editingHash, styleguideId, pid, assistantMsgId: nanoid() });
-    await parseSSEStream(res.body!.getReader(), { onEvent });
+    const handler = makeEventHandler({ saveTarget, editingHash, styleguideId, pid, assistantMsgId: nanoid() });
+    try {
+      await parseSSEStream(res.body!.getReader(), { onEvent: handler.onEvent });
+    } finally {
+      handler.dispose();
+    }
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") {
       // User stopped

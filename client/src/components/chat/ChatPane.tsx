@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, memo } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useStore } from "../../store";
@@ -38,7 +38,12 @@ const mdComponents = {
   ),
 };
 
-function ThinkingSegment({ content, isActive, defaultOpen }: { content: string; isActive: boolean; defaultOpen: boolean }) {
+// The chat components below are memoized because the whole pane re-renders on
+// every streamed flush: without memo, each flush re-runs react-markdown over
+// every message in the transcript, which pegs the renderer during agent runs.
+// The stream handler keeps untouched message/segment objects reference-stable,
+// so memo confines re-renders to the segment actually receiving tokens.
+const ThinkingSegment = memo(function ThinkingSegment({ content, isActive, defaultOpen }: { content: string; isActive: boolean; defaultOpen: boolean }) {
   const [manualToggle, setManualToggle] = useState<boolean | null>(null);
   const expanded = manualToggle !== null ? manualToggle : (isActive || defaultOpen);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -96,7 +101,7 @@ function ThinkingSegment({ content, isActive, defaultOpen }: { content: string; 
       )}
     </div>
   );
-}
+});
 
 /**
  * A generation that failed on the workflow's inputs rather than on the request.
@@ -110,7 +115,7 @@ function extractMappingFailure(toolCall: ToolCall): { workflowId: string; workfl
   return needs?.workflowId ? { workflowId: needs.workflowId, workflowName: needs.workflowName } : null;
 }
 
-function ToolCallSegment({ toolCall }: { toolCall: ToolCall }) {
+const ToolCallSegment = memo(function ToolCallSegment({ toolCall }: { toolCall: ToolCall }) {
   const customRef = extractCustomComponentRef(toolCall);
   const mappingFailure = extractMappingFailure(toolCall);
   const status: "executed" | "rejected" | "pending" | "cancelled" =
@@ -163,7 +168,7 @@ function ToolCallSegment({ toolCall }: { toolCall: ToolCall }) {
       )}
     </div>
   );
-}
+});
 
 /**
  * Inline, collapsible card for a delegated sub-agent's live transcript. Streams
@@ -171,7 +176,7 @@ function ToolCallSegment({ toolCall }: { toolCall: ToolCall }) {
  * to a one-line summary when done. Reuses the same segment renderers as the main
  * message, one level down.
  */
-function SubAgentSegment({ activity }: { activity: SubAgentActivity }) {
+const SubAgentSegment = memo(function SubAgentSegment({ activity }: { activity: SubAgentActivity }) {
   const running = activity.status === "running";
   const [manualToggle, setManualToggle] = useState<boolean | null>(null);
   const [confirmingStop, setConfirmingStop] = useState(false);
@@ -271,7 +276,7 @@ function SubAgentSegment({ activity }: { activity: SubAgentActivity }) {
       )}
     </div>
   );
-}
+});
 
 function extractCustomComponentRef(
   toolCall: ToolCall,
@@ -312,7 +317,7 @@ function parseThinkTags(text: string): Array<{ type: "thinking" | "text"; conten
   return result;
 }
 
-function TextSegment({ content }: { content: string }) {
+const TextSegment = memo(function TextSegment({ content }: { content: string }) {
   if (!content) return null;
   return (
     <div className="my-0.5">
@@ -321,9 +326,9 @@ function TextSegment({ content }: { content: string }) {
       </Markdown>
     </div>
   );
-}
+});
 
-function MixedContent({ content }: { content: string }) {
+const MixedContent = memo(function MixedContent({ content }: { content: string }) {
   if (content.includes("<think>")) {
     const parts = parseThinkTags(content);
     return (
@@ -339,9 +344,9 @@ function MixedContent({ content }: { content: string }) {
     );
   }
   return <TextSegment content={content} />;
-}
+});
 
-function AssistantMessage({ msg, isLast, isStreaming: streaming }: { msg: ChatMessage; isLast: boolean; isStreaming: boolean }) {
+const AssistantMessage = memo(function AssistantMessage({ msg, isLast, isStreaming: streaming }: { msg: ChatMessage; isLast: boolean; isStreaming: boolean }) {
   const segments = msg.segments;
   const isActiveMsg = isLast && streaming;
 
@@ -384,7 +389,56 @@ function AssistantMessage({ msg, isLast, isStreaming: streaming }: { msg: ChatMe
       )}
     </div>
   );
-}
+});
+
+const summaryMdComponents = {
+  p: ({ children }: { children?: React.ReactNode }) => <p className="mb-1 last:mb-0">{children}</p>,
+  ul: ({ children }: { children?: React.ReactNode }) => <ul className="list-disc ml-4 mb-1">{children}</ul>,
+  li: ({ children }: { children?: React.ReactNode }) => <li className="mb-0.5">{children}</li>,
+};
+
+const SystemMessage = memo(function SystemMessage({ msg }: { msg: ChatMessage }) {
+  return (
+    <div className="max-w-[90%] rounded-lg px-3 py-2 text-[10px] bg-amber-900/30 border border-amber-800/50 text-amber-200">
+      <div className="font-semibold mb-1 text-amber-300">Conversation summarized</div>
+      <Markdown remarkPlugins={[remarkGfm]} components={summaryMdComponents as never}>
+        {msg.content}
+      </Markdown>
+    </div>
+  );
+});
+
+const UserMessage = memo(function UserMessage({ msg }: { msg: ChatMessage }) {
+  return (
+    <div
+      className="max-w-[85%] px-3 py-2 text-xs text-blue-100 border border-blue-500/20 bg-gradient-to-b from-blue-500/[0.18] to-blue-600/[0.22]"
+      style={{ borderRadius: "12px 12px 3px 12px" }}
+    >
+      {msg.attachments && msg.attachments.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 mb-1.5">
+          {msg.attachments.map((att: ChatAttachment, i: number) =>
+            att.type.startsWith("image/") ? (
+              <img key={i} src={att.url} alt={att.name} className="max-w-[140px] max-h-[100px] rounded border border-blue-800/50 object-cover" />
+            ) : (
+              <div key={i} className="flex items-center gap-1 bg-blue-900/40 border border-blue-800/40 rounded px-1.5 py-0.5">
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-blue-300 shrink-0">
+                  <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" />
+                  <polyline points="14 2 14 8 20 8" />
+                </svg>
+                <span className="text-[10px] text-blue-300 max-w-[80px] truncate">{att.name}</span>
+              </div>
+            )
+          )}
+        </div>
+      )}
+      {msg.content && msg.content !== "(attached files)" && (
+        <Markdown remarkPlugins={[remarkGfm]} components={mdComponents as never}>
+          {msg.content}
+        </Markdown>
+      )}
+    </div>
+  );
+});
 
 /**
  * Compact context-usage strip: progress bar + manual "Summarize" button.
@@ -709,46 +763,11 @@ export function ChatPane() {
             }`}
           >
             {msg.role === "system" ? (
-              <div className="max-w-[90%] rounded-lg px-3 py-2 text-[10px] bg-amber-900/30 border border-amber-800/50 text-amber-200">
-                <div className="font-semibold mb-1 text-amber-300">Conversation summarized</div>
-                <Markdown remarkPlugins={[remarkGfm]} components={{
-                  p: ({ children }: { children?: React.ReactNode }) => <p className="mb-1 last:mb-0">{children}</p>,
-                  ul: ({ children }: { children?: React.ReactNode }) => <ul className="list-disc ml-4 mb-1">{children}</ul>,
-                  li: ({ children }: { children?: React.ReactNode }) => <li className="mb-0.5">{children}</li>,
-                } as never}>
-                  {msg.content}
-                </Markdown>
-              </div>
+              <SystemMessage msg={msg} />
             ) : msg.role === "assistant" ? (
               <AssistantMessage msg={msg} isLast={msgIndex === messages.length - 1} isStreaming={isStreaming} />
             ) : (
-              <div
-                className="max-w-[85%] px-3 py-2 text-xs text-blue-100 border border-blue-500/20 bg-gradient-to-b from-blue-500/[0.18] to-blue-600/[0.22]"
-                style={{ borderRadius: "12px 12px 3px 12px" }}
-              >
-                {msg.attachments && msg.attachments.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 mb-1.5">
-                    {msg.attachments.map((att: ChatAttachment, i: number) =>
-                      att.type.startsWith("image/") ? (
-                        <img key={i} src={att.url} alt={att.name} className="max-w-[140px] max-h-[100px] rounded border border-blue-800/50 object-cover" />
-                      ) : (
-                        <div key={i} className="flex items-center gap-1 bg-blue-900/40 border border-blue-800/40 rounded px-1.5 py-0.5">
-                          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-blue-300 shrink-0">
-                            <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" />
-                            <polyline points="14 2 14 8 20 8" />
-                          </svg>
-                          <span className="text-[10px] text-blue-300 max-w-[80px] truncate">{att.name}</span>
-                        </div>
-                      )
-                    )}
-                  </div>
-                )}
-                {msg.content && msg.content !== "(attached files)" && (
-                  <Markdown remarkPlugins={[remarkGfm]} components={mdComponents as never}>
-                    {msg.content}
-                  </Markdown>
-                )}
-              </div>
+              <UserMessage msg={msg} />
             )}
           </div>
         ))}
