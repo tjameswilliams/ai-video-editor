@@ -79,6 +79,30 @@ export async function describeFrame(
   return { description: description || "No description available", tags };
 }
 
+/**
+ * Describe an in-memory image (a data: URL, e.g. one a tool surfaced via
+ * view_image) using the configured vision model. Used as the fallback when the
+ * main chat model rejects image content: there is no file on disk to hand to
+ * describeImage, but the vision endpoint accepts the data URL directly.
+ */
+export async function describeImageDataUrl(dataUrl: string, label: string): Promise<string> {
+  const visionConfig = await getVisionConfig();
+  const result = await chatCompletion([
+    {
+      role: "system",
+      content: "Describe this image concisely in 2-3 sentences. Focus on: subject, setting, colors, composition, notable details. Be specific and factual.",
+    },
+    {
+      role: "user",
+      content: [
+        { type: "image_url", image_url: { url: dataUrl } },
+        { type: "text", text: `Describe this image ("${label}").` },
+      ],
+    },
+  ], undefined, visionConfig);
+  return result?.choices?.[0]?.message?.content || "";
+}
+
 export interface LocatedBBox {
   /** Center x as a percentage of frame width (0-100). */
   x: number;

@@ -1,7 +1,7 @@
 import { resolve } from "path";
 import { readFileSync, existsSync } from "fs";
 import { getUploadsDir } from "../lib/config";
-import { describeImageCached } from "../lib/vision";
+import { describeImageCached, describeImageDataUrl } from "../lib/vision";
 import { prepareImageForVision } from "../lib/imageForVision";
 import { estimateTokens } from "../lib/llm";
 import { db, schema } from "../db/client";
@@ -200,6 +200,16 @@ export async function stripImageContentWithVisionFallback(
           console.log(`[chat] Vision described "${imgName}": ${description.slice(0, 80)}...`);
         } catch (vErr) {
           console.warn(`[chat] Vision describe failed for "${imgName}":`, (vErr as Error).message);
+        }
+      } else if (dataUrl.startsWith("data:")) {
+        // No upload on disk to hand to the vision model - this image came from
+        // a tool (view_image) as an inline data URL. Describe it directly so a
+        // configured vision model still covers for the text-only chat model.
+        try {
+          description = await describeImageDataUrl(dataUrl, imgName);
+          console.log(`[chat] Vision described inline image "${imgName}": ${description.slice(0, 80)}...`);
+        } catch (vErr) {
+          console.warn(`[chat] Vision describe failed for inline image "${imgName}":`, (vErr as Error).message);
         }
       }
 

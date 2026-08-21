@@ -39,6 +39,7 @@ import {
   beginAssistantMessage,
 } from "./chatPersistence";
 import { runDelegateTool, isDelegateTool } from "./subAgent";
+import { describeImageDataUrl } from "./vision";
 import { runWithToolSignal, isCancellableTool } from "./toolCancellation";
 import type { AgentRun } from "./agentRuns";
 
@@ -377,15 +378,33 @@ export async function runProjectAgentLoop(run: AgentRun, ctx: ProjectLoopContext
         }
 
         // Attach any images a tool surfaced for direct inspection as a user
-        // message, so the (image-capable) model actually sees the pixels.
+        // message, so the (image-capable) model actually sees the pixels. When
+        // the chat model has already proven it rejects image content, skip the
+        // doomed request and route each image through the vision model instead.
         if (pendingImages.length > 0 && !sse.isClosed()) {
-          conversation.push({
-            role: "user",
-            content: [
-              { type: "text", text: `Image(s) loaded via view_image: ${pendingImages.map((p) => p.label).join("; ")}` },
-              ...pendingImages.map((p) => ({ type: "image_url", image_url: { url: p.dataUrl } })),
-            ],
-          });
+          if (isModelVisionUnsupported(activeModel)) {
+            const described = await Promise.all(pendingImages.map(async (p) => {
+              try {
+                const d = await describeImageDataUrl(p.dataUrl, p.label);
+                if (d) return `[Visual description of "${p.label}" (vision-model analysis of the actual image - treat this as seeing it): ${d}]`;
+              } catch (vErr) {
+                console.warn(`[chat] Vision describe failed for "${p.label}":`, (vErr as Error).message);
+              }
+              return `[Image "${p.label}" could not be analyzed - the current model has no vision support and no separate vision model is configured. Configure a vision model in Settings to let the assistant see images.]`;
+            }));
+            conversation.push({
+              role: "user",
+              content: `Image(s) loaded via view_image: ${pendingImages.map((p) => p.label).join("; ")}\n${described.join("\n")}`,
+            });
+          } else {
+            conversation.push({
+              role: "user",
+              content: [
+                { type: "text", text: `Image(s) loaded via view_image: ${pendingImages.map((p) => p.label).join("; ")}` },
+                ...pendingImages.map((p) => ({ type: "image_url", image_url: { url: p.dataUrl } })),
+              ],
+            });
+          }
         }
 
         if (consecutiveErrors >= 5) break;

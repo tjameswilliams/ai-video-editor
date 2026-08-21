@@ -59,11 +59,18 @@ export function isModelVisionUnsupported(model: string): boolean {
 
 /**
  * True when an LLM error indicates the model can't accept image/vision content
- * (as opposed to a transient/connectivity 400). DeepSeek and other text-only
- * OpenAI-compatible endpoints reject the `image_url` content variant by name.
+ * (as opposed to a transient/connectivity 400). Text-only OpenAI-compatible
+ * endpoints phrase this differently: some reject the `image_url` content
+ * variant by name, DeepSeek v4 says "This model does not support image", and
+ * others use "image input is not supported" style wording.
  */
 export function isImageRejectionError(message: string): boolean {
-  return /image_url/i.test(message) || /unknown variant\s+`?image/i.test(message);
+  return (
+    /image_url/i.test(message) ||
+    /unknown variant\s+`?image/i.test(message) ||
+    /does not support (image|vision)/i.test(message) ||
+    /(image|vision)s?\s+(input\s+|content\s+)?(is|are)?\s*not\s+supported/i.test(message)
+  );
 }
 
 export async function getLLMConfig(): Promise<LLMConfig> {
