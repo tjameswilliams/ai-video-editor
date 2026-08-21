@@ -34,3 +34,27 @@ export function isValidResolution(value: string): boolean {
   const h = parseInt(m[2], 10);
   return w >= 16 && h >= 16 && w <= 7680 && h <= 4320;
 }
+
+/**
+ * The box a video should fit within for a given target, orientation-aware:
+ * a portrait source fits the target's dimensions swapped, so a 1080x1920
+ * phone clip aimed at 1920x1080 compares against 1080x1920 rather than being
+ * treated as oversized. Mirrors downscaleBoxFor in server/lib.
+ */
+export function fitBoxFor(
+  video: { width: number; height: number },
+  target: { width: number; height: number },
+): { width: number; height: number } {
+  const lo = Math.min(target.width, target.height);
+  const hi = Math.max(target.width, target.height);
+  return video.width >= video.height ? { width: hi, height: lo } : { width: lo, height: hi };
+}
+
+/** True when the video doesn't fit its orientation-aware target box. */
+export function exceedsResolution(
+  video: { width: number; height: number },
+  target: { width: number; height: number },
+): boolean {
+  const box = fitBoxFor(video, target);
+  return video.width > box.width || video.height > box.height;
+}

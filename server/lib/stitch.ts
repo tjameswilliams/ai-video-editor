@@ -40,17 +40,21 @@ function sameCanvas(a: ClipRow, b: ClipRow): boolean {
 }
 
 /** Lossless-mergeable = same file, contiguous source trims, 1x, matching
- *  canvas, no chroma key (i.e. pieces of one clip that were split apart). */
+ *  canvas and orientation, no chroma key, no reverse (i.e. pieces of one
+ *  clip that were split apart). Reversing each piece individually is not the
+ *  same as reversing the merged span, so reversed pieces never merge. */
 function canMerge(clips: ClipRow[]): boolean {
   for (let i = 0; i < clips.length; i++) {
     const c = clips[i];
     if ((c.speed || 1) !== 1 || (c.speedRampIn || 0) !== 0 || (c.speedRampOut || 0) !== 0) return false;
     if (c.chromaKeyEnabled) return false;
+    if (c.reverse) return false;
     if (i > 0) {
       const p = clips[i - 1];
       if (c.filePath !== p.filePath) return false;
       if (Math.abs((c.trimStart ?? 0) - (p.trimEnd ?? p.duration ?? 0)) > EPS) return false;
       if (!sameCanvas(c, p)) return false;
+      if ((c.flipH || 0) !== (p.flipH || 0) || (c.flipV || 0) !== (p.flipV || 0) || (c.rotation || 0) !== (p.rotation || 0)) return false;
     }
   }
   return true;

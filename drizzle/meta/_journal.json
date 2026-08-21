@@ -253,6 +253,13 @@
       "when": 1784491821398,
       "tag": "0035_workflow_input_map",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1787184000000,
+      "tag": "0036_clip_transforms",
+      "breakpoints": true
     }
   ]
 }

@@ -135,6 +135,16 @@ export const api = {
   extractAudio: (clipId: string) =>
     request<{ success: boolean; result: unknown }>(`/clips/${clipId}/extract-audio`, { method: "POST" }),
 
+  // Downsample source files in place to fit a target resolution
+  downsampleTrack: (trackId: string, width: number, height: number) =>
+    request<{ files: number; clips: number; skipped: number }>(`/tracks/${trackId}/downsample`, {
+      method: "POST", body: JSON.stringify({ width, height }),
+    }),
+  downsampleClip: (clipId: string, width: number, height: number) =>
+    request<{ files: number; clips: number; skipped: number }>(`/clips/${clipId}/downsample`, {
+      method: "POST", body: JSON.stringify({ width, height }),
+    }),
+
   freezeFrame: (clipId: string, time: number, duration?: number) =>
     request<{ success: boolean; result: unknown }>(`/clips/${clipId}/freeze-frame`, {
       method: "POST", body: JSON.stringify({ time, duration: duration || 3 }),

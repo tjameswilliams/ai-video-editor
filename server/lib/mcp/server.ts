@@ -162,7 +162,7 @@ const toolSchemas: Record<string, { description: string; inputSchema: Record<str
   },
   set_clip_canvas_transform: {
     description:
-      "Position/size a video clip within the output frame (picture-in-picture, split-screen, quadrants). x/y are the clip CENTER as % of output (0-100); width/height are size as % of output. Higher tracks render on top. Only affects the rendered frame, not the timeline position.",
+      "Position/size a video clip within the output frame (picture-in-picture, split-screen, quadrants), fix its orientation, or reverse it. x/y are the clip CENTER as % of output (0-100); width/height are size as % of output. Higher tracks render on top. flip_h/flip_v/rotation fix mirrored or rotated imports; reverse plays video backwards with audio staying forward. Only affects the rendered frame, not the timeline position.",
     inputSchema: {
       type: "object",
       properties: {
@@ -171,6 +171,10 @@ const toolSchemas: Record<string, { description: string; inputSchema: Record<str
         y: { type: "number", description: "Center y, % of output height (0-100)" },
         width: { type: "number", description: "Width, % of output (100 = full)" },
         height: { type: "number", description: "Height, % of output (100 = full)" },
+        flip_h: { type: "boolean", description: "Mirror horizontally" },
+        flip_v: { type: "boolean", description: "Flip vertically" },
+        rotation: { type: "number", enum: [0, 90, 180, 270], description: "Clockwise degrees" },
+        reverse: { type: "boolean", description: "Play video backwards; audio stays forward" },
         ...projectIdProp,
       },
       required: ["clip_id"],

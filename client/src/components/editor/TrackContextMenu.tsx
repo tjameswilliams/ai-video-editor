@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useStore } from "../../store";
 import { useMenuPosition } from "../../lib/useMenuPosition";
 import { BACKDROP_PRESETS } from "infographics/backdrop";
+import { parseResolution, exceedsResolution } from "../../lib/projectPresets";
 import type { Track } from "../../types";
 
 /**
@@ -30,6 +31,8 @@ export function TrackContextMenu({
   const updateTrack = useStore((s) => s.updateTrack);
   const updateClip = useStore((s) => s.updateClip);
   const project = useStore((s) => s.project);
+  const downsampleTrack = useStore((s) => s.downsampleTrack);
+  const isDownsampling = useStore((s) => s.downsamplingTrackIds.includes(track.id));
   const { ref, style } = useMenuPosition<HTMLDivElement>(x, y);
   const [showBackdrop, setShowBackdrop] = useState(false);
 
@@ -64,6 +67,22 @@ export function TrackContextMenu({
     (c) => c.type === "video" && c.width && c.height
   );
   const canCrop = track.type === "video" && croppableClips.length > 0;
+
+  // Clips whose source file is larger than the project's target resolution
+  // (orientation-aware: portrait clips compare against the swapped box).
+  // Downsampling re-encodes those files in place so heavy 4K/phone footage
+  // can be shrunk once, up front, before VL analysis or editing.
+  const projectRes = parseResolution(project?.resolution);
+  const oversizedClips = croppableClips.filter((c) =>
+    exceedsResolution({ width: c.width as number, height: c.height as number }, projectRes)
+  );
+  const canDownsample = track.type === "video" && oversizedClips.length > 0;
+
+  const runDownsampleTrack = () => {
+    downsampleTrack(track.id, projectRes.width, projectRes.height)
+      .catch((e) => console.error("[downsample] track failed", e));
+    onClose();
+  };
 
   // "Crop to fill (center)" - scale each clip's source so it COVERS the project
   // frame, centered, letting the overflow clip at the frame edges. This reuses
@@ -219,6 +238,26 @@ export function TrackContextMenu({
           <Divider />
           <MenuItem label="Crop to fill frame (center)" onClick={cropToFill} />
           <MenuItem label="Reset crop & position" onClick={resetCrop} />
+        </>
+      )}
+
+      {canDownsample && (
+        <>
+          <Divider />
+          <MenuItem
+            label={
+              isDownsampling
+                ? "Downsampling..."
+                : `Downsample track to ${projectRes.width}x${projectRes.height}`
+            }
+            trailing={
+              <span className="text-zinc-500">
+                {oversizedClips.length} clip{oversizedClips.length === 1 ? "" : "s"}
+              </span>
+            }
+            onClick={isDownsampling ? () => {} : runDownsampleTrack}
+            className={isDownsampling ? "opacity-50 cursor-default" : ""}
+          />
         </>
       )}
 

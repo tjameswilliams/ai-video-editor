@@ -11,6 +11,7 @@ import { writeFile, rm } from "fs/promises";
 import { planReactionClips, type MediaInfo, type ClipSpec } from "../lib/reactionPlacement";
 import type { ReactionSession } from "../lib/reactionTypes";
 import { stitchClips } from "../lib/stitch";
+import { downsampleClips } from "../lib/downsample";
 
 const app = new Hono();
 
@@ -267,6 +268,39 @@ app.post("/projects/:projectId/clips/stitch", async (c) => {
   const clipIds = Array.isArray(body.clipIds) ? (body.clipIds as string[]) : [];
   const result = await stitchClips(projectId, clipIds);
   if (!result.success) return c.json({ error: result.error }, 400);
+  return c.json(result.result);
+});
+
+function parseTargetResolution(body: Record<string, unknown>): { width: number; height: number } | null {
+  const width = Math.round(Number(body.width));
+  const height = Math.round(Number(body.height));
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 16 || height < 16) return null;
+  return { width, height };
+}
+
+// Downsample every oversized video clip source on a track to fit the target
+// resolution (re-encodes the files in place; aspect preserved, never upscales).
+app.post("/tracks/:id/downsample", async (c) => {
+  const id = c.req.param("id");
+  const body = await c.req.json().catch(() => ({}));
+  const target = parseTargetResolution(body);
+  if (!target) return c.json({ error: "width and height (min 16) are required" }, 400);
+  const clips = await db.select().from(schema.clips).where(eq(schema.clips.trackId, id));
+  const result = await downsampleClips(clips, target);
+  if (!result.success) return c.json({ error: result.error }, 500);
+  return c.json(result.result);
+});
+
+// Downsample a single clip's source file to fit the target resolution.
+app.post("/clips/:clipId/downsample", async (c) => {
+  const clipId = c.req.param("clipId");
+  const body = await c.req.json().catch(() => ({}));
+  const target = parseTargetResolution(body);
+  if (!target) return c.json({ error: "width and height (min 16) are required" }, 400);
+  const [clip] = await db.select().from(schema.clips).where(eq(schema.clips.id, clipId));
+  if (!clip) return c.json({ error: "Clip not found" }, 404);
+  const result = await downsampleClips([clip], target);
+  if (!result.success) return c.json({ error: result.error }, 500);
   return c.json(result.result);
 });
 

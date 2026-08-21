@@ -25,6 +25,10 @@ export interface TrackSlice {
   transcriptions: Record<string, Transcription[]>;
   transcribingTrackIds: string[];
   transcribeTrack: (trackId: string) => Promise<void>;
+  downsamplingTrackIds: string[];
+  downsamplingClipIds: string[];
+  downsampleTrack: (trackId: string, width: number, height: number) => Promise<void>;
+  downsampleClip: (clipId: string, width: number, height: number) => Promise<void>;
   loadTranscriptions: (trackId: string) => Promise<void>;
   createTransition: (clipAId: string, clipBId: string, type?: string, duration?: number) => Promise<void>;
   updateTransition: (id: string, data: Record<string, unknown>) => Promise<void>;
@@ -192,6 +196,28 @@ export const createTrackSlice: StateCreator<AppState, [], [], TrackSlice> = (set
   loadTranscriptions: async (trackId: string) => {
     const transcriptions = await api.listTranscriptions(trackId);
     set((s) => ({ transcriptions: { ...s.transcriptions, [trackId]: transcriptions } }));
+  },
+  downsamplingTrackIds: [],
+  downsamplingClipIds: [],
+  // Re-encode oversized source files in place. Errors are rethrown so the
+  // caller can surface them inline; the busy flag always clears.
+  downsampleTrack: async (trackId: string, width: number, height: number) => {
+    set((s) => ({ downsamplingTrackIds: [...s.downsamplingTrackIds, trackId] }));
+    try {
+      await api.downsampleTrack(trackId, width, height);
+      await get().loadTracks();
+    } finally {
+      set((s) => ({ downsamplingTrackIds: s.downsamplingTrackIds.filter((id) => id !== trackId) }));
+    }
+  },
+  downsampleClip: async (clipId: string, width: number, height: number) => {
+    set((s) => ({ downsamplingClipIds: [...s.downsamplingClipIds, clipId] }));
+    try {
+      await api.downsampleClip(clipId, width, height);
+      await get().loadTracks();
+    } finally {
+      set((s) => ({ downsamplingClipIds: s.downsamplingClipIds.filter((id) => id !== clipId) }));
+    }
   },
   createTransition: async (clipAId: string, clipBId: string, type?: string, duration?: number) => {
     const project = get().project;

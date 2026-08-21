@@ -743,6 +743,11 @@ export interface VideoClipSpec {
   chromaKeyColor?: string;
   chromaKeySimilarity?: number;
   chromaKeyBlend?: number;
+  // Orientation fixes and reverse playback
+  flipH?: boolean;   // mirror horizontally
+  flipV?: boolean;   // flip vertically
+  rotation?: number; // clockwise degrees: 0 | 90 | 180 | 270
+  reverse?: boolean; // play video backwards (audio chain is untouched, so audio stays forward)
   // Canvas position & size (percentage-based, 0-100)
   canvasX?: number;     // center X, default 50
   canvasY?: number;     // center Y, default 50
@@ -917,6 +922,14 @@ function buildClipFilter(
 
   let vFilter = `[${inputIdx}:v]trim=start=${clip.trimStart}:end=${clip.trimEnd},setpts=PTS-STARTPTS`;
 
+  // Reverse the trimmed segment before any speed/fade work so those still act
+  // on output time. The audio chain is built separately and never reversed,
+  // which keeps the sound playing forward under reversed picture. Note
+  // ffmpeg's reverse filter buffers the whole trimmed segment in memory.
+  if (clip.reverse) {
+    vFilter += `,reverse,setpts=PTS-STARTPTS`;
+  }
+
   // Speed adjustment (with optional ramps)
   if (speed !== 1) {
     if (ri > 0 || ro > 0) {
@@ -925,6 +938,17 @@ function buildClipFilter(
       vFilter += `,setpts=PTS/${speed}`;
     }
   }
+
+  // Orientation fixes happen in source pixels, before scale/pad normalizes
+  // the aspect, so a 90/270 rotation lands letterboxed like any other source
+  // with a sideways aspect ratio. Flips apply before rotation, matching the
+  // CSS transform composition in the preview.
+  if (clip.flipH) vFilter += `,hflip`;
+  if (clip.flipV) vFilter += `,vflip`;
+  const rotation = (((clip.rotation || 0) % 360) + 360) % 360;
+  if (rotation === 90) vFilter += `,transpose=1`;
+  else if (rotation === 180) vFilter += `,hflip,vflip`;
+  else if (rotation === 270) vFilter += `,transpose=2`;
 
   // Chroma key: use yuva420p to preserve alpha, otherwise yuv420p
   const hasChromaKey = clip.chromaKeyEnabled;
@@ -1056,6 +1080,73 @@ function resolveBackdropFilterFragment(clip: VideoClipSpec): string {
 }
 
 /**
+ * Concat a track's processed clip streams left to right, padding positive
+ * gaps with blank frames and resolving overlaps the way the preview does:
+ * the earlier clip keeps playing through the overlap and the later clip
+ * enters mid-way, so the later clip's hidden head is trimmed off before the
+ * concat. Concatenating the full later clip instead (the old behavior, which
+ * silently ignored the negative gap) pushed its picture, and the whole rest
+ * of the track, late by the overlap while the audio mix stayed at true
+ * timeline offsets: the classic "overlapped clips drift out of sync after
+ * export" bug.
+ * Returns the concatenated stream's length on the output timeline.
+ */
+function buildGapAwareConcat(
+  clips: VideoClipSpec[],
+  videoOutputs: string[],
+  effectiveDurs: number[],
+  filterParts: string[],
+  labelPrefix: string,
+  outputLabel: string,
+  resolution: { width: number; height: number },
+  frameRate: number,
+  hasAlpha: boolean,
+): number {
+  const concatParts: string[] = [];
+  let concatPos = 0;
+  let gapIdx = 0;
+  const fmt = hasAlpha ? "yuva420p" : "yuv420p";
+  const gapColor = hasAlpha ? "black@0" : "black";
+  for (let i = 0; i < clips.length; i++) {
+    const gap = clips[i].offset - concatPos;
+    if (gap > 0.01) {
+      const gapLabel = `${labelPrefix}gap${gapIdx++}`;
+      filterParts.push(
+        `color=c=${gapColor}:s=${resolution.width}x${resolution.height}:r=${frameRate}:d=${gap.toFixed(4)},format=${fmt}[${gapLabel}]`
+      );
+      concatParts.push(`[${gapLabel}]`);
+      concatPos += gap;
+    }
+    let clipPart = videoOutputs[i];
+    let clipDur = effectiveDurs[i];
+    const overlap = concatPos - clips[i].offset;
+    if (overlap > 0.01) {
+      if (overlap >= clipDur - 0.01) {
+        // Entirely hidden behind the previous clip: contributes no picture
+        // (its audio still plays via amix). Consume the dangling label - an
+        // unconnected filter output is a hard FFmpeg error.
+        filterParts.push(`${clipPart}nullsink`);
+        continue;
+      }
+      const ovLabel = `${labelPrefix}ov${i}`;
+      filterParts.push(
+        `${clipPart}trim=start=${overlap.toFixed(4)},setpts=PTS-STARTPTS[${ovLabel}]`
+      );
+      clipPart = `[${ovLabel}]`;
+      clipDur -= overlap;
+    }
+    concatParts.push(clipPart);
+    concatPos += clipDur;
+  }
+  if (concatParts.length === 1) {
+    filterParts.push(`${concatParts[0]}copy[${outputLabel}]`);
+  } else {
+    filterParts.push(`${concatParts.join("")}concat=n=${concatParts.length}:v=1:a=0[${outputLabel}]`);
+  }
+  return concatPos;
+}
+
+/**
  * Build filters for a single track's clips: per-clip processing, then concat with gap padding.
  * Returns the concatenated track label and effective durations per clip.
  */
@@ -1102,27 +1193,11 @@ async function buildTrackFilters(
     }
     trackDuration = pipeline.totalDuration;
   } else if (videoOutputs.length > 1) {
-    // Concat with gap padding
-    const concatParts: string[] = [];
-    let concatPos = 0;
-    let gapIdx = 0;
-    const fmt = hasAlpha ? "yuva420p" : "yuv420p";
-    const gapColor = hasAlpha ? "black@0" : "black";
-    for (let i = 0; i < clips.length; i++) {
-      const gap = clips[i].offset - concatPos;
-      if (gap > 0.01) {
-        const gapLabel = `${trackPrefix}gap${gapIdx++}`;
-        filterParts.push(
-          `color=c=${gapColor}:s=${resolution.width}x${resolution.height}:r=${frameRate}:d=${gap.toFixed(4)},format=${fmt}[${gapLabel}]`
-        );
-        concatParts.push(`[${gapLabel}]`);
-        concatPos += gap;
-      }
-      concatParts.push(videoOutputs[i]);
-      concatPos += effectiveDurs[i];
-    }
-    filterParts.push(`${concatParts.join("")}concat=n=${concatParts.length}:v=1:a=0[${outputLabel}]`);
-    trackDuration = concatPos;
+    // Concat with gap padding and overlap trimming (see buildGapAwareConcat)
+    trackDuration = buildGapAwareConcat(
+      clips, videoOutputs, effectiveDurs, filterParts,
+      trackPrefix, outputLabel, resolution, frameRate, hasAlpha,
+    );
   } else if (videoOutputs.length === 1) {
     // A lone clip must still honor its offset - otherwise a sparse track with a
     // single clip (e.g. a reaction Source track covering one source span) renders
@@ -1190,7 +1265,8 @@ export async function composeTimeline(
   // For single video clip with no audio, overlays, or transitions - simple fast path
   const hasOverlays = (composition.overlays || []).length > 0;
   const hasTransitions = (composition.transitions || []).length > 0;
-  if (!isMultiTrack && videoClips.length === 1 && audioClips.length === 0 && !hasOverlays && !hasTransitions && !videoClips[0].chromaKeyEnabled) {
+  const hasClipTransform = !!(videoClips[0]?.flipH || videoClips[0]?.flipV || videoClips[0]?.rotation || videoClips[0]?.reverse);
+  if (!isMultiTrack && videoClips.length === 1 && audioClips.length === 0 && !hasOverlays && !hasTransitions && !videoClips[0].chromaKeyEnabled && !hasClipTransform) {
     const vc = videoClips[0];
     const simpleArgs = [
       "-i", vc.filePath,
@@ -1465,24 +1541,11 @@ export async function composeTimeline(
       }
       videoCompositedDuration = pipeline.totalDuration;
     } else if (videoOutputs.length > 1) {
-      const concatParts: string[] = [];
-      let concatPos = 0;
-      let gapIdx = 0;
-      for (let i = 0; i < videoClips.length; i++) {
-        const gap = videoClips[i].offset - concatPos;
-        if (gap > 0.01) {
-          const gapLabel = `vgap${gapIdx++}`;
-          filterParts.push(
-            `color=c=black:s=${resolution.width}x${resolution.height}:r=${frameRate}:d=${gap.toFixed(4)},format=yuv420p[${gapLabel}]`
-          );
-          concatParts.push(`[${gapLabel}]`);
-          concatPos += gap;
-        }
-        concatParts.push(videoOutputs[i]);
-        concatPos += videoEffectiveDurs[i];
-      }
-      filterParts.push(`${concatParts.join("")}concat=n=${concatParts.length}:v=1:a=0[vout]`);
-      videoCompositedDuration = concatPos;
+      // Concat with gap padding and overlap trimming (see buildGapAwareConcat)
+      videoCompositedDuration = buildGapAwareConcat(
+        videoClips, videoOutputs, videoEffectiveDurs, filterParts,
+        "v", "vout", resolution, frameRate, false,
+      );
     } else if (videoOutputs.length === 1) {
       filterParts.push(`${videoOutputs[0]}copy[vout]`);
       videoCompositedDuration = videoEffectiveDurs[0];

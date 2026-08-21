@@ -172,7 +172,11 @@ function findActiveClip(
       const sourceT = (ri > 0 || ro > 0)
         ? outputToSourceTime(outT, rawDur, speed, ri, ro)
         : outT * speed;
-      const localTime = trimStart + sourceT;
+      // Reversed clips play the trimmed segment back to front, so the source
+      // position runs from trimEnd down to trimStart as output time advances.
+      const localTime = clip.reverse
+        ? Math.max(trimStart, trimEnd - sourceT)
+        : trimStart + sourceT;
       return { clip, localTime };
     }
   }
@@ -652,7 +656,7 @@ function VideoTrackLayer({
         video.playbackRate = (ri > 0 || ro > 0)
           ? getInstantaneousSpeed(outT, rawDur, c.speed || 1, ri, ro)
           : (c.speed || 1);
-        if (isPlaying) {
+        if (isPlaying && !c.reverse) {
           video.play().catch(() => {});
         }
       }, { once: true });
@@ -685,7 +689,7 @@ function VideoTrackLayer({
     const video = videoRef.current;
     if (!video) return;
 
-    if (isPlaying && activeClip) {
+    if (isPlaying && activeClip && !activeClip.reverse) {
       const result = getLocalTime(useStore.getState().currentTime);
       if (result && result.clip.id === loadedClipIdRef.current && video.readyState >= 1) {
         video.currentTime = result.localTime;
@@ -708,6 +712,29 @@ function VideoTrackLayer({
       }
     }
   }, [isPlaying]);
+
+  // Reversed playback: HTML5 video can't play at a negative rate, so while a
+  // reversed clip is active during playback we keep the element paused and
+  // scrub its currentTime from the advancing playhead. The clip's embedded
+  // audio is silent in preview under reverse (export keeps it forward). When
+  // the playhead moves from a reversed clip onto a normal one that shares the
+  // same loaded file, resume normal play() here since the loading effect only
+  // starts playback for freshly loaded sources.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !isPlaying || !activeClip) return;
+    if (!activeClip.reverse) {
+      if (video.paused && loadedClipIdRef.current === activeClip.id && video.readyState >= 2) {
+        video.play().catch(() => {});
+      }
+      return;
+    }
+    if (!video.paused) video.pause();
+    const result = getLocalTime(currentTime);
+    if (result && result.clip.id === loadedClipIdRef.current && video.readyState >= 1 && !video.seeking) {
+      video.currentTime = result.localTime;
+    }
+  }, [currentTime, isPlaying, activeClip, getLocalTime]);
 
   // Sync muted/volume. Honors track-level mute, track-level solo (silences
   // every non-soloed audible track once any track is soloed), track volume,
@@ -776,6 +803,44 @@ function VideoTrackLayer({
       })()
     : null;
 
+  // Orientation fixes (flip/rotate) composed with the zoom transform. CSS
+  // applies the rightmost function first, so flips act on the source pixels,
+  // then rotation, then the zoom pan/scale - the same order as the FFmpeg
+  // export chain (hflip/vflip -> transpose -> scale -> zoom crop).
+  const flipH = !!activeClip.flipH;
+  const flipV = !!activeClip.flipV;
+  const rotationDeg = (((activeClip.rotation || 0) % 360) + 360) % 360;
+  const transformPieces: string[] = [];
+  if (zoomTransform) {
+    const dx = (50 - zoomState.centerXPct) * zoomState.scale;
+    const dy = (50 - zoomState.centerYPct) * zoomState.scale;
+    transformPieces.push(`translate(${dx}%, ${dy}%) scale(${zoomState.scale})`);
+  }
+  if (rotationDeg !== 0) {
+    transformPieces.push(`rotate(${rotationDeg}deg)`);
+    if (rotationDeg % 180 === 90) {
+      // A sideways rotation swaps the content's aspect. Export normalizes this
+      // with scale+pad (contain); mimic that by shrinking the rotated content
+      // so its bounding box fits back inside the wrapper.
+      const wrapW = containerSize.width * cw / 100;
+      const wrapH = containerSize.height * ch / 100;
+      const vw = activeClip.width || 16;
+      const vh = activeClip.height || 9;
+      if (wrapW > 0 && wrapH > 0 && vw > 0 && vh > 0) {
+        const s = Math.min(wrapW / vw, wrapH / vh);
+        const fit = Math.min(wrapW / (s * vh), wrapH / (s * vw));
+        if (Number.isFinite(fit) && Math.abs(fit - 1) > 0.001) {
+          transformPieces.push(`scale(${fit})`);
+        }
+      }
+    }
+  }
+  if (flipH) transformPieces.push("scaleX(-1)");
+  if (flipV) transformPieces.push("scaleY(-1)");
+  const clipTransform: React.CSSProperties | null = transformPieces.length > 0
+    ? { transform: transformPieces.join(" "), transformOrigin: "50% 50%" }
+    : null;
+
   const handleStyle = "w-2 h-2 bg-blue-500 border border-white rounded-sm absolute z-10";
 
   // Resolve per-track / per-clip backdrop look for the preview.
@@ -786,10 +851,10 @@ function VideoTrackLayer({
     ? { position: "absolute", opacity: 0, pointerEvents: "none" }
     : {};
   if (cssFilter) videoBaseStyle.filter = cssFilter;
-  const videoStyle: React.CSSProperties = { ...videoBaseStyle, ...(zoomTransform ?? {}) };
+  const videoStyle: React.CSSProperties = { ...videoBaseStyle, ...(clipTransform ?? {}) };
   const canvasStyle: React.CSSProperties = {
     ...(cssFilter ? { filter: cssFilter } : {}),
-    ...(zoomTransform ?? {}),
+    ...(clipTransform ?? {}),
   };
 
   return (

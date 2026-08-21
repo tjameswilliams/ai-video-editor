@@ -90,6 +90,11 @@ export const clips = sqliteTable("clips", {
   canvasY: real("canvas_y").default(50),       // center y (0-100)
   canvasWidth: real("canvas_width").default(100),  // width as % of output
   canvasHeight: real("canvas_height").default(100), // height as % of output
+  // Orientation fixes and reverse playback
+  flipH: integer("flip_h").default(0),      // 1 = mirror horizontally
+  flipV: integer("flip_v").default(0),      // 1 = flip vertically
+  rotation: integer("rotation").default(0), // clockwise degrees: 0 | 90 | 180 | 270
+  reverse: integer("reverse").default(0),   // 1 = play video backwards (audio stays forward)
   // Chroma key (green screen)
   chromaKeyEnabled: integer("chroma_key_enabled").default(0),
   chromaKeyColor: text("chroma_key_color").default("#00ff00"),

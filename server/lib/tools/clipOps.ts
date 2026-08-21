@@ -151,6 +151,10 @@ export const clipOpsTools: Record<string, ToolHandler> = {
           format: clip.format,
           waveformData: clip.waveformData,
           linkedClipId: clip.linkedClipId,
+          flipH: clip.flipH,
+          flipV: clip.flipV,
+          rotation: clip.rotation,
+          reverse: clip.reverse,
           createdAt: now,
           updatedAt: now,
         });
@@ -364,6 +368,11 @@ export const clipOpsTools: Record<string, ToolHandler> = {
       width: info.width,
       height: info.height,
       frameRate: fps,
+      // The still is extracted from the raw source file, so it needs the same
+      // orientation fixes as the clip it was pulled from.
+      flipH: clip.flipH,
+      flipV: clip.flipV,
+      rotation: clip.rotation,
       createdAt: now,
       updatedAt: now,
     });
@@ -393,6 +402,10 @@ export const clipOpsTools: Record<string, ToolHandler> = {
       frameRate: clip.frameRate,
       codec: clip.codec,
       thumbnailsPath: clip.thumbnailsPath,
+      flipH: clip.flipH,
+      flipV: clip.flipV,
+      rotation: clip.rotation,
+      reverse: clip.reverse,
       createdAt: now,
       updatedAt: now,
     });
@@ -565,17 +578,25 @@ export const clipOpsTools: Record<string, ToolHandler> = {
     const y = args.y as number | undefined;
     const width = args.width as number | undefined;
     const height = args.height as number | undefined;
+    const flipH = args.flip_h as boolean | undefined;
+    const flipV = args.flip_v as boolean | undefined;
+    const rotation = args.rotation as number | undefined;
+    const reverse = args.reverse as boolean | undefined;
 
     const [clip] = await db.select().from(schema.clips).where(eq(schema.clips.id, clipId));
     if (!clip) return { success: false, result: "Clip not found" };
     if (clip.type !== "video") return { success: false, result: "Canvas transform only applies to video clips" };
 
-    if (x === undefined && y === undefined && width === undefined && height === undefined) {
-      return { success: false, result: "Provide at least one of x, y, width, height" };
+    if (x === undefined && y === undefined && width === undefined && height === undefined &&
+        flipH === undefined && flipV === undefined && rotation === undefined && reverse === undefined) {
+      return { success: false, result: "Provide at least one of x, y, width, height, flip_h, flip_v, rotation, reverse" };
     }
     // Guard against nonsensical sizes; positions may go negative/over 100 for partial offscreen placement.
     if ((width !== undefined && width <= 0) || (height !== undefined && height <= 0)) {
       return { success: false, result: "width and height must be greater than 0" };
+    }
+    if (rotation !== undefined && ![0, 90, 180, 270].includes(rotation)) {
+      return { success: false, result: "rotation must be 0, 90, 180, or 270 (clockwise degrees)" };
     }
 
     return withUndo({
@@ -588,6 +609,10 @@ export const clipOpsTools: Record<string, ToolHandler> = {
         if (y !== undefined) updates.canvasY = y;
         if (width !== undefined) updates.canvasWidth = width;
         if (height !== undefined) updates.canvasHeight = height;
+        if (flipH !== undefined) updates.flipH = flipH ? 1 : 0;
+        if (flipV !== undefined) updates.flipV = flipV ? 1 : 0;
+        if (rotation !== undefined) updates.rotation = rotation;
+        if (reverse !== undefined) updates.reverse = reverse ? 1 : 0;
         await db.update(schema.clips).set(updates).where(eq(schema.clips.id, clipId));
         const parts = [];
         if (x !== undefined || y !== undefined) {
@@ -596,6 +621,10 @@ export const clipOpsTools: Record<string, ToolHandler> = {
         if (width !== undefined || height !== undefined) {
           parts.push(`size ${width ?? clip.canvasWidth ?? 100}%×${height ?? clip.canvasHeight ?? 100}%`);
         }
+        if (flipH !== undefined) parts.push(`flip horizontal ${flipH ? "on" : "off"}`);
+        if (flipV !== undefined) parts.push(`flip vertical ${flipV ? "on" : "off"}`);
+        if (rotation !== undefined) parts.push(`rotation ${rotation} degrees`);
+        if (reverse !== undefined) parts.push(`reverse ${reverse ? "on (audio stays forward)" : "off"}`);
         return { result: `Canvas transform set: ${parts.join(", ")}` };
       },
       snapshotAfter: async () => [await snapshotClip(clipId)],

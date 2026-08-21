@@ -142,6 +142,11 @@ export interface Clip {
   canvasY: number | null;
   canvasWidth: number | null;
   canvasHeight: number | null;
+  // Orientation fixes and reverse playback
+  flipH: number | null;    // 1 = mirror horizontally
+  flipV: number | null;    // 1 = flip vertically
+  rotation: number | null; // clockwise degrees: 0 | 90 | 180 | 270
+  reverse: number | null;  // 1 = play video backwards (audio stays forward)
   // Chroma key (green screen)
   chromaKeyEnabled: number | null;
   chromaKeyColor: string | null;

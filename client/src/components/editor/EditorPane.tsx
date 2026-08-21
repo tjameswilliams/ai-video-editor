@@ -19,6 +19,8 @@ import { StyleguideBuilderPane } from "../styleguide/StyleguideBuilderPane";
 import { RemotionEditorPane } from "./remotion/RemotionEditorPane";
 import { RegenerateAssetPopover } from "./RegenerateAssetPopover";
 import { RecordModal } from "./RecordModal";
+import { DownsampleDialog } from "./DownsampleDialog";
+import { parseResolution, exceedsResolution } from "../../lib/projectPresets";
 import { Icon } from "../ui/Icon";
 import { useMenuPosition } from "../../lib/useMenuPosition";
 import type { Track, Clip, ClipZoom, Hotspot, HotspotKind, Overlay, Transition, AssetProvenance, ReactionSource, ReactionSession } from "../../types";
@@ -764,6 +766,7 @@ function TrackRow({
   const transcribingTrackIds = useStore((s) => s.transcribingTrackIds);
   const trackTranscriptions = useStore((s) => s.transcriptions[track.id]) || [];
   const analyzingSceneTrackIds = useStore((s) => s.analyzingSceneTrackIds);
+  const isDownsamplingTrack = useStore((s) => s.downsamplingTrackIds.includes(track.id));
   const sceneDescriptions = useStore((s) => s.sceneDescriptions);
   const isSelected = selectedTrackId === track.id;
   const isMuted = track.muted === 1;
@@ -917,6 +920,7 @@ function TrackRow({
           )}
           {isTranscribing && <span className="text-[10px] text-yellow-400 animate-pulse">Transcribing...</span>}
           {isAnalyzingScenes && <span className="text-[10px] text-cyan-400 animate-pulse">Analyzing...</span>}
+          {isDownsamplingTrack && <span className="text-[10px] text-orange-400 animate-pulse">Downsampling...</span>}
         </div>
       </div>
       {ctxMenu && (
@@ -1405,6 +1409,66 @@ function ClipPropertiesPanel({ clipId }: { clipId: string }) {
         </>
       )}
 
+      {/* Transform: flip / rotate / reverse. Fixes upside-down or mirrored
+          phone imports; reverse plays the video backwards while its audio
+          keeps playing forward on export. */}
+      {clip.type === "video" && (
+        <div className="mt-2 pt-2 border-t border-zinc-800">
+          <span className="text-[10px] font-semibold text-zinc-300 block mb-1.5">Transform</span>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[10px]">
+            <div className="flex items-center gap-1">
+              <span className="text-zinc-500 mr-0.5">Flip</span>
+              <button
+                onClick={() => updateClip(clipId, { flipH: clip.flipH ? 0 : 1 })}
+                title="Flip horizontally (un-mirror)"
+                className={`text-[9px] px-1.5 py-0.5 rounded ${clip.flipH ? "bg-amber-600 text-white" : "bg-zinc-800 text-zinc-400 hover:text-zinc-200"}`}
+              >
+                Horizontal
+              </button>
+              <button
+                onClick={() => updateClip(clipId, { flipV: clip.flipV ? 0 : 1 })}
+                title="Flip vertically"
+                className={`text-[9px] px-1.5 py-0.5 rounded ${clip.flipV ? "bg-amber-600 text-white" : "bg-zinc-800 text-zinc-400 hover:text-zinc-200"}`}
+              >
+                Vertical
+              </button>
+            </div>
+            <div className="flex items-center gap-1">
+              <span className="text-zinc-500 mr-0.5">Rotate</span>
+              {[0, 90, 180, 270].map((deg) => (
+                <button
+                  key={deg}
+                  onClick={() => updateClip(clipId, { rotation: deg })}
+                  title={deg === 0 ? "No rotation" : `Rotate ${deg} degrees clockwise`}
+                  className={`text-[9px] px-1.5 py-0.5 rounded ${(clip.rotation || 0) === deg ? "bg-amber-600 text-white" : "bg-zinc-800 text-zinc-400 hover:text-zinc-200"}`}
+                >
+                  {deg}&deg;
+                </button>
+              ))}
+            </div>
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={!!clip.reverse}
+                onChange={(e) => updateClip(clipId, { reverse: e.target.checked ? 1 : 0 })}
+                className="accent-amber-500"
+              />
+              <span className="text-zinc-400">Reverse video</span>
+              {!!clip.reverse && (
+                <span className="text-[9px] text-zinc-500">audio stays forward</span>
+              )}
+            </label>
+          </div>
+        </div>
+      )}
+
+      {/* Source resolution + downsample. Shrinks the source file itself so
+          heavy 4K/phone footage can be pre-scaled to the working resolution
+          (e.g. before VL model analysis). */}
+      {clip.type === "video" && !!clip.width && !!clip.height && (
+        <ClipResolutionRow clip={clip} />
+      )}
+
       {/* Chroma Key (Green Screen) - only for video clips */}
       {clip.type === "video" && (
         <div className="mt-2 pt-2 border-t border-zinc-800">
@@ -1486,6 +1550,63 @@ function ClipPropertiesPanel({ clipId }: { clipId: string }) {
       {/* If this clip's file came from an AI generator, surface the prompt
           and a Regenerate button. Hidden for user uploads. */}
       <ClipProvenancePanel clipId={clipId} />
+    </div>
+  );
+}
+
+/**
+ * "Source WxH" row with downsample controls. The primary button appears when
+ * the clip's source is larger than the project resolution (orientation-aware)
+ * and shrinks it to fit in one click; the dialog offers standard presets and
+ * custom targets. The re-encode replaces the source file in place.
+ */
+function ClipResolutionRow({ clip }: { clip: Clip }) {
+  const project = useStore((s) => s.project);
+  const downsampleClip = useStore((s) => s.downsampleClip);
+  const busy = useStore((s) => s.downsamplingClipIds.includes(clip.id));
+  const [showDialog, setShowDialog] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const projectRes = parseResolution(project?.resolution);
+  const w = clip.width as number;
+  const h = clip.height as number;
+  const oversized = exceedsResolution({ width: w, height: h }, projectRes);
+
+  const quickDownsample = async () => {
+    setError(null);
+    try {
+      await downsampleClip(clip.id, projectRes.width, projectRes.height);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <div className="mt-2 pt-2 border-t border-zinc-800">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px]">
+        <span className="font-semibold text-zinc-300">Source</span>
+        <span className="text-zinc-400 tabular-nums">{w}x{h}</span>
+        {oversized && (
+          <button
+            onClick={quickDownsample}
+            disabled={busy}
+            title="Re-encode the source file to fit the project resolution (aspect preserved, cannot be undone)"
+            className="text-[9px] px-1.5 py-0.5 rounded bg-orange-600 hover:bg-orange-500 text-white disabled:opacity-50"
+          >
+            {busy ? "Downsampling..." : `Downsample to ${projectRes.width}x${projectRes.height}`}
+          </button>
+        )}
+        <button
+          onClick={() => setShowDialog(true)}
+          disabled={busy}
+          title="Downsample to a standard or custom resolution"
+          className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 hover:text-zinc-200 disabled:opacity-50"
+        >
+          {busy && !oversized ? "Downsampling..." : oversized ? "Other..." : "Downsample..."}
+        </button>
+      </div>
+      {error && <div className="text-[9px] text-red-400 mt-1">{error}</div>}
+      {showDialog && <DownsampleDialog clip={clip} onClose={() => setShowDialog(false)} />}
     </div>
   );
 }

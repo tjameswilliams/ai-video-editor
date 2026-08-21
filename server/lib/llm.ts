@@ -902,7 +902,7 @@ export function getToolDefinitions() {
       function: {
         name: "set_clip_canvas_transform",
         description:
-          "Position and size a video clip within the output frame (picture-in-picture, split-screen, quadrant layouts, etc.). Coordinates are percentages of the output frame: x/y are the CENTER of the clip (0-100), width/height are its size as a percent of the output (100 = full frame). Clips on higher tracks render on top. Example quadrant layout (each clip 50%×50%): top-left x:25 y:25, top-right x:75 y:25, bottom-left x:25 y:75, bottom-right x:75 y:75. Only affects the rendered export/preview; it does not move the clip on the timeline.",
+          "Position and size a video clip within the output frame (picture-in-picture, split-screen, quadrant layouts, etc.), and fix its orientation or playback direction. Coordinates are percentages of the output frame: x/y are the CENTER of the clip (0-100), width/height are its size as a percent of the output (100 = full frame). Clips on higher tracks render on top. Example quadrant layout (each clip 50%×50%): top-left x:25 y:25, top-right x:75 y:25, bottom-left x:25 y:75, bottom-right x:75 y:75. flip_h/flip_v/rotation fix sideways, upside-down, or mirrored imports; reverse plays the video backwards while its audio stays forward. Only affects the rendered export/preview; it does not move the clip on the timeline.",
         parameters: {
           type: "object",
           properties: {
@@ -911,6 +911,10 @@ export function getToolDefinitions() {
             y: { type: "number", description: "Vertical center of the clip, as % of output height (0-100)." },
             width: { type: "number", description: "Clip width as % of output width (100 = full width)." },
             height: { type: "number", description: "Clip height as % of output height (100 = full height)." },
+            flip_h: { type: "boolean", description: "Mirror the clip horizontally." },
+            flip_v: { type: "boolean", description: "Flip the clip vertically." },
+            rotation: { type: "number", enum: [0, 90, 180, 270], description: "Clockwise rotation in degrees." },
+            reverse: { type: "boolean", description: "Play the video backwards; the clip's audio keeps playing forward." },
           },
           required: ["clip_id"],
         },
