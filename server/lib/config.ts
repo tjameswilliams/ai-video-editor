@@ -1,5 +1,5 @@
 import { join } from "path";
-import { existsSync, mkdirSync } from "fs";
+import { existsSync, mkdirSync, readFileSync } from "fs";
 
 let dataDir = process.cwd();
 let ffmpegPath = "ffmpeg";
@@ -8,6 +8,7 @@ let migrationsDir = "";
 let apiPort: number | null = null;
 let chromeExecutablePath: string | null = null;
 let apiToken: string | null = null;
+let appVersion: string | null = null;
 
 export function configure(opts: {
   dataDir: string;
@@ -16,6 +17,7 @@ export function configure(opts: {
   migrationsDir?: string;
   chromeExecutablePath?: string | null;
   apiToken?: string | null;
+  appVersion?: string;
 }) {
   dataDir = opts.dataDir;
   if (opts.ffmpegPath) ffmpegPath = opts.ffmpegPath;
@@ -23,6 +25,7 @@ export function configure(opts: {
   if (opts.migrationsDir) migrationsDir = opts.migrationsDir;
   if (opts.chromeExecutablePath !== undefined) chromeExecutablePath = opts.chromeExecutablePath;
   if (opts.apiToken !== undefined) apiToken = opts.apiToken;
+  if (opts.appVersion) appVersion = opts.appVersion;
 
   // Ensure directories exist
   const uploads = getUploadsDir();
@@ -76,6 +79,23 @@ export function getChromeExecutablePath(): string | null {
  */
 export function getApiToken(): string | null {
   return apiToken;
+}
+
+/**
+ * The running app's version, for the update check. The Electron main process
+ * passes app.getVersion() through configure(); a dev server falls back to the
+ * repo's package.json (cwd is the project root under `bun run dev`).
+ */
+export function getAppVersion(): string {
+  if (appVersion) return appVersion;
+  try {
+    const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf-8"));
+    if (typeof pkg.version === "string" && pkg.version) {
+      appVersion = pkg.version;
+      return pkg.version;
+    }
+  } catch {}
+  return "0.0.0";
 }
 
 /**

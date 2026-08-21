@@ -80,6 +80,25 @@ aws s3 cp "build/pack-staging/release/AI Video Editor-<version>-arm64.dmg" \
 The bucket name comes from `website/infra/outputs.json`
 (`FulfillmentBucketName`).
 
+Prefer `website/scripts/deploy.sh` over a manual `aws s3 cp`: when it finds
+a DMG (newest in `build/pack-staging/release/`, or `AVE_DMG=<path>`), it
+uploads the binary AND publishes the update feed the app polls.
+
+## Update notifications
+
+The packaged app checks `GET /api/update-check` once per launch, which
+fetches `https://getaivideoeditor.com/latest.json` and compares against the
+running version. When a newer version is published, the top bar shows an
+"Update available" pill linking to the site's download page (existing buyers
+re-download through their receipt link).
+
+`deploy.sh` writes `latest.json` automatically whenever it uploads a DMG,
+parsing the version from the DMG filename so the feed always matches the
+binary actually shipped. Site-only deploys (`AVE_DMG=skip`) leave the
+existing feed untouched. There is no in-app auto-install: users download
+the new DMG and drag it over the old app (userData and migrations make
+this safe).
+
 ## Website
 
 See [website/README.md](../website/README.md) for the site and sales-stack

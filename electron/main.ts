@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, session, systemPreferences, ipcMain } from "electron";
+import { app, BrowserWindow, Menu, dialog, session, systemPreferences, ipcMain, shell } from "electron";
 import path from "path";
 import net from "net";
 import { existsSync, mkdirSync, cpSync, readFileSync, writeFileSync, symlinkSync } from "fs";
@@ -111,6 +111,7 @@ async function startServer(port: number) {
     migrationsDir: path.join(projectRoot, "drizzle"),
     chromeExecutablePath: getChromeExecutablePath(),
     apiToken,
+    appVersion: app.getVersion(),
   });
 
   if (app.isPackaged) {
@@ -159,6 +160,14 @@ function createWindow(port: number) {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+
+  // Links to anywhere but the local app (the update banner, docs links) open
+  // in the user's browser; nothing gets a new Electron window.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(url)) return { action: "allow" };
+    if (/^https?:\/\//.test(url)) void shell.openExternal(url);
+    return { action: "deny" };
   });
 
   mainWindow.loadURL(`http://localhost:${port}`);

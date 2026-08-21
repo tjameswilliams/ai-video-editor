@@ -24,6 +24,7 @@ import customComponentRoutes from "./routes/customComponents";
 import styleguideRoutes from "./routes/styleguides";
 import runRoutes from "./routes/runs";
 import preflightRoutes from "./routes/preflight";
+import updateCheckRoutes from "./routes/updateCheck";
 import { mcpClientManager } from "./lib/mcp/clientManager";
 import { backfillOverlayComponents } from "./lib/overlayMigration";
 import { reconcileInterruptedRuns } from "./lib/agentRuns";
@@ -98,6 +99,7 @@ app.route("/api", customComponentRoutes);
 app.route("/api", styleguideRoutes);
 app.route("/api", runRoutes);
 app.route("/api", preflightRoutes);
+app.route("/api", updateCheckRoutes);
 
 // Init external MCP connections on startup
 mcpClientManager.initAll().catch((err) =>

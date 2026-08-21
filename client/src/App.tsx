@@ -9,6 +9,7 @@ import { ExportDialog } from "./components/ExportDialog";
 import { StyleguidePickerButton } from "./components/styleguide/StyleguidePickerPopover";
 import { OnboardingWizard } from "./components/OnboardingWizard";
 import { PreflightStatus } from "./components/PreflightStatus";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { IconButton } from "./components/ui/IconButton";
 import { Icon } from "./components/ui/Icon";
 
@@ -164,6 +165,7 @@ export default function App() {
         {project && !activeStyleguideId && <SavedPill />}
 
         <div className="flex-1" />
+        <UpdateBanner />
         {project && !activeStyleguideId && <StyleguidePickerButton />}
         {project && !activeStyleguideId && (
           <IconButton

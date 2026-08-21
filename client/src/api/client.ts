@@ -398,6 +398,12 @@ export const api = {
   updateSettings: (data: Record<string, string>) =>
     request<Record<string, string>>("/settings", { method: "PUT", body: JSON.stringify(data) }),
 
+  // Update check
+  checkForUpdate: () =>
+    request<{ current: string; latest: string | null; updateAvailable: boolean; url: string | null; notes: string | null }>(
+      "/update-check",
+    ),
+
   // Preflight / onboarding
   preflight: (checks?: string[]) =>
     request<{ ok: boolean; checks: Record<string, { ok: boolean; detail: string; ms: number }> }>(

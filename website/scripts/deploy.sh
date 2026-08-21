@@ -42,11 +42,13 @@ DIST_ID=$(node -p "require('$ROOT/infra/outputs.json').AveWebsite.DistributionId
 URL=$(node -p "require('$ROOT/infra/outputs.json').AveWebsite.SiteUrl")
 
 echo "==> Syncing site to s3://$BUCKET"
-# --exclude downloads/*: releases are uploaded below and must survive a
-# --delete sync of the site content.
+# --exclude downloads/* and latest.json: releases and the update feed are
+# uploaded below (or by a prior release deploy) and must survive a --delete
+# sync of the site content.
 aws s3 sync "$ROOT/dist" "s3://$BUCKET" \
   --delete \
   --exclude "downloads/*" \
+  --exclude "latest.json" \
   --profile "$PROFILE" \
   --region us-east-1
 
@@ -56,8 +58,30 @@ if [ -n "$DMG" ] && [ -f "$DMG" ]; then
     --content-type application/x-apple-diskimage \
     --profile "$PROFILE" \
     --region us-east-1
+
+  # Publish the update feed the app polls (GET /api/update-check). The version
+  # comes from the DMG filename ("AI Video Editor-<version>-arm64.dmg"), not
+  # the repo's package.json, so the feed can never announce a version whose
+  # binary was not actually shipped.
+  DMG_VERSION="$(basename "$DMG" | sed -nE 's/^AI Video Editor-([0-9]+\.[0-9]+\.[0-9]+)-.*\.dmg$/\1/p')"
+  if [ -n "$DMG_VERSION" ]; then
+    SITE_ORIGIN="${SITE_DOMAIN:+https://$SITE_DOMAIN}"
+    SITE_ORIGIN="${SITE_ORIGIN:-$URL}"
+    LATEST_JSON="$(mktemp)"
+    printf '{"version":"%s","url":"%s/download","publishedAt":"%s"}\n' \
+      "$DMG_VERSION" "$SITE_ORIGIN" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$LATEST_JSON"
+    echo "==> Publishing update feed latest.json (version $DMG_VERSION)"
+    aws s3 cp "$LATEST_JSON" "s3://$BUCKET/latest.json" \
+      --content-type application/json \
+      --cache-control "public, max-age=300" \
+      --profile "$PROFILE" \
+      --region us-east-1
+    rm -f "$LATEST_JSON"
+  else
+    echo "==> WARNING: could not parse version from DMG filename; latest.json not updated"
+  fi
 else
-  echo "==> No dmg found, skipping binary (set AVE_DMG to override)"
+  echo "==> No dmg found, skipping binary and update feed (set AVE_DMG to override)"
 fi
 
 echo "==> Invalidating CloudFront cache"
