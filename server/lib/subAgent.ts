@@ -25,6 +25,7 @@ import { executeToolCall } from "./toolExecutor";
 import { runWithToolSignal } from "./toolCancellation";
 import { loadAttachedStyleguides, renderStyleguidesForSubAgent } from "./styleguideContext";
 import { getR2VCapacity, renderR2VGuide } from "./r2vPromptGuide";
+import { getComfyDisabledWorkflowIds } from "./comfyuiClient";
 import {
   createFailureTracker, failureScope, rememberFailures, renderKnownIssues, delegationAdvice,
 } from "./delegationMemory";
@@ -169,7 +170,28 @@ const GENERATION_SUBAGENT_TOOLS = [
   "list_assets", "search_assets", "search_assets_semantic", "get_asset_info",
   "generate_image", "generate_video", "generate_tts", "generate_audio",
   "run_fflf_workflow", "extract_last_frame", "slice_video_tail",
+  "load_workflow_skill",
 ];
+
+/**
+ * The enabled-workflow list for the generation sub-agent, which cannot see the
+ * orchestrator's system prompt. One line per workflow with the "when to use"
+ * half of its skill; the full prompting guide is loaded on demand.
+ */
+async function renderWorkflowsForSubAgent(): Promise<string> {
+  const disabled = await getComfyDisabledWorkflowIds();
+  const all: Array<typeof schema.workflows.$inferSelect> = await db.select().from(schema.workflows);
+  const rows = all.filter((w) => !disabled.has(w.id));
+  if (rows.length === 0) return "";
+  const lines = rows.map((w) => {
+    const flags = [w.workflowType, w.isDefault === 1 ? "default" : null, w.promptGuide?.trim() ? "has prompting skill" : null]
+      .filter(Boolean).join(", ");
+    const use = (w.usageNotes || w.description || "").trim().replace(/\s+/g, " ");
+    return `- "${w.name}" (ID: ${w.id}; ${flags})${use ? ` USE: ${use}` : ""}`;
+  });
+  return `\n\nAVAILABLE GENERATION WORKFLOWS:\n${lines.join("\n")}` +
+    `\nPass workflow_id to pick one. Before writing the first prompt for a workflow marked "has prompting skill", call load_workflow_skill(workflow_id) and write the prompt the way the skill says: models differ sharply in how they want to be prompted. The skill also lists the workflow's mapped workflow_inputs.`;
+}
 
 const ANALYSIS_SUBAGENT_TOOLS = [
   "get_project_status", "get_timeline_overview", "get_clip_info",
@@ -426,7 +448,7 @@ export async function runDelegateTool(
     const r2vGuide = r2vCapacity ? `\n\n${renderR2VGuide(r2vCapacity, task)}` : "";
     const taskHint = task ? `\n\nGeneration task: ${task}. Pass task: "${task}" to generate_video and follow that task's r2v prompt format.` : "";
     return runScopedSubAgent({
-      systemPrompt: (customSystem ?? GENERATION_SYSTEM) + styleContext + r2vGuide,
+      systemPrompt: (customSystem ?? GENERATION_SYSTEM) + (await renderWorkflowsForSubAgent()) + styleContext + r2vGuide,
       brief: brief + kindHint + taskHint,
       toolNames: GENERATION_SUBAGENT_TOOLS,
       projectId,

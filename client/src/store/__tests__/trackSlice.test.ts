@@ -130,6 +130,19 @@ describe("trackSlice - uploadTrack", () => {
     expect(apiMock.uploadClipToTrack).toHaveBeenCalledWith("ta", expect.anything());
   });
 
+  test("routes an audio/webm mic recording to the audio track, not video", async () => {
+    const harness = makeSliceStore(createTrackSlice, {
+      project: { id: "p1" }, refreshUndoState: () => {}, loadAssets: () => {},
+    });
+    const video = { id: "tv", type: "video", clips: [] } as any;
+    const audio = { id: "ta", type: "audio", clips: [] } as any;
+    harness.set({ tracks: [video, audio] });
+    apiMock.listTracks.mockResolvedValue([video, audio] as any);
+
+    await harness.state().uploadTrack(fakeFile("audio-recording.webm", "audio/webm"));
+    expect(apiMock.uploadClipToTrack).toHaveBeenCalledWith("ta", expect.anything());
+  });
+
   test("creates a new track when no matching type exists", async () => {
     const harness = makeSliceStore(createTrackSlice, {
       project: { id: "p1" }, refreshUndoState: () => {}, loadAssets: () => {},

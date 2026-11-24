@@ -3,6 +3,7 @@ import { db, schema } from "../../db/client";
 import { eq } from "drizzle-orm";
 import { newId } from "../nanoid";
 import { composeTimeline, getFilePath, resolveOverlayImagePath, type TimelineComposition, type OverlaySpec } from "../video";
+import { normalizeClipSource } from "../sourceNormalize";
 
 export const exportTools: Record<string, ToolHandler> = {
   compose_and_export: async (args, projectId) => {
@@ -17,6 +18,7 @@ export const exportTools: Record<string, ToolHandler> = {
     const tracks = await db.select().from(schema.tracks).where(eq(schema.tracks.projectId, projectId));
     const videoClips: TimelineComposition["videoClips"] = [];
     const videoClipIds: string[] = []; // parallel array to map clip IDs to indices
+    const videoStoredNames = new Set<string>();
     const audioClips: TimelineComposition["audioClips"] = [];
     const overlays: OverlaySpec[] = [];
     const allTransitions: Array<{ clipAId: string; clipBId: string; type: string; duration: number }> = [];
@@ -66,6 +68,7 @@ export const exportTools: Record<string, ToolHandler> = {
       for (const clip of clips) {
         if (clip.type === "video" && track.visible) {
           videoClipIds.push(clip.id);
+          videoStoredNames.add(clip.filePath);
           videoClips.push({
             filePath: getFilePath(clip.filePath),
             offset: clip.offset || 0,
@@ -140,6 +143,13 @@ export const exportTools: Record<string, ToolHandler> = {
       crf,
       format,
     };
+
+    // Same pre-export safety net as the HTTP export route: re-encode any
+    // preview/export-hostile source in place and refresh its rows. No-op for
+    // sources normalized on ingest.
+    for (const storedName of videoStoredNames) {
+      await normalizeClipSource(storedName);
+    }
 
     const result = await composeTimeline(composition, outputPath);
     if (!result.success) return { success: false, result: `Export failed: ${result.error}` };

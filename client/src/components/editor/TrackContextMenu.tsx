@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { useStore } from "../../store";
 import { useMenuPosition } from "../../lib/useMenuPosition";
 import { BACKDROP_PRESETS } from "infographics/backdrop";
+import { EffectsPanel } from "./EffectsPanel";
 import { parseResolution, exceedsResolution } from "../../lib/projectPresets";
+import { coverCanvasBox, fitCanvasBox } from "../../lib/canvasFrameFit";
 import type { Track } from "../../types";
 
 /**
@@ -30,11 +32,16 @@ export function TrackContextMenu({
 }) {
   const updateTrack = useStore((s) => s.updateTrack);
   const updateClip = useStore((s) => s.updateClip);
+  const closeTrackGaps = useStore((s) => s.closeTrackGaps);
   const project = useStore((s) => s.project);
   const downsampleTrack = useStore((s) => s.downsampleTrack);
   const isDownsampling = useStore((s) => s.downsamplingTrackIds.includes(track.id));
   const { ref, style } = useMenuPosition<HTMLDivElement>(x, y);
   const [showBackdrop, setShowBackdrop] = useState(false);
+  const [showEffects, setShowEffects] = useState(false);
+  const addEffectWindow = useStore((s) => s.addEffectWindow);
+  const updateEffectWindow = useStore((s) => s.updateEffectWindow);
+  const deleteEffectWindow = useStore((s) => s.deleteEffectWindow);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -91,26 +98,21 @@ export function TrackContextMenu({
   // For a wide (16:9) source in a portrait (9:16) frame, this yields a centered
   // vertical slice at full source quality (a single resample, no double-scale).
   const cropToFill = async () => {
-    const res = project?.resolution || "1920x1080";
-    const [fw, fh] = res.split("x").map(Number);
-    const frameAspect = (fw || 1920) / (fh || 1080);
     for (const c of croppableClips) {
-      const videoAspect = (c.width as number) / (c.height as number);
-      let canvasWidth = 100;
-      let canvasHeight = 100;
-      if (videoAspect > frameAspect) {
-        // Source is wider than the frame → fill the height, crop left/right.
-        canvasWidth = (videoAspect / frameAspect) * 100;
-      } else {
-        // Source is taller/narrower than the frame → fill width, crop top/bottom.
-        canvasHeight = (frameAspect / videoAspect) * 100;
-      }
-      await updateClip(c.id, {
-        canvasX: 50,
-        canvasY: 50,
-        canvasWidth: Math.round(canvasWidth * 100) / 100,
-        canvasHeight: Math.round(canvasHeight * 100) / 100,
-      });
+      const box = coverCanvasBox(c, projectRes.width, projectRes.height);
+      if (box) await updateClip(c.id, box);
+    }
+    onClose();
+  };
+
+  // "Shrink to fit" - the inverse: scale each clip so it is fully visible
+  // inside the project frame at max size, aspect preserved. A vertical phone
+  // clip on a horizontal project shrinks to full height, pillarboxed, so the
+  // whole screen shows in preview and export instead of cropping.
+  const shrinkToFit = async () => {
+    for (const c of croppableClips) {
+      const box = fitCanvasBox(c, projectRes.width, projectRes.height);
+      if (box) await updateClip(c.id, box);
     }
     onClose();
   };
@@ -233,9 +235,52 @@ export function TrackContextMenu({
         </>
       )}
 
+      {canHaveBackdrop && (
+        <>
+          <Divider />
+          <MenuItem
+            label="Effects…"
+            trailing={<span className="text-zinc-500">{trackEffectSummary(track)}</span>}
+            onClick={() => setShowEffects((v) => !v)}
+          />
+          {showEffects && (
+            <div className="px-2 py-1.5 bg-zinc-950 border-t border-b border-zinc-800 w-72">
+              <EffectsPanel
+                values={track}
+                onChange={(patch) => updateTrack(track.id, patch)}
+                compact
+                timing={{
+                  windows: track.effectWindows ?? [],
+                  timeBase: "timeline",
+                  defaultSpan: { start: 0, end: Math.max(0.5, Math.round(trackEndTime(track) * 100) / 100) },
+                  onAdd: (effect, span) => addEffectWindow({ trackId: track.id }, { effect, startTime: span.start, endTime: span.end }),
+                  onUpdate: (id, patch) => updateEffectWindow(id, patch),
+                  onDelete: (id) => deleteEffectWindow(id),
+                }}
+              />
+            </div>
+          )}
+        </>
+      )}
+
+      {(track.clips || []).length >= 2 && (
+        <>
+          <Divider />
+          <MenuItem
+            label="Align clips end to end"
+            trailing={<span className="text-zinc-500">close gaps</span>}
+            onClick={() => {
+              closeTrackGaps(track.id).catch((e) => console.error("[close-gaps] failed", e));
+              onClose();
+            }}
+          />
+        </>
+      )}
+
       {canCrop && (
         <>
           <Divider />
+          <MenuItem label="Shrink to fit frame" onClick={shrinkToFit} />
           <MenuItem label="Crop to fill frame (center)" onClick={cropToFill} />
           <MenuItem label="Reset crop & position" onClick={resetCrop} />
         </>
@@ -321,4 +366,35 @@ function VolumeRow({ track }: { track: Track }) {
       </span>
     </div>
   );
+}
+
+/** Short readout of which effects a track applies, for the menu row. */
+function trackEffectSummary(track: Track): string {
+  const on: string[] = [];
+  if (track.chromaKeyEnabled) on.push("key");
+  if (track.ccEnabled) on.push("color");
+  if (track.lookPreset && track.lookPreset !== "none") on.push("look");
+  if (track.duotoneEnabled) on.push("duotone");
+  if ((track.posterizeLevels ?? 0) >= 2) on.push("poster");
+  if (track.halftoneEnabled) on.push("halftone");
+  if (track.regionEnabled) on.push("region");
+  if (track.compressionEnabled) on.push("compression");
+  if (track.glitchEnabled) on.push("glitch");
+  if ((track.chromaticAberration ?? 0) > 0) on.push("CA");
+  if (track.vhsEnabled) on.push("VHS");
+  if (track.filmEnabled) on.push("film");
+  if (track.crtEnabled) on.push("CRT");
+  if ((track.motionShake ?? 0) > 0 || (track.motionPulse ?? 0) > 0) on.push("motion");
+  if ((track.letterboxRatio ?? 0) > 0) on.push("bars");
+  return on.length ? on.join(" + ") : "none";
+}
+
+/** Timeline second at which the track's last clip ends (constant speed). */
+function trackEndTime(track: Track): number {
+  let end = 0;
+  for (const c of track.clips || []) {
+    const rawDur = (c.trimEnd || c.duration || 0) - (c.trimStart || 0);
+    end = Math.max(end, (c.offset || 0) + rawDur / (c.speed || 1));
+  }
+  return end;
 }

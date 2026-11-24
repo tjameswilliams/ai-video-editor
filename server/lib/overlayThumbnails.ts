@@ -24,6 +24,7 @@ import { mkdir, rename, rm } from "fs/promises";
 import { getUploadsDir, getApiOrigin, getChromeExecutablePath } from "./config";
 import { getRemotionBundle } from "./remotionBundle";
 import { withRemotionRender } from "./remotionRenderGate";
+import { touchCacheEntry } from "./remotionCachePrune";
 import { db, schema } from "../db/client";
 import { eq } from "drizzle-orm";
 
@@ -98,7 +99,10 @@ export async function ensureOverlayThumbs(
   const thumbsDir = resolve(cacheDir(), `${hash}.thumbs`);
   if (existsSync(thumbsDir)) {
     const files = readdirSync(thumbsDir).filter((f) => f.endsWith(".jpg"));
-    if (files.length >= THUMB_COUNT) return { dir: thumbsDir, count: files.length };
+    if (files.length >= THUMB_COUNT) {
+      await touchCacheEntry(thumbsDir);
+      return { dir: thumbsDir, count: files.length };
+    }
   }
 
   // Back off if a recent render for this exact overlay failed.

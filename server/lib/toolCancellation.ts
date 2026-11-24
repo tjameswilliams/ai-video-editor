@@ -39,6 +39,8 @@ const CANCELLABLE_TOOL_NAMES = new Set([
   "generate_tts",
   "generate_audio",
   "run_fflf_workflow",
+  "comfy_run_graph",
+  "comfy_mcp_call",
 ]);
 
 export function isCancellableTool(name: string): boolean {

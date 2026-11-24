@@ -20,6 +20,7 @@ import {
   parseInputMap, validateInputMap, checkTypeExpectations, summarizeMap, EMPTY_MAP,
   type WorkflowInputMap, type FieldRequirement,
 } from "../lib/workflowInputMap";
+import { startSkillBuild } from "../lib/skillAgent";
 
 const app = new Hono();
 
@@ -289,7 +290,10 @@ app.post("/plugins/comfyui/map-sessions/:id/accept", async (c) => {
     .where(eq(schema.workflowMapSessions.id, session.id));
 
   const [wf] = await db.select().from(schema.workflows).where(eq(schema.workflows.id, session.workflowId));
-  return c.json({ success: true, workflow: { ...wf, workflowJson: undefined }, summary: summarizeMap(map) });
+  // The skill is written against the confirmed input contract, so the first
+  // confirmed map is the moment to research one.
+  const skillStarted = !!wf && !wf.promptGuide?.trim() && startSkillBuild(wf.id);
+  return c.json({ success: true, workflow: { ...wf, workflowJson: undefined }, summary: summarizeMap(map), skillStarted });
 });
 
 app.post("/plugins/comfyui/map-sessions/:id/abandon", async (c) => {

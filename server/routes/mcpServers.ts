@@ -7,7 +7,9 @@ import { mcpClientManager } from "../lib/mcp/clientManager";
 const app = new Hono();
 
 app.get("/mcp-servers", async (c) => {
-  const rows = await db.select().from(schema.mcpServers);
+  // The first-party ComfyUI MCP row is managed in Settings > ComfyUI.
+  const all: Array<typeof schema.mcpServers.$inferSelect> = await db.select().from(schema.mcpServers);
+  const rows = all.filter((r) => !r.role);
   const connectedIds = mcpClientManager.getConnectedServerIds();
   const result = rows.map((r) => ({
     ...r,

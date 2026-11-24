@@ -42,6 +42,29 @@ async function getAvailablePort(): Promise<number> {
   });
 }
 
+function isPortFree(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.once("error", () => resolve(false));
+    srv.listen(port, () => srv.close(() => resolve(true)));
+  });
+}
+
+const DEFAULT_PORT = 3084;
+
+/**
+ * Prefer a stable port so saved external MCP client configs (Settings,
+ * External Agents) survive restarts; a random port would invalidate them
+ * every launch. Falls back to a random free port only when the preferred
+ * one is occupied.
+ */
+async function getPreferredPort(): Promise<number> {
+  const preferred = Number(process.env.AVE_PORT) || DEFAULT_PORT;
+  if (await isPortFree(preferred)) return preferred;
+  console.warn(`[electron] Port ${preferred} is in use; falling back to a random port. Saved external agent configs may need updating.`);
+  return getAvailablePort();
+}
+
 /**
  * The packaged app bundle is signed and must never be written to (a modified
  * bundle fails Gatekeeper's signature check on next launch) - but custom
@@ -102,6 +125,13 @@ async function startServer(port: number) {
 
   const projectRoot = path.join(__dirname, "..", "..");
 
+  // scripts/launch-electron.sh starts the unpackaged app through LaunchServices,
+  // which leaves cwd at "/". The dev server code resolves a few paths
+  // (infographics, package.json) against cwd, so restore the project root.
+  if (!app.isPackaged) {
+    try { process.chdir(projectRoot); } catch { /* keep the inherited cwd */ }
+  }
+
   seedInfographicsWorkspace(projectRoot);
 
   configure({
@@ -140,7 +170,10 @@ async function startServer(port: number) {
   });
 
   const { serve } = await import("@hono/node-server");
-  server = serve({ fetch: honoApp.fetch, port, hostname: "127.0.0.1" });
+  // server/index has already read the LAN toggle during its import above.
+  const { isLanEnabled } = await import("../server/lib/remoteGuard");
+  const hostname = isLanEnabled() ? "0.0.0.0" : "127.0.0.1";
+  server = serve({ fetch: honoApp.fetch, port, hostname });
   const { setApiPort } = await import("../server/lib/config");
   setApiPort(port);
   console.log(`[electron] Server listening on http://localhost:${port}`);
@@ -212,6 +245,39 @@ function configureMediaPermissions() {
   });
 }
 
+/**
+ * "Save frame" from the preview: grab the given region of the renderer
+ * (exactly what the preview shows, overlays and effects included), scale it
+ * to the project resolution, and write it as a JPEG into ~/Downloads.
+ * Returns the saved path.
+ */
+function registerFrameCapture() {
+  ipcMain.handle(
+    "save-frame-capture",
+    async (
+      e,
+      req: { rect: { x: number; y: number; width: number; height: number }; width: number; height: number; fileName: string },
+    ) => {
+      const rect = {
+        x: Math.round(req.rect.x),
+        y: Math.round(req.rect.y),
+        width: Math.max(1, Math.round(req.rect.width)),
+        height: Math.max(1, Math.round(req.rect.height)),
+      };
+      let image = await e.sender.capturePage(rect);
+      if (req.width > 0 && req.height > 0) {
+        image = image.resize({ width: Math.round(req.width), height: Math.round(req.height), quality: "best" });
+      }
+      const dir = app.getPath("downloads");
+      const safe = (req.fileName || "frame").replace(/[^\w.-]+/g, "_").replace(/\.jpe?g$/i, "") || "frame";
+      let dest = path.join(dir, `${safe}.jpg`);
+      for (let i = 2; existsSync(dest); i++) dest = path.join(dir, `${safe}-${i}.jpg`);
+      writeFileSync(dest, image.toJPEG(92));
+      return dest;
+    },
+  );
+}
+
 function createMenu() {
   const template: Electron.MenuItemConstructorOptions[] = [
     {
@@ -277,9 +343,10 @@ app.whenReady().then(async () => {
       if (!icon.isEmpty()) app.dock.setIcon(icon);
     }
 
-    const port = await getAvailablePort();
+    const port = await getPreferredPort();
     await startServer(port);
     configureMediaPermissions();
+    registerFrameCapture();
     createMenu();
     createWindow(port);
   } catch (err) {
@@ -311,7 +378,7 @@ app.on("window-all-closed", async () => {
 app.on("activate", async () => {
   if (mainWindow === null) {
     try {
-      const port = await getAvailablePort();
+      const port = await getPreferredPort();
       await startServer(port);
       createWindow(port);
     } catch (err) {

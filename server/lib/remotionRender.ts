@@ -24,6 +24,7 @@ import { getUploadsDir, getApiOrigin, getChromeExecutablePath } from "./config";
 import { getRemotionBundle } from "./remotionBundle";
 import { withRemotionRender } from "./remotionRenderGate";
 import { customComponentSourceHash } from "./codegen/compile";
+import { touchCacheEntry } from "./remotionCachePrune";
 import type { OverlaySpec } from "./video";
 
 // Each renderMedia call spawns its own Chromium and registers a set of
@@ -133,6 +134,7 @@ export async function renderOverlayToWebM(
   // would cause FFmpeg to fail with "EBML header parsing failed" on the next
   // export. Treat empty entries as misses so they get rewritten.
   if (existsSync(cachedPath) && statSync(cachedPath).size > 0) {
+    await touchCacheEntry(cachedPath);
     return { path: cachedPath, durationSec, tempFile: null };
   }
 

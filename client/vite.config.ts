@@ -23,10 +23,13 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5176,
+    // AVE_CLIENT_PORT / AVE_PORT let a launcher (mac-command-center) move the
+    // client and API to alternate ports when the defaults are taken.
+    port: Number(process.env.AVE_CLIENT_PORT) || 5176,
+    strictPort: !!process.env.AVE_CLIENT_PORT,
     proxy: {
       "/api": {
-        target: "http://localhost:3084",
+        target: `http://localhost:${process.env.AVE_PORT || 3084}`,
         changeOrigin: true,
         timeout: 0,
         proxyTimeout: 0,

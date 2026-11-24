@@ -10,6 +10,7 @@ import { StyleguidePickerButton } from "./components/styleguide/StyleguidePicker
 import { OnboardingWizard } from "./components/OnboardingWizard";
 import { PreflightStatus } from "./components/PreflightStatus";
 import { UpdateBanner } from "./components/UpdateBanner";
+import { startAppEvents } from "./lib/appEvents";
 import { IconButton } from "./components/ui/IconButton";
 import { Icon } from "./components/ui/Icon";
 
@@ -58,6 +59,9 @@ export default function App() {
     loadFolders();
     loadSettings();
     loadStyleguides();
+    // Live change feed: projects, assets, and runs created outside this
+    // window (external agents over MCP) show up without a reload.
+    return startAppEvents();
   }, []);
 
   useEffect(() => {

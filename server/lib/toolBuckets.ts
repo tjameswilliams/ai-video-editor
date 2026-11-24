@@ -39,16 +39,16 @@ export const TOOL_BUCKETS: readonly ToolBucket[] = [
   {
     id: "timeline_editing",
     label: "Timeline Editing",
-    description: "Clip, track, and marker operations - adding, splitting, trimming, moving, deleting, speed, fade, chroma key, track mixing.",
+    description: "Clip, track, and marker operations - adding, splitting, trimming, moving, deleting, speed, fade, chroma key, stylized effects (VHS, CRT, chromatic aberration), track mixing.",
     alwaysOn: false,
     toolNames: [
-      "add_clip", "split_clip", "trim_clip", "move_clip", "delete_clip",
+      "add_clip", "split_clip", "trim_clip", "move_clip", "close_track_gaps", "delete_clip",
       "duplicate_clip", "freeze_frame",
-      "set_clip_speed", "set_clip_fade", "set_clip_chroma_key", "set_clip_lock",
+      "set_clip_speed", "set_clip_fade", "set_clip_chroma_key", "set_clip_effect", "set_clip_lock",
       "detect_silence", "remove_silence", "remove_track_silence",
       "add_track", "delete_track", "rename_track", "reorder_tracks",
       "set_track_volume", "set_track_enabled", "set_track_mute",
-      "set_track_visibility", "set_track_backdrop",
+      "set_track_visibility", "set_track_backdrop", "set_track_effect",
       "add_marker", "list_markers", "delete_marker",
     ],
   },
@@ -79,7 +79,7 @@ export const TOOL_BUCKETS: readonly ToolBucket[] = [
     description: "Ken Burns zooms and interactive hotspots layered onto clips.",
     alwaysOn: false,
     toolNames: [
-      "add_zoom", "update_zoom", "delete_zoom", "list_zooms", "suggest_zooms",
+      "add_zoom", "update_zoom", "delete_zoom", "list_zooms", "suggest_zooms", "track_object_zoom",
       "add_hotspot", "update_hotspot", "delete_hotspot", "list_hotspots",
     ],
   },
@@ -91,6 +91,19 @@ export const TOOL_BUCKETS: readonly ToolBucket[] = [
     toolNames: [
       "generate_video", "generate_image", "generate_tts", "generate_audio",
       "run_fflf_workflow", "extract_last_frame", "extract_audio", "slice_video_tail",
+      "load_workflow_skill",
+    ],
+  },
+  {
+    id: "comfyui_direct",
+    label: "ComfyUI Direct",
+    description: "Work with ComfyUI beyond the registered workflows: inspect installed nodes and models, run modified graphs (e.g. add a LoRA), and call ComfyUI's MCP server.",
+    alwaysOn: false,
+    toolNames: [
+      "comfy_search_nodes", "comfy_node_info", "comfy_list_models", "comfy_get_workflow_graph",
+      "comfy_upload_media", "comfy_run_graph",
+      "comfy_mcp_list_tools", "comfy_mcp_tool_schema", "comfy_mcp_call",
+      "write_scratch_file", "import_scratch_file",
     ],
   },
   {

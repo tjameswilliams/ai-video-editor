@@ -41,7 +41,7 @@ async function extractAudioSegment(srcPath: string, start: number, end: number):
 }
 
 /** Insert an asset record and fire-and-forget the embedding. Returns the asset ID. */
-async function trackAsset(
+export async function trackAsset(
   projectId: string,
   opts: {
     type: string;

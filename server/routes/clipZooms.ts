@@ -4,6 +4,7 @@ import { eq, asc } from "drizzle-orm";
 import { newId } from "../lib/nanoid";
 import { suggestZooms } from "../lib/zoomDetector";
 import { VALID_EASINGS, validateRegion } from "../lib/zoomValidation";
+import { createTrackedZoom } from "../lib/trackedZoom";
 
 const app = new Hono();
 
@@ -17,6 +18,10 @@ interface ZoomBody {
   scale?: number;
   easing?: string;
   order?: number;
+  /** Tracked zooms only. `trackPath: null` drops the track (back to a fixed target). */
+  trackFill?: number | null;
+  trackSmoothing?: number;
+  trackPath?: null;
 }
 
 // List zooms for a clip
@@ -88,6 +93,11 @@ app.put("/clip-zooms/:id", async (c) => {
   if (body.scale !== undefined) updates.scale = body.scale;
   if (body.easing !== undefined && VALID_EASINGS.has(body.easing)) updates.easing = body.easing;
   if (body.order !== undefined) updates.order = body.order;
+  if (body.trackFill !== undefined) {
+    updates.trackFill = body.trackFill && body.trackFill > 0 ? Math.max(5, Math.min(100, body.trackFill)) : null;
+  }
+  if (body.trackSmoothing !== undefined) updates.trackSmoothing = Math.max(0, Math.min(2, body.trackSmoothing));
+  if (body.trackPath === null) updates.trackPath = null;
 
   await db.update(schema.clipZooms).set(updates).where(eq(schema.clipZooms.id, id));
   const [updated] = await db.select().from(schema.clipZooms).where(eq(schema.clipZooms.id, id));
@@ -99,6 +109,17 @@ app.delete("/clip-zooms/:id", async (c) => {
   const id = c.req.param("id");
   await db.delete(schema.clipZooms).where(eq(schema.clipZooms.id, id));
   return c.json({ success: true });
+});
+
+// Track an object from a click (x, y) or box on the frame at `time`, and
+// create a zoom region that follows it. Runs the tracker synchronously, so
+// the request lasts as long as the tracking does.
+app.post("/clips/:clipId/zooms/track", async (c) => {
+  const clipId = c.req.param("clipId");
+  const body = await c.req.json().catch(() => ({}));
+  const result = await createTrackedZoom(clipId, body);
+  if (!result.ok) return c.json({ error: result.error }, result.status);
+  return c.json({ zoom: result.zoom, lost: result.lost, trackedSeconds: result.trackedSeconds }, 201);
 });
 
 // Suggest zoom regions via AI vision

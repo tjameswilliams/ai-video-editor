@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { newId } from "../nanoid";
 import { suggestZooms } from "../zoomDetector";
 import { VALID_EASINGS, getEffectiveDur, validateRegion } from "../zoomValidation";
+import { createTrackedZoom } from "../trackedZoom";
 
 export const zoomTools: Record<string, ToolHandler> = {
   add_zoom: async (args) => {
@@ -36,6 +37,34 @@ export const zoomTools: Record<string, ToolHandler> = {
     return { success: true, result: { zoomId: id } };
   },
 
+  track_object_zoom: async (args) => {
+    const clipId = args.clip_id as string;
+    if (!clipId) return { success: false, result: "clip_id is required" };
+    const hasBox = args.box_width !== undefined && args.box_height !== undefined;
+    const result = await createTrackedZoom(clipId, {
+      time: Number(args.time ?? 0),
+      x: args.x !== undefined ? Number(args.x) : undefined,
+      y: args.y !== undefined ? Number(args.y) : undefined,
+      box: hasBox
+        ? { x: Number(args.box_x ?? 0), y: Number(args.box_y ?? 0), w: Number(args.box_width), h: Number(args.box_height) }
+        : undefined,
+      scale: args.scale !== undefined ? Number(args.scale) : undefined,
+      fill: args.fill !== undefined ? Number(args.fill) : undefined,
+      endTime: args.end_time !== undefined ? Number(args.end_time) : undefined,
+    });
+    if (!result.ok) return { success: false, result: result.error };
+    return {
+      success: true,
+      result: {
+        zoomId: result.zoom.id,
+        startTime: result.zoom.startTime,
+        endTime: result.zoom.endTime,
+        trackedSeconds: Number(result.trackedSeconds.toFixed(2)),
+        objectLostBeforeEnd: result.lost,
+      },
+    };
+  },
+
   update_zoom: async (args) => {
     const zoomId = args.zoom_id as string;
     if (!zoomId) return { success: false, result: "zoom_id is required" };
@@ -62,6 +91,11 @@ export const zoomTools: Record<string, ToolHandler> = {
     if (args.easing !== undefined && VALID_EASINGS.has(String(args.easing))) {
       updates.easing = String(args.easing);
     }
+    if (args.fill !== undefined) {
+      const fill = Number(args.fill);
+      updates.trackFill = fill > 0 ? Math.max(5, Math.min(100, fill)) : null;
+    }
+    if (args.smoothing !== undefined) updates.trackSmoothing = Math.max(0, Math.min(2, Number(args.smoothing)));
 
     await db.update(schema.clipZooms).set(updates).where(eq(schema.clipZooms.id, zoomId));
     return { success: true, result: "Zoom updated" };
@@ -82,7 +116,12 @@ export const zoomTools: Record<string, ToolHandler> = {
     if (!clipId) return { success: false, result: "clip_id is required" };
     const rows = await db.select().from(schema.clipZooms)
       .where(eq(schema.clipZooms.clipId, clipId));
-    return { success: true, result: rows };
+    // The raw track is thousands of numbers; tell the agent it exists instead.
+    const summary = rows.map(({ trackPath, ...rest }: typeof schema.clipZooms.$inferSelect) => ({
+      ...rest,
+      tracked: !!trackPath,
+    }));
+    return { success: true, result: summary };
   },
 
   suggest_zooms: async (args) => {

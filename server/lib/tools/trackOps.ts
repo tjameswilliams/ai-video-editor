@@ -3,6 +3,8 @@ import { db, schema } from "../../db/client";
 import { eq } from "drizzle-orm";
 import { newId } from "../nanoid";
 import { snapshotTrack, withUndo } from "../trackHelpers";
+import { effectUpdatesFromArgs } from "../effectFields";
+import { applyEffectWindowArgs } from "../effectWindowOps";
 
 export const trackOpsTools: Record<string, ToolHandler> = {
   add_track: async (args, projectId) => {
@@ -163,6 +165,34 @@ export const trackOpsTools: Record<string, ToolHandler> = {
    * for infographics on top. Clip-level overrides win over this if set on
    * individual clips.
    */
+  /**
+   * Switch a GPU effect on or off for a whole video track. Every clip on the
+   * track gets it unless the clip enables the same effect with its own settings.
+   */
+  set_track_effect: async (args, projectId, undoContext) => {
+    const trackId = args.track_id as string;
+    const [track] = await db.select().from(schema.tracks).where(eq(schema.tracks.id, trackId));
+    if (!track) return { success: false, result: "Track not found" };
+    if (track.type !== "video") return { success: false, result: "Effects only apply to video tracks" };
+    const parsed = effectUpdatesFromArgs(args);
+    if (!parsed.ok) return { success: false, result: parsed.error };
+
+    return withUndo({
+      undoContext, projectId, toolName: "set_track_effect",
+      label: `Track effect: ${parsed.summary}`,
+      snapshotBefore: async () => ({ snapshots: [await snapshotTrack(trackId)] }),
+      execute: async () => {
+        await db.update(schema.tracks)
+          .set({ ...parsed.updates, updatedAt: new Date().toISOString() })
+          .where(eq(schema.tracks.id, trackId));
+        const timing = await applyEffectWindowArgs({ trackId }, args.effect as string, args);
+        if (!timing.ok) return { result: `Track effect updated: ${parsed.summary}, but timing was rejected: ${timing.error}` };
+        return { result: `Track effect updated: ${parsed.summary}${timing.summary ? `, ${timing.summary}` : ""}` };
+      },
+      snapshotAfter: async () => [await snapshotTrack(trackId)],
+    });
+  },
+
   set_track_backdrop: async (args, projectId, undoContext) => {
     const trackId = args.track_id as string;
     const effect = args.effect as string | undefined;

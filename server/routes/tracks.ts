@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { db, schema } from "../db/client";
 import { eq, asc } from "drizzle-orm";
 import { newId } from "../lib/nanoid";
-import { getMediaInfoForUpload, getFilePath, generateWaveformData, computeEffectiveDuration, transcodeToH264Mp4 } from "../lib/video";
+import { getMediaInfoForUpload, getFilePath, generateWaveformData, computeEffectiveDuration, transcodeToH264Mp4, ensureExportFriendlyVideo } from "../lib/video";
 import { generateThumbnails } from "../lib/thumbnails";
 import { resolve } from "path";
 import { getUploadsDir } from "../lib/config";
@@ -33,27 +33,34 @@ app.get("/projects/:projectId/tracks", async (c) => {
           ...clip,
           zooms: [] as Array<typeof schema.clipZooms.$inferSelect>,
           hotspots: [] as Array<typeof schema.hotspots.$inferSelect>,
+          effectWindows: [] as Array<typeof schema.effectWindows.$inferSelect>,
         };
       }
-      const [zooms, hotspots] = await Promise.all([
+      const [zooms, hotspots, effectWindows] = await Promise.all([
         db.select().from(schema.clipZooms)
           .where(eq(schema.clipZooms.clipId, clip.id))
           .orderBy(asc(schema.clipZooms.startTime)),
         db.select().from(schema.hotspots)
           .where(eq(schema.hotspots.clipId, clip.id))
           .orderBy(asc(schema.hotspots.time)),
+        db.select().from(schema.effectWindows)
+          .where(eq(schema.effectWindows.clipId, clip.id))
+          .orderBy(asc(schema.effectWindows.startTime)),
       ]);
-      return { ...clip, zooms, hotspots };
+      return { ...clip, zooms, hotspots, effectWindows };
     }));
     const trackTransitions = await db.select().from(schema.transitions)
       .where(eq(schema.transitions.trackId, track.id));
+    const trackEffectWindows = await db.select().from(schema.effectWindows)
+      .where(eq(schema.effectWindows.trackId, track.id))
+      .orderBy(asc(schema.effectWindows.startTime));
     if (track.type === "graphics") {
       const overlays = await db.select().from(schema.overlays)
         .where(eq(schema.overlays.trackId, track.id))
         .orderBy(asc(schema.overlays.startTime));
-      result.push({ ...track, clips: clipsWithZooms, overlays, transitions: trackTransitions });
+      result.push({ ...track, clips: clipsWithZooms, overlays, transitions: trackTransitions, effectWindows: trackEffectWindows });
     } else {
-      result.push({ ...track, clips: clipsWithZooms, overlays: [], transitions: trackTransitions });
+      result.push({ ...track, clips: clipsWithZooms, overlays: [], transitions: trackTransitions, effectWindows: trackEffectWindows });
     }
   }
   return c.json(result);
@@ -77,6 +84,16 @@ app.post("/projects/:projectId/tracks/upload", async (c) => {
   const filePath = resolve(uploadsDir, storedName);
   const arrayBuffer = await file.arrayBuffer();
   await writeFile(filePath, Buffer.from(arrayBuffer));
+
+  // Normalize before probing so the stored dimensions/codec describe the file
+  // the preview and export will actually read. Phone HEVC in particular gets
+  // its rotation applied differently by Chromium and ffmpeg; re-encoding to
+  // H.264 here bakes the orientation in once, so both agree from the start
+  // instead of the first export silently rewriting the file underneath the
+  // clip's metadata.
+  await ensureExportFriendlyVideo(filePath).catch((err) => {
+    console.warn("[upload] source normalization failed, keeping original:", storedName, err);
+  });
 
   const info = await getMediaInfoForUpload(filePath);
   const now = new Date().toISOString();
@@ -141,7 +158,7 @@ app.post("/projects/:projectId/tracks/upload", async (c) => {
     width: info.hasVideo ? info.width : undefined,
     height: info.hasVideo ? info.height : undefined,
     duration: info.duration,
-    fileSize: arrayBuffer.byteLength,
+    fileSize: statSync(filePath).size,
     onTimeline: 1,
     createdAt: now,
     updatedAt: now,
@@ -304,6 +321,20 @@ app.post("/clips/:clipId/downsample", async (c) => {
   return c.json(result.result);
 });
 
+// Pack a track's clips end to end in start-time order, closing the gaps left
+// by trimming. Undoable: registers a UI-sourced undo group.
+app.post("/tracks/:id/close-gaps", async (c) => {
+  const id = c.req.param("id");
+  const [track] = await db.select().from(schema.tracks).where(eq(schema.tracks.id, id));
+  if (!track) return c.json({ error: "Track not found" }, 404);
+  const { executeToolCall } = await import("../lib/toolExecutor");
+  const result = await executeToolCall("close_track_gaps", { track_id: id }, track.projectId, {
+    groupId: newId(),
+    seq: 0,
+  });
+  return c.json(result);
+});
+
 // Update a track
 app.put("/tracks/:id", async (c) => {
   const id = c.req.param("id");
@@ -340,6 +371,12 @@ app.post("/tracks/:trackId/clips/upload", async (c) => {
   const filePath = resolve(uploadsDir, storedName);
   const arrayBuffer = await file.arrayBuffer();
   await writeFile(filePath, Buffer.from(arrayBuffer));
+
+  // See the project-level upload route: bake orientation / codec now so the
+  // preview and export read the same pixels.
+  await ensureExportFriendlyVideo(filePath).catch((err) => {
+    console.warn("[upload] source normalization failed, keeping original:", storedName, err);
+  });
 
   const info = await getMediaInfoForUpload(filePath);
   const now = new Date().toISOString();
@@ -401,7 +438,7 @@ app.post("/tracks/:trackId/clips/upload", async (c) => {
     width: info.hasVideo ? info.width : undefined,
     height: info.hasVideo ? info.height : undefined,
     duration: info.duration,
-    fileSize: arrayBuffer.byteLength,
+    fileSize: statSync(filePath).size,
     onTimeline: 1,
     createdAt: now,
     updatedAt: now,

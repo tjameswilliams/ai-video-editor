@@ -94,7 +94,17 @@ export function getSystemPrompt(context: {
     inputContract?: string;
     /** r2v only: reference-slot capacities, used to scale the prompt guide. */
     referenceSlots?: { images: number; audios: number; videos: number };
+    /** The "when to use" half of the workflow's researched skill. */
+    usageNotes?: string;
+    /** True when a prompting guide exists (fetched with load_workflow_skill). */
+    hasSkill?: boolean;
   }>;
+  /**
+   * Direct ComfyUI access beyond registered workflows. Present when the
+   * comfyui_direct tool bucket is on; mcp describes the first-party ComfyUI
+   * MCP server's live state.
+   */
+  comfyDirect?: { mcp: { status: string; toolCount: number; error?: string } | null };
   recentAssets?: Array<{ id: string; type: string; prompt: string | null; description: string | null; createdAt: string; onTimeline: boolean }>;
   selectedAssetId?: string | null;
   selectedAssetDetails?: Record<string, unknown> | null;
@@ -116,6 +126,7 @@ You have access to tools for:
 - Clip operations: add, split, trim, move, delete, duplicate clips
 - Dead air / silence removal: When the user asks to remove, cut, trim, or speed up "dead air", "silences", "dead sections", "pauses", "gaps", or "quiet parts", use remove_silence (action='remove' to cut and close gaps - default for tutorials/talking-head; action='speed_up' to keep but accelerate them). CRITICAL: do NOT compute cut points from the transcript - transcript timestamps drift from the audio and cause cuts that clip into words. remove_silence reads the actual waveform and pads boundaries so speech is never clipped. Use detect_silence first only if the user wants to inspect/confirm the regions before editing.
 - Track management: add, delete, rename, reorder tracks, set volume/mute/visibility, set per-track backdrop look (set_track_backdrop with effect: mute/mono/dim/blur/tint) to tone down footage so infographics placed on top pop
+- Effects: set_clip_effect / set_track_effect apply GPU shader effects - 'color_correction' (exposure, contrast, saturation, temperature, tint, vignette), 'look' (named grades: tealOrange, vintage, faded, bwContrast, cinematic), 'region' (blur or pixelate a rectangle: use this when asked to hide, censor, or blur an email, key, face, or password on screen; x/y/width/height are % of the frame from the top-left), 'glitch', 'old_film', 'duotone', 'posterize', 'halftone', 'motion' (camera shake, beat zoom pulse), 'letterbox' (cinematic bars), 'compression' (bad-bitrate blocking, banding, dropped blocks), 'vhs', 'crt', 'chromatic_aberration', 'chroma_key'. Use the track form for a whole-video look ("make it look like an old tape", "give it a cinematic grade") and the clip form for one shot; a clip's own setting overrides the track's for that effect. To find where something is on screen for a region effect, use suggest_annotation_position or describe_frame_at first. Effects can be timed: pass start_time/end_time (clip seconds for set_clip_effect, timeline seconds for set_track_effect) with fade_in/fade_out to apply an effect for part of a clip ("glitch for one second at the cut", "blur the key only while it is visible"); omit them for the whole clip.
 - Audio separation: extract audio from video clips into separate audio tracks
 - AI generation: generate video, images, music/audio, and speech using configured plugins. For images, use generate_image with plugin='comfyui-image' (ComfyUI workflows) or plugin='nano-banana' (Nano Banana, fast, supports compositing/editing multiple images). For music, use generate_audio with tags (style) and lyrics (song text with [Verse], [Chorus] markers). For text-to-speech, use generate_tts with the text to speak; it uses voice cloning from a default or user-uploaded voice file. For IA2V (image+audio to video, e.g. talking head), use generate_video with start_frame/source_clip_id AND source_audio/source_audio_clip_id. Generated audio/speech goes to an audio track.
 - MUSIC VIDEO RECIPE (per-segment, MANDATORY when the user asks for a music video built from segments): (1) split_clip the song into N segments at content boundaries; (2) for EACH segment, call generate_image with a distinct prompt grounded in the lyrics/scene at that timestamp - do not reuse one image across segments; (3) for EACH segment, call generate_video as IA2V with that segment's image as start_frame AND that segment's audio clip ID as source_audio_clip_id. Critical: each generate_video call must use a DIFFERENT source_audio_clip_id (the segment's clip ID, not the original full-song clip ID). The tool extracts each segment's audio window automatically; passing the original song's clip ID across calls will animate every segment to the opening of the song. Place each generated video on the timeline at the same offset as its matching audio segment.
@@ -128,6 +139,7 @@ You have access to tools for:
   1. PREFERRED: hotspots - drop user-intent points via add_hotspot(clip_id, time, target_x, target_y, kind=click|typing|scroll|look). Each hotspot deterministically generates a polished zoom region (pre-roll, hold-after, asymmetric easing). The user can also place hotspots manually in the editor. Hotspot CRUD auto-regenerates the linked zooms - never call both add_hotspot AND add_zoom for the same moment.
   2. Auto-detect: suggest_zooms scans the clip with frame-pair diffing to find clicks/typing/scrolls, returns shaped regions for you to confirm + add_zoom.
   3. Manual: add_zoom directly when you need a one-off without a hotspot anchor (e.g. "look at this for 5 seconds").
+  4. Follow a moving subject: track_object_zoom(clip_id, time, x, y) tracks an object (bird, ball, person, car) from that frame and keeps the zoom centred on it. View a frame first to locate the object.
   KEY RULE: zoom regions must HOLD through the entire action, not just the trigger - a click is the start of an event, the resulting modal/animation/state-change is part of it, plus ~1s of linger so viewers can register what happened. Don't bounce in/out for events within ~3s of each other; merge or hold across them.
 - Transcription: speech-to-text transcription, search transcriptions by text or meaning, rename speakers
 - Scene analysis: detect scene changes, capture key frames, describe visual content with AI vision, search scenes by description
@@ -284,9 +296,12 @@ For simple tasks (1-2 operations), skip planning and execute directly.`;
     prompt += `\n\nAVAILABLE GENERATION WORKFLOWS:`;
     let anyMapped = false;
     let anyEmbeddedAudio = false;
+    let anySkill = false;
     for (const wf of context.availableWorkflows) {
-      prompt += `\n- "${wf.name}" (ID: ${wf.id}, type: ${wf.type}${wf.isDefault ? ", default" : ""})`;
+      prompt += `\n- "${wf.name}" (ID: ${wf.id}, type: ${wf.type}${wf.isDefault ? ", default" : ""}${wf.hasSkill ? ", has prompting skill" : ""})`;
       if (wf.description) prompt += `\n  ${wf.description}`;
+      if (wf.usageNotes && wf.usageNotes !== wf.description) prompt += `\n  USE: ${wf.usageNotes}`;
+      if (wf.hasSkill) anySkill = true;
       // The behavioral rule travels with the workflow rather than sitting in a
       // general instruction, because the mistake it prevents is made per-clip.
       const typeNote = WORKFLOW_TYPE_AGENT_NOTE[wf.type as WorkflowType];
@@ -334,6 +349,12 @@ For simple tasks (1-2 operations), skip planning and execute directly.`;
       }
     }
     prompt += `\nUse workflow_id parameter with generate_video or generate_image to select a specific workflow.`;
+    if (anySkill) {
+      // The guide is loaded on demand so the list stays short however many
+      // workflows are registered. Models differ sharply in how they want to be
+      // prompted, and a generic prompt wastes a render.
+      prompt += `\nWORKFLOW SKILLS: workflows marked "has prompting skill" carry a researched prompting guide for their exact model (prompt structure, tags vs prose, how to describe motion, camera and audio, resolutions and pitfalls). Call load_workflow_skill(workflow_id) before the FIRST time you write a prompt for that workflow in this conversation, then write every prompt for it the way the skill says. If you delegate generation, name the workflow in the brief: the sub-agent loads the skill itself.`;
+    }
     if (anyMapped) {
       // Without this, a model seeing an OPTIONAL field tends to fill it in
       // "helpfully" on every call - which is precisely the behavior the
@@ -343,6 +364,20 @@ For simple tasks (1-2 operations), skip planning and execute directly.`;
         `\n- OPTIONAL fields must be set ONLY when the user's request actually calls for what the field does. Leaving one out is the normal case, not an omission to correct - the workflow's own value stands.` +
         `\nWorkflows with no INPUTS listed take the standard parameters only.`;
     }
+  }
+
+  if (context.comfyDirect) {
+    const mcp = context.comfyDirect.mcp;
+    prompt += `\n\nDIRECT COMFYUI ACCESS (beyond registered workflows):` +
+      `\nWhen no registered workflow does what the user needs (add a LoRA to a workflow, an upscale, a depth or pose map, background removal, a node or model the workflows do not use), drive ComfyUI directly:` +
+      `\n- comfy_search_nodes, comfy_node_info, comfy_list_models: find out what the ComfyUI server has installed (e.g. comfy_list_models(folder: "loras")).` +
+      `\n- comfy_get_workflow_graph: start from a registered workflow's API graph and modify it (insert a LoraLoader between the model loader and its consumers, swap a checkpoint, add an upscale pass) rather than writing a graph from nothing.` +
+      `\n- comfy_upload_media then comfy_run_graph: put a project file on the server and run an API-format graph there. The output is added to the asset library; place it with add_clip like any generated asset.` +
+      `\n- comfy_mcp_list_tools, comfy_mcp_tool_schema, comfy_mcp_call: ComfyUI's own MCP server (templates, model and node search, workflow validation, job control). MCP tools that take a file path need a real file: write it with write_scratch_file, and bring an output file into the asset library with import_scratch_file.` +
+      (mcp
+        ? `\n  ComfyUI MCP: ${mcp.status}${mcp.status === "connected" ? ` (${mcp.toolCount} tools)` : mcp.error ? ` (${mcp.error})` : ""}.`
+        : `\n  ComfyUI MCP: not enabled. The user can turn it on in Settings > ComfyUI.`) +
+      `\nVerify before you run: a class_type or model file that is not installed makes ComfyUI reject or silently prune the branch. A modified graph is a one-off: it does not change the registered workflow. If the variation works and the user will want it again, suggest they save it as a workflow in Settings > ComfyUI.`;
   }
 
   // Attached styleguides (brand context)

@@ -1,11 +1,11 @@
 import { resolve, dirname, join } from "path";
 import { existsSync, mkdirSync, statSync } from "fs";
-import { rename, unlink } from "fs/promises";
+import { rename, unlink, writeFile } from "fs/promises";
 import { newId } from "./nanoid";
 import { spawnProcess } from "./compat";
 import { debugExport } from "./debugLog";
 import { getUploadsDir, getFfmpegPath, getFfprobePath } from "./config";
-import { buildZoomCropFilter, type ZoomRegion } from "./zoomFilters";
+import { buildZoomFilter, type ZoomRegion } from "./zoomFilters";
 
 export { getUploadsDir };
 
@@ -50,9 +50,14 @@ export function resolveOverlayImagePath(props: Record<string, unknown>): string 
 
 export interface MediaInfo {
   duration: number;
-  // Video
+  // Video. width/height are DISPLAY dimensions: when the container carries a
+  // 90/270 degree rotation (phone footage), the coded frame is sideways and
+  // the two are swapped here, matching what the preview shows and what
+  // ffmpeg's autorotate feeds the export filter graph.
   width?: number;
   height?: number;
+  /** Container display rotation in degrees (0 when absent), normalized to 0/90/180/270. */
+  rotation?: number;
   frameRate?: number;
   videoCodec?: string;
   pixFmt?: string;
@@ -63,6 +68,30 @@ export interface MediaInfo {
   audioCodec?: string;
   hasAudio: boolean;
   format: string;
+}
+
+/**
+ * Read the container's display rotation for a video stream, as ffprobe reports
+ * it: the Display Matrix side data (`rotation`, signed, counter-clockwise
+ * positive) on modern builds, or the legacy `rotate` tag (clockwise degrees)
+ * on older ones. Only the orientation class matters to callers, so the result
+ * is folded to 0/90/180/270 regardless of sign convention.
+ */
+function readDisplayRotation(stream: any): number {
+  let deg: number | null = null;
+  const sideData = Array.isArray(stream?.side_data_list) ? stream.side_data_list : [];
+  for (const sd of sideData) {
+    const r = Number(sd?.rotation);
+    if (Number.isFinite(r)) { deg = r; break; }
+  }
+  if (deg === null && stream?.tags?.rotate !== undefined) {
+    const r = Number(stream.tags.rotate);
+    if (Number.isFinite(r)) deg = r;
+  }
+  if (deg === null) return 0;
+  const folded = ((Math.round(deg) % 360) + 360) % 360;
+  // Snap to the nearest quarter turn; anything else is not a real orientation.
+  return (Math.round(folded / 90) * 90) % 360;
 }
 
 export async function getMediaInfo(filePath: string): Promise<MediaInfo> {
@@ -82,10 +111,18 @@ export async function getMediaInfo(filePath: string): Promise<MediaInfo> {
     frameRate = den ? num / den : num;
   }
 
+  const rotation = videoStream ? readDisplayRotation(videoStream) : 0;
+  let width = videoStream ? parseInt(videoStream.width) : undefined;
+  let height = videoStream ? parseInt(videoStream.height) : undefined;
+  if (rotation === 90 || rotation === 270) {
+    [width, height] = [height, width];
+  }
+
   return {
     duration: parseFloat(info.format?.duration || "0"),
-    width: videoStream ? parseInt(videoStream.width) : undefined,
-    height: videoStream ? parseInt(videoStream.height) : undefined,
+    width,
+    height,
+    rotation: videoStream ? rotation : undefined,
     frameRate,
     videoCodec: videoStream?.codec_name,
     pixFmt: videoStream?.pix_fmt,
@@ -202,9 +239,18 @@ function isExportFriendly(info: MediaInfo): boolean {
  * Make a video file safe for both the preview and the export by re-encoding it
  * to H.264 8-bit in place when its codec/pixel-format isn't universally
  * decodable (e.g. YouTube's VP9/AV1, often 10-bit - which Chromium renders black
- * with "Unsupported pixel format"). No-op and cheap for already-friendly files,
- * so it self-caches: the first export normalizes a clip, later ones skip it.
- * Replaces the file atomically (temp + rename). Returns true if it transcoded.
+ * with "Unsupported pixel format"; iPhone HEVC, whose rotation metadata
+ * Chromium applies differently from ffmpeg, so the preview and the export
+ * disagree about which way is up). The re-encode bakes any container rotation
+ * into the pixels (ffmpeg autorotates on decode), so the output has no
+ * orientation metadata left to misread. No-op and cheap for already-friendly
+ * files, so it self-caches. Replaces the file atomically (temp + rename).
+ * Returns true if it transcoded.
+ *
+ * Because the file changes in place, any clip/asset rows pointing at it hold
+ * stale width/height/codec afterwards: callers with rows to refresh should go
+ * through normalizeClipSource (sourceNormalize.ts) rather than calling this
+ * directly. Run it on freshly uploaded files BEFORE probing them for metadata.
  */
 export async function ensureExportFriendlyVideo(absPath: string): Promise<boolean> {
   if (!existsSync(absPath)) return false;
@@ -974,6 +1020,18 @@ function buildClipFilter(
     vFilter += `,chromakey=color=${ckColor}:similarity=${ckSim}:blend=${ckBlend}`;
   }
 
+  // Zoom regions (fixed or tracked) resample the clip at source resolution,
+  // before it is scaled to the output, so zoomed pixels keep the source's
+  // detail. The filter looks frames up by index, so it needs the stream at
+  // the output frame rate first; the later fps= then passes frames through.
+  const zoomFrag = buildZoomFilter(clip.zooms, frameRate, effectiveDur);
+  if (zoomFrag) {
+    vFilter += `,fps=${frameRate}${zoomFrag}`;
+    debugExport(`[zoom-export] clip ${label}: applying ${clip.zooms?.length ?? 0} zoom region(s), filter length=${zoomFrag.length} chars`);
+  } else {
+    debugExport(`[zoom-export] clip ${label}: NO zoom (zooms=${JSON.stringify(clip.zooms?.map((z) => ({ s: z.startTime, e: z.endTime, sc: z.scale })))})`);
+  }
+
   if (hasCustomCanvas && filterParts) {
     // Custom canvas positioning: scale to target size, then use overlay filter
     // to position on a transparent canvas. overlay supports negative x/y for
@@ -982,15 +1040,8 @@ function buildClipFilter(
     const targetW = Math.round(resolution.width * canvasW / 100) & ~1;
     const targetH = Math.round(resolution.height * canvasH / 100) & ~1;
     vFilter += `,scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:force_divisible_by=2`;
-    const zoomFragCustom = buildZoomCropFilter(clip.zooms, targetW, targetH);
-    if (zoomFragCustom) {
-      vFilter += zoomFragCustom;
-      debugExport(`[zoom-export] clip ${label} (custom-canvas): applying ${clip.zooms?.length ?? 0} zoom region(s)`);
-    } else {
-      debugExport(`[zoom-export] clip ${label} (custom-canvas): NO zoom (zooms=${JSON.stringify(clip.zooms?.map((z) => ({ s: z.startTime, e: z.endTime, sc: z.scale })))})`);
-    }
     vFilter += `,pad=max(${targetW}\\,iw):max(${targetH}\\,ih):(ow-iw)/2:(oh-ih)/2:color=black@0`;
-    vFilter += `,fps=${frameRate}`;
+    vFilter += `,fps=${frameRate},setsar=1`;
 
     // Apply fades before overlay
     if (clip.fadeIn && clip.fadeIn > 0) {
@@ -1011,7 +1062,7 @@ function buildClipFilter(
     // Create transparent canvas at output resolution (exact clip duration)
     const canvasBgLabel = `${label}_bg`;
     filterParts.push(
-      `color=black@0:s=${resolution.width}x${resolution.height}:r=${frameRate}:d=${effectiveDur.toFixed(4)},format=yuva420p[${canvasBgLabel}]`
+      `color=black@0:s=${resolution.width}x${resolution.height}:r=${frameRate}:d=${effectiveDur.toFixed(4)},format=yuva420p,setsar=1[${canvasBgLabel}]`
     );
 
     // Overlay clip onto canvas - negative x/y clips the video at frame edges.
@@ -1027,21 +1078,16 @@ function buildClipFilter(
 
   // Default path: scale to full output resolution
   vFilter += `,scale=${resolution.width}:${resolution.height}:force_original_aspect_ratio=decrease:force_divisible_by=2`;
-  const zoomFragDefault = buildZoomCropFilter(clip.zooms, resolution.width, resolution.height);
-  if (zoomFragDefault) {
-    vFilter += zoomFragDefault;
-    debugExport(`[zoom-export] clip ${label}: applying ${clip.zooms?.length ?? 0} zoom region(s), filter length=${zoomFragDefault.length} chars`);
-  } else {
-    debugExport(`[zoom-export] clip ${label}: NO zoom (zooms=${JSON.stringify(clip.zooms?.map((z) => ({ s: z.startTime, e: z.endTime, sc: z.scale })))})`);
-  }
-
   if (needsAlpha) {
     vFilter += `,pad=max(${resolution.width}\\,iw):max(${resolution.height}\\,ih):(ow-iw)/2:(oh-ih)/2:color=black@0`;
   } else {
     vFilter += `,pad=max(${resolution.width}\\,iw):max(${resolution.height}\\,ih):(ow-iw)/2:(oh-ih)/2`;
   }
 
-  vFilter += `,fps=${frameRate}`;
+  // setsar=1: scale's aspect-preserving rounding (e.g. 1184x800 -> 1598x1080)
+  // leaves a SAR like 3996:3995, and color= gap sources have none (0:1).
+  // concat rejects mismatched SARs, so stamp square pixels on every segment.
+  vFilter += `,fps=${frameRate},setsar=1`;
 
   // Video fade in/out (use alpha fade for clips with transparency)
   if (clip.fadeIn && clip.fadeIn > 0) {
@@ -1112,7 +1158,7 @@ function buildGapAwareConcat(
     if (gap > 0.01) {
       const gapLabel = `${labelPrefix}gap${gapIdx++}`;
       filterParts.push(
-        `color=c=${gapColor}:s=${resolution.width}x${resolution.height}:r=${frameRate}:d=${gap.toFixed(4)},format=${fmt}[${gapLabel}]`
+        `color=c=${gapColor}:s=${resolution.width}x${resolution.height}:r=${frameRate}:d=${gap.toFixed(4)},format=${fmt},setsar=1[${gapLabel}]`
       );
       concatParts.push(`[${gapLabel}]`);
       concatPos += gap;
@@ -1209,7 +1255,7 @@ async function buildTrackFilters(
       const gapColor = hasAlpha ? "black@0" : "black";
       const gapLabel = `${trackPrefix}gap0`;
       filterParts.push(
-        `color=c=${gapColor}:s=${resolution.width}x${resolution.height}:r=${frameRate}:d=${off.toFixed(4)},format=${fmt}[${gapLabel}]`
+        `color=c=${gapColor}:s=${resolution.width}x${resolution.height}:r=${frameRate}:d=${off.toFixed(4)},format=${fmt},setsar=1[${gapLabel}]`
       );
       filterParts.push(`[${gapLabel}]${videoOutputs[0]}concat=n=2:v=1:a=0[${outputLabel}]`);
       trackDuration = off + effectiveDurs[0];
@@ -1266,7 +1312,9 @@ export async function composeTimeline(
   const hasOverlays = (composition.overlays || []).length > 0;
   const hasTransitions = (composition.transitions || []).length > 0;
   const hasClipTransform = !!(videoClips[0]?.flipH || videoClips[0]?.flipV || videoClips[0]?.rotation || videoClips[0]?.reverse);
-  if (!isMultiTrack && videoClips.length === 1 && audioClips.length === 0 && !hasOverlays && !hasTransitions && !videoClips[0].chromaKeyEnabled && !hasClipTransform) {
+  // Zoom regions need the full per-clip filter chain, so they rule out the fast path too.
+  const hasZooms = (videoClips[0]?.zooms?.length ?? 0) > 0;
+  if (!isMultiTrack && videoClips.length === 1 && audioClips.length === 0 && !hasOverlays && !hasTransitions && !videoClips[0].chromaKeyEnabled && !hasClipTransform && !hasZooms) {
     const vc = videoClips[0];
     const simpleArgs = [
       "-i", vc.filePath,
@@ -1759,7 +1807,18 @@ export async function composeTimeline(
     debugExport(`[export-debug] audioClip[${i}]: offset=${ac.offset} adjusted=${adjOffset.toFixed(3)} trimStart=${ac.trimStart} trimEnd=${ac.trimEnd} effectiveDur=${aDur} speed=${aSpeed} silenceGap=${adjOffset.toFixed(3)}s`);
   }
   debugExport("[export-debug] filterComplex:", filterComplex);
-  args.push("-filter_complex", filterComplex);
+  // Long tracked zooms carry a per-frame lookup table, which can push the
+  // graph past the OS argument-size limit. Past a safe size, hand it to
+  // ffmpeg as a file. -filter_complex_script is the spelling the bundled
+  // ffmpeg 6 understands; newer builds still accept it.
+  let filterScriptPath: string | null = null;
+  if (filterComplex.length > 100_000) {
+    filterScriptPath = `${outputPath}.filtergraph.txt`;
+    await writeFile(filterScriptPath, filterComplex);
+    args.push("-filter_complex_script", filterScriptPath);
+  } else {
+    args.push("-filter_complex", filterComplex);
+  }
 
   if (videoFinalLabel) args.push("-map", `[${videoFinalLabel}]`);
   if (audioOutputs.length > 0) args.push("-map", "[aout]");
@@ -1789,6 +1848,7 @@ export async function composeTimeline(
   } else {
     result = await runFFmpeg(args);
   }
+  if (filterScriptPath) await unlink(filterScriptPath).catch(() => {});
   if (!result.success) {
     console.error(
       "[export-debug] ffmpeg FAILED. Last 4KB of stderr:\n" +

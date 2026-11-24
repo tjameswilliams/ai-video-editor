@@ -423,3 +423,87 @@ describe("trim_clip - additional", () => {
     expect(clip.trimEnd).toBe(10);
   });
 });
+
+describe("close_track_gaps", () => {
+  test("packs clips end to end in start-time order", async () => {
+    const a = await createTestClip(trackId, { duration: 10, trimStart: 0, trimEnd: 4, offset: 2 });
+    const b = await createTestClip(trackId, { duration: 10, trimStart: 1, trimEnd: 4, offset: 9 });
+    const c = await createTestClip(trackId, { duration: 10, trimStart: 0, trimEnd: 2, offset: 20 });
+
+    const result = await clipOpsTools.close_track_gaps({ track_id: trackId }, projectId);
+    expect(result.success).toBe(true);
+
+    const clips = await db.select().from(schema.clips).where(eq(schema.clips.trackId, trackId));
+    const byId = Object.fromEntries(clips.map((cl) => [cl.id, cl]));
+    // First clip stays anchored at its current offset; the rest pack after it.
+    expect(byId[a].offset).toBe(2);
+    expect(byId[b].offset).toBe(6);   // 2 + (4 - 0)
+    expect(byId[c].offset).toBe(9);   // 6 + (4 - 1)
+    // Order renumbered by timeline position
+    expect(byId[a].order).toBe(0);
+    expect(byId[b].order).toBe(1);
+    expect(byId[c].order).toBe(2);
+  });
+
+  test("removes overlaps, keeping start-time order", async () => {
+    const a = await createTestClip(trackId, { duration: 10, trimStart: 0, trimEnd: 5, offset: 0 });
+    const b = await createTestClip(trackId, { duration: 10, trimStart: 0, trimEnd: 5, offset: 3 });
+
+    await clipOpsTools.close_track_gaps({ track_id: trackId }, projectId);
+
+    const clips = await db.select().from(schema.clips).where(eq(schema.clips.trackId, trackId));
+    const byId = Object.fromEntries(clips.map((cl) => [cl.id, cl]));
+    expect(byId[a].offset).toBe(0);
+    expect(byId[b].offset).toBe(5);
+  });
+
+  test("respects clip speed when computing packed positions", async () => {
+    const a = await createTestClip(trackId, { duration: 10, trimStart: 0, trimEnd: 8, offset: 0, speed: 2 });
+    const b = await createTestClip(trackId, { duration: 10, trimStart: 0, trimEnd: 5, offset: 12 });
+
+    await clipOpsTools.close_track_gaps({ track_id: trackId }, projectId);
+
+    const clips = await db.select().from(schema.clips).where(eq(schema.clips.trackId, trackId));
+    const byId = Object.fromEntries(clips.map((cl) => [cl.id, cl]));
+    // 8s of media at 2x plays for 4s, so the next clip lands at 4.
+    expect(byId[b].offset).toBe(4);
+  });
+
+  test("anchors the first clip at start_time when given", async () => {
+    const a = await createTestClip(trackId, { duration: 10, trimStart: 0, trimEnd: 3, offset: 7 });
+    const b = await createTestClip(trackId, { duration: 10, trimStart: 0, trimEnd: 3, offset: 15 });
+
+    await clipOpsTools.close_track_gaps({ track_id: trackId, start_time: 0 }, projectId);
+
+    const clips = await db.select().from(schema.clips).where(eq(schema.clips.trackId, trackId));
+    const byId = Object.fromEntries(clips.map((cl) => [cl.id, cl]));
+    expect(byId[a].offset).toBe(0);
+    expect(byId[b].offset).toBe(3);
+  });
+
+  test("returns error for missing track or empty track", async () => {
+    const missing = await clipOpsTools.close_track_gaps({ track_id: "nonexistent" }, projectId);
+    expect(missing.success).toBe(false);
+
+    const emptyTrackId = await createTestTrack(projectId, { name: "Empty" });
+    const empty = await clipOpsTools.close_track_gaps({ track_id: emptyTrackId }, projectId);
+    expect(empty.success).toBe(false);
+  });
+});
+
+describe("set_clip_effect", () => {
+  test("enables VHS on a video clip with the given parameters", async () => {
+    const clipId = await createTestClip(trackId, { duration: 5, trimStart: 0, trimEnd: 5, offset: 0 });
+    const result = await clipOpsTools.set_clip_effect({ clip_id: clipId, effect: "vhs", grain: 0.7 }, projectId);
+    expect(result.success).not.toBe(false);
+    const [clip] = await db.select().from(schema.clips).where(eq(schema.clips.id, clipId));
+    expect(clip.vhsEnabled).toBe(1);
+    expect(clip.vhsGrain).toBe(0.7);
+  });
+
+  test("rejects an unknown effect", async () => {
+    const clipId = await createTestClip(trackId, { duration: 5, trimStart: 0, trimEnd: 5, offset: 0 });
+    const result = await clipOpsTools.set_clip_effect({ clip_id: clipId, effect: "glow", enabled: true }, projectId);
+    expect(result.success).toBe(false);
+  });
+});

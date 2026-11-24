@@ -2,7 +2,12 @@ import { Hono } from "hono";
 import { db, schema } from "../db/client";
 import { eq } from "drizzle-orm";
 import { newId } from "../lib/nanoid";
-import { composeTimeline, getFilePath, resolveOverlayImagePath, ensureExportFriendlyVideo, getMediaInfo, type TimelineComposition, type VideoTrackSpec, type OverlaySpec } from "../lib/video";
+import { composeTimeline, getFilePath, resolveOverlayImagePath, getMediaInfo, type TimelineComposition, type VideoTrackSpec, type OverlaySpec } from "../lib/video";
+import { normalizeClipSource } from "../lib/sourceNormalize";
+import { applyBakedSource, resolveBakedSources } from "../lib/effectBakes";
+import { mergeEffectFields } from "../../infographics/clipEffects";
+import { zoomRowsToRegions } from "../../infographics/zoom";
+import { scheduleRemotionCachePrune } from "../lib/remotionCachePrune";
 
 const app = new Hono();
 
@@ -12,6 +17,9 @@ app.post("/projects/:projectId/export", async (c) => {
   const format = (body.format as string) || "mp4";
   const resolutionOverride = body.resolution as string | undefined;
   const quality = (body.quality as string) || "medium";
+  // Client-rendered GPU effect intermediates (clipId -> bake_<key>.mp4).
+  // Bakes are already H.264 8-bit, so they skip source normalization.
+  const bakedSources = resolveBakedSources(body.bakedSources);
 
   const [project] = await db.select().from(schema.projects).where(eq(schema.projects.id, projectId));
   if (!project) return c.json({ error: "Project not found" }, 404);
@@ -19,6 +27,8 @@ app.post("/projects/:projectId/export", async (c) => {
   const tracks = await db.select().from(schema.tracks).where(eq(schema.tracks.projectId, projectId));
   const videoClips: TimelineComposition["videoClips"] = [];
   const videoClipIds: string[] = [];
+  // Stored (uploads/) names of every video source, for pre-export normalization.
+  const videoStoredNames = new Set<string>();
   const audioClips: TimelineComposition["audioClips"] = [];
   const overlays: OverlaySpec[] = [];
   const allTransitions: Array<{ clipAId: string; clipBId: string; type: string; duration: number }> = [];
@@ -70,23 +80,31 @@ app.post("/projects/:projectId/export", async (c) => {
       if (clip.type === "video" && track.visible) {
         videoClipIds.push(clip.id);
         trackVideoClipIds.push(clip.id);
+        const bakedName = bakedSources.get(clip.id);
+        if (!bakedName) videoStoredNames.add(clip.filePath);
         // Resolve track-level backdrop with any clip-level override.
         const backdropEffect = (clip.backdropEffect ?? track.backdropEffect ?? "none") as string;
         const backdropIntensity = clip.backdropIntensity ?? track.backdropIntensity ?? 0.5;
         const backdropColor = clip.backdropColor ?? track.backdropColor ?? "#000000";
         const zoomRows = await db.select().from(schema.clipZooms)
           .where(eq(schema.clipZooms.clipId, clip.id));
-        const zooms = zoomRows.map((z: typeof schema.clipZooms.$inferSelect) => ({
-          startTime: z.startTime,
-          endTime: z.endTime,
-          transitionIn: z.transitionIn ?? 0.4,
-          transitionOut: z.transitionOut ?? 0.4,
-          targetX: z.targetX ?? 50,
-          targetY: z.targetY ?? 50,
-          scale: z.scale ?? 2,
-          easing: (z.easing ?? "easeInOut") as "linear" | "easeIn" | "easeOut" | "easeInOut",
-        }));
-        const clipSpec = {
+        // Tracked zooms get their path built here, against this clip's trim,
+        // speed and orientation, by the same helper the preview uses.
+        const zooms = zoomRowsToRegions(zoomRows, {
+          trimStart: clip.trimStart || 0,
+          trimEnd: clip.trimEnd || clip.duration || 0,
+          speed: clip.speed || 1,
+          speedRampIn: clip.speedRampIn || 0,
+          speedRampOut: clip.speedRampOut || 0,
+          reverse: !!clip.reverse,
+          flipH: !!clip.flipH,
+          flipV: !!clip.flipV,
+          rotation: clip.rotation ?? 0,
+        });
+        // Track-level effects apply unless the clip enables the same effect.
+        // Opaque effects arrive pre-baked; chroma key still runs here.
+        const effects = mergeEffectFields(track, clip);
+        const rawSpec = {
           filePath: getFilePath(clip.filePath),
           offset: clip.offset || 0,
           trimStart: clip.trimStart || 0,
@@ -99,10 +117,10 @@ app.post("/projects/:projectId/export", async (c) => {
           flipV: !!clip.flipV,
           rotation: clip.rotation ?? 0,
           reverse: !!clip.reverse,
-          chromaKeyEnabled: !!clip.chromaKeyEnabled,
-          chromaKeyColor: clip.chromaKeyColor || "#00ff00",
-          chromaKeySimilarity: clip.chromaKeySimilarity ?? 0.3,
-          chromaKeyBlend: clip.chromaKeyBlend ?? 0.05,
+          chromaKeyEnabled: !!effects.chromaKeyEnabled,
+          chromaKeyColor: effects.chromaKeyColor || "#00ff00",
+          chromaKeySimilarity: effects.chromaKeySimilarity ?? 0.3,
+          chromaKeyBlend: effects.chromaKeyBlend ?? 0.05,
           canvasX: clip.canvasX ?? 50,
           canvasY: clip.canvasY ?? 50,
           canvasWidth: clip.canvasWidth ?? 100,
@@ -110,6 +128,7 @@ app.post("/projects/:projectId/export", async (c) => {
           backdropEffect, backdropIntensity, backdropColor,
           zooms,
         };
+        const clipSpec = bakedName ? applyBakedSource(rawSpec, getFilePath(bakedName)) : rawSpec;
         videoClips.push(clipSpec);
         trackVideoClips.push(clipSpec);
       }
@@ -242,18 +261,15 @@ app.post("/projects/:projectId/export", async (c) => {
 
         // Normalize any browser/export-unfriendly source clips (e.g. YouTube
         // VP9/AV1, often 10-bit) to H.264 8-bit in place so they composite (and
-        // preview) correctly. No-op for already-friendly files, and cached: only
-        // the first export of a given clip pays the transcode.
-        const uniqueVideoFiles = [...new Set(videoClips.map((cl) => cl.filePath))];
+        // preview) correctly. Uploads are normalized on ingest now, so this is
+        // a safety net for files that arrived by other routes; it is a no-op
+        // for already-friendly files. When it does transcode, the clip/asset
+        // rows are refreshed so the stored dimensions match the new file.
         let normalized = 0;
-        for (const f of uniqueVideoFiles) {
-          try {
-            if (await ensureExportFriendlyVideo(f)) {
-              normalized++;
-              sendEvent("progress", { percent: 0, stage: `Converting clip ${normalized}…` });
-            }
-          } catch (e) {
-            console.warn("[export] clip normalization failed:", f, e);
+        for (const storedName of videoStoredNames) {
+          if (await normalizeClipSource(storedName)) {
+            normalized++;
+            sendEvent("progress", { percent: 0, stage: `Converting clip ${normalized}…` });
           }
         }
 
@@ -278,6 +294,7 @@ app.post("/projects/:projectId/export", async (c) => {
         sendEvent("error", { error: err instanceof Error ? err.message : String(err) });
       } finally {
         close();
+        scheduleRemotionCachePrune();
       }
     },
   });

@@ -12,6 +12,7 @@ import {
   persistUserMessage,
   deleteMessage,
 } from "./chatPersistence";
+import { publishAppEvent } from "./appEvents";
 
 /**
  * The agent-run registry. Each run is one streamed assistant turn, decoupled
@@ -427,6 +428,11 @@ class Registry {
       updatedAt: now,
     });
     await beginAssistantMessage(ref, run.assistantMsgId);
+    if (run.projectId) {
+      // Lets a window that did not start this run (an external agent did,
+      // over MCP) pick it up and stream it into the chat pane.
+      publishAppEvent({ type: "run_started", projectId: run.projectId, runId: run.id, assistantMsgId: run.assistantMsgId });
+    }
 
     return run;
   }

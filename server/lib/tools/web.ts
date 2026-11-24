@@ -132,7 +132,7 @@ async function duckDuckGoSearch(query: string, numResults: number): Promise<Sear
   return results;
 }
 
-async function webSearch(query: string, numResults: number): Promise<SearchResult[]> {
+export async function webSearch(query: string, numResults: number): Promise<SearchResult[]> {
   const config = await getSearchConfig();
   switch (config.provider) {
     case "brave": return braveSearch(query, numResults, config.apiKey);
@@ -152,7 +152,7 @@ interface PageContent {
   wordCount: number;
 }
 
-async function fetchAndExtract(url: string, maxLength: number): Promise<PageContent> {
+export async function fetchAndExtract(url: string, maxLength: number): Promise<PageContent> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {

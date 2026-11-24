@@ -3,7 +3,10 @@ import { useStore } from "../store";
 import { useBackdropDismiss } from "../lib/useBackdropDismiss";
 import { WorkflowCheckboxDropdown } from "./comfy/WorkflowCheckboxDropdown";
 import { WorkflowMappingPanel } from "./comfy/WorkflowMappingPanel";
+import { WorkflowSkillSection, SkillBadge } from "./comfy/WorkflowSkillSection";
+import { ComfyMcpCard } from "./comfy/ComfyMcpCard";
 import { MCPSettings } from "./MCPSettings";
+import { ExternalAgentsSettings } from "./ExternalAgentsSettings";
 
 const TABS = [
   { id: "llm", label: "LLM" },
@@ -16,6 +19,7 @@ const TABS = [
   { id: "web", label: "Web" },
   { id: "comfyui", label: "ComfyUI" },
   { id: "mcp", label: "MCP" },
+  { id: "agents", label: "External Agents" },
 ] as const;
 
 type TabId = typeof TABS[number]["id"];
@@ -316,6 +320,8 @@ export function SettingsModal() {
           {tab === "comfyui" && <ComfyUISettings />}
 
           {tab === "mcp" && <MCPSettings />}
+
+          {tab === "agents" && <ExternalAgentsSettings />}
         </div>
 
         {/* Footer */}
@@ -537,6 +543,8 @@ function ComfyUISettings() {
         )}
       </div>
 
+      <ComfyMcpCard />
+
       <div className="flex items-center justify-between">
         <span className="text-xs text-zinc-400">Workflows</span>
         <div className="flex items-center gap-2">
@@ -570,6 +578,7 @@ function ComfyUISettings() {
                 </span>
                 <span className="text-[10px] text-zinc-300 flex-1 truncate">{wf.name}</span>
                 <MapStatusBadge status={wf.mapStatus} />
+                <SkillBadge status={wf.skillStatus} hasSkill={!!wf.promptGuide?.trim()} />
                 <button
                   onClick={() => setMapping({ workflowId: wf.id, trigger: "manual" })}
                   className="text-[9px] text-blue-400 hover:text-blue-300"
@@ -594,8 +603,8 @@ function ComfyUISettings() {
                   x
                 </button>
               </div>
-              {wf.description && editingId !== wf.id && (
-                <div className="text-[9px] text-zinc-500 mt-1 ml-1">{wf.description}</div>
+              {(wf.description || wf.usageNotes) && editingId !== wf.id && (
+                <div className="text-[9px] text-zinc-500 mt-1 ml-1">{wf.description || wf.usageNotes}</div>
               )}
               {editingId === wf.id && (
                 <WorkflowEditor
@@ -864,6 +873,7 @@ function WorkflowEditor({ wfId, initial, onSaved, onRemap }: {
           </span>
         )}
       </div>
+      <WorkflowSkillSection wfId={wfId} onChanged={onSaved} />
       {showJson && (
         <div className="mt-1.5">
           <textarea

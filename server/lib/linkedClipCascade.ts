@@ -180,6 +180,10 @@ export async function cleanupClipZooms(
   // region (the clamp inside buildDerivedRegions handles it). Regenerate
   // recomputes from current hotspots.
   await regenerateZoomsForClip(clipId);
+
+  // Effect windows live in the same clip-output time base; clamp them too.
+  const { cleanupClipEffectWindows } = await import("./effectWindowOps");
+  await cleanupClipEffectWindows(clipId, newEffectiveDur);
 }
 
 /**

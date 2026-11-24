@@ -3,6 +3,7 @@ import { db, schema } from "../db/client";
 import { eq } from "drizzle-orm";
 import { newId } from "../lib/nanoid";
 import { cloneProject } from "../lib/cloneProject";
+import { publishAppEvent } from "../lib/appEvents";
 import {
   TOOL_BUCKETS,
   ALWAYS_ON_BUCKET_IDS,
@@ -38,6 +39,7 @@ app.post("/", async (c) => {
     updatedAt: now,
   });
   const [project] = await db.select().from(schema.projects).where(eq(schema.projects.id, id));
+  publishAppEvent({ type: "project_created", projectId: id });
   return c.json(project, 201);
 });
 
@@ -55,6 +57,7 @@ app.put("/:id", async (c) => {
 app.delete("/:id", async (c) => {
   const id = c.req.param("id");
   await db.delete(schema.projects).where(eq(schema.projects.id, id));
+  publishAppEvent({ type: "project_deleted", projectId: id });
   return c.json({ success: true });
 });
 

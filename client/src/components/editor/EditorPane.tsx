@@ -19,9 +19,13 @@ import { StyleguideBuilderPane } from "../styleguide/StyleguideBuilderPane";
 import { RemotionEditorPane } from "./remotion/RemotionEditorPane";
 import { RegenerateAssetPopover } from "./RegenerateAssetPopover";
 import { RecordModal } from "./RecordModal";
+import { AudioRecordModal } from "./AudioRecordModal";
 import { DownsampleDialog } from "./DownsampleDialog";
+import { EffectsPanel } from "./EffectsPanel";
 import { parseResolution, exceedsResolution } from "../../lib/projectPresets";
+import { fitCanvasBox, coverCanvasBox, matchesCanvasBox } from "../../lib/canvasFrameFit";
 import { Icon } from "../ui/Icon";
+import { saveCurrentFrame } from "../../lib/saveFrame";
 import { useMenuPosition } from "../../lib/useMenuPosition";
 import type { Track, Clip, ClipZoom, Hotspot, HotspotKind, Overlay, Transition, AssetProvenance, ReactionSource, ReactionSession } from "../../types";
 
@@ -192,6 +196,27 @@ function ProjectEditorPane() {
   const [pxPerSec, setPxPerSec] = useState(50);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [showRecord, setShowRecord] = useState(false);
+  const [showAudioRecord, setShowAudioRecord] = useState(false);
+  const [frameSave, setFrameSave] = useState<
+    { state: "saving" } | { state: "saved" | "error"; detail: string } | null
+  >(null);
+  const frameSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handleSaveFrame = useCallback(async () => {
+    if (frameSaveTimer.current) clearTimeout(frameSaveTimer.current);
+    setFrameSave({ state: "saving" });
+    try {
+      const res = await saveCurrentFrame();
+      setFrameSave({
+        state: "saved",
+        detail: res.mode === "desktop"
+          ? `Saved to ${res.path}`
+          : `Downloaded ${res.fileName} (browser mode: video layers only, overlays not included)`,
+      });
+    } catch (err) {
+      setFrameSave({ state: "error", detail: err instanceof Error ? err.message : String(err) });
+    }
+    frameSaveTimer.current = setTimeout(() => setFrameSave(null), 3000);
+  }, []);
   const [clipMenu, setClipMenu] = useState<{ x: number; y: number; clipIds: string[] } | null>(null);
   const [stitching, setStitching] = useState(false);
   const timelineRef = useRef<HTMLDivElement>(null);
@@ -373,6 +398,18 @@ function ProjectEditorPane() {
           {formatTime(currentTime)}
         </span>
         <span className="text-[10px] text-zinc-600">/ {formatTime(totalDuration)}</span>
+        <button
+          onClick={handleSaveFrame}
+          disabled={!(hasVideoClips || hasOverlays) || frameSave?.state === "saving"}
+          className="text-[10px] px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+          title={frameSave && frameSave.state !== "saving" ? frameSave.detail : "Save the current frame as a JPG to your Downloads folder"}
+        >
+          <Icon name="image" size={10} />
+          {frameSave?.state === "saving" ? "Saving..." :
+            frameSave?.state === "saved" ? "Saved to Downloads" :
+            frameSave?.state === "error" ? "Save failed" :
+            "Save frame"}
+        </button>
 
         <div className="flex-1" />
 
@@ -436,6 +473,13 @@ function ProjectEditorPane() {
           title="Record from camera / microphone"
         >
           <span className="w-1.5 h-1.5 rounded-full bg-white" /> Record
+        </button>
+        <button
+          onClick={() => setShowAudioRecord(true)}
+          className="text-[10px] px-2 py-1 rounded bg-red-600/80 hover:bg-red-500 text-white flex items-center gap-1"
+          title="Record audio only from a microphone"
+        >
+          <Icon name="mic" size={10} /> Record audio
         </button>
 
         <div className="w-px h-5 bg-zinc-700 mx-1" />
@@ -655,6 +699,12 @@ function ProjectEditorPane() {
               await uploadTrack(file);
             }
           }}
+        />
+      )}
+      {showAudioRecord && (
+        <AudioRecordModal
+          onClose={() => setShowAudioRecord(false)}
+          onSave={async (file: File) => { await uploadTrack(file); }}
         />
       )}
       {clipMenu && (
@@ -1224,8 +1274,13 @@ function ClipPropertiesPanel({ clipId }: { clipId: string }) {
   const tracks = useStore((s) => s.tracks);
   const updateClip = useStore((s) => s.updateClip);
   const currentTime = useStore((s) => s.currentTime);
+  const project = useStore((s) => s.project);
 
   const clip = tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
+  const clipTrack = tracks.find((t) => t.clips.some((c) => c.id === clipId));
+  const addEffectWindow = useStore((s) => s.addEffectWindow);
+  const updateEffectWindow = useStore((s) => s.updateEffectWindow);
+  const deleteEffectWindow = useStore((s) => s.deleteEffectWindow);
   const speed = clip?.speed || 1;
 
   // Editable custom-speed field. Buffer keystrokes locally and only persist on
@@ -1252,6 +1307,16 @@ function ClipPropertiesPanel({ clipId }: { clipId: string }) {
   const fadeOut = clip.fadeOut || 0;
   const volume = clip.volume ?? 1;
   const preservePitch = clip.preservePitch !== 0;
+
+  // Frame presets, expressed through the canvas transform (canvasX/Y/W/H)
+  // so the preview and the FFmpeg export both honor them. Fit shrinks the
+  // clip until it is fully visible (a vertical phone clip pillarboxes on a
+  // horizontal project); Fill covers the frame and crops the overflow.
+  const frameRes = parseResolution(project?.resolution);
+  const fitBox =
+    clip.type === "video" ? fitCanvasBox(clip, frameRes.width, frameRes.height) : null;
+  const coverBox =
+    clip.type === "video" ? coverCanvasBox(clip, frameRes.width, frameRes.height) : null;
 
   return (
     <div className="border-t border-zinc-800 bg-zinc-900 p-3 max-h-48 overflow-y-auto">
@@ -1446,6 +1511,34 @@ function ClipPropertiesPanel({ clipId }: { clipId: string }) {
                 </button>
               ))}
             </div>
+            {fitBox && coverBox && (
+              <div className="flex items-center gap-1">
+                <span className="text-zinc-500 mr-0.5">Frame</span>
+                <button
+                  onClick={() => updateClip(clipId, fitBox)}
+                  title="Shrink to fit: show the whole clip inside the frame, aspect preserved"
+                  className={`text-[9px] px-1.5 py-0.5 rounded ${matchesCanvasBox(clip, fitBox) ? "bg-amber-600 text-white" : "bg-zinc-800 text-zinc-400 hover:text-zinc-200"}`}
+                >
+                  Fit
+                </button>
+                <button
+                  onClick={() => updateClip(clipId, coverBox)}
+                  title="Crop to fill: cover the whole frame, cropping the overflow"
+                  className={`text-[9px] px-1.5 py-0.5 rounded ${matchesCanvasBox(clip, coverBox) ? "bg-amber-600 text-white" : "bg-zinc-800 text-zinc-400 hover:text-zinc-200"}`}
+                >
+                  Fill
+                </button>
+                <button
+                  onClick={() =>
+                    updateClip(clipId, { canvasX: 50, canvasY: 50, canvasWidth: 100, canvasHeight: 100 })
+                  }
+                  title="Reset position and size to the full frame"
+                  className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 hover:text-zinc-200"
+                >
+                  Reset
+                </button>
+              </div>
+            )}
             <label className="flex items-center gap-1.5 cursor-pointer">
               <input
                 type="checkbox"
@@ -1469,71 +1562,23 @@ function ClipPropertiesPanel({ clipId }: { clipId: string }) {
         <ClipResolutionRow clip={clip} />
       )}
 
-      {/* Chroma Key (Green Screen) - only for video clips */}
+      {/* GPU effects (chroma key, chromatic aberration, VHS, CRT). Rendered by
+          WebGL in the preview and baked to an H.264 intermediate for export.
+          Track-level settings apply unless the clip enables the effect itself. */}
       {clip.type === "video" && (
-        <div className="mt-2 pt-2 border-t border-zinc-800">
-          <div className="flex items-center gap-2 mb-1.5">
-            <input
-              type="checkbox"
-              checked={!!clip.chromaKeyEnabled}
-              onChange={(e) => updateClip(clipId, { chromaKeyEnabled: e.target.checked ? 1 : 0 })}
-              className="accent-green-500"
-            />
-            <span className="text-[10px] font-semibold text-zinc-300">Chroma Key (Green Screen)</span>
-          </div>
-
-          {!!clip.chromaKeyEnabled && (
-            <div className="grid grid-cols-3 gap-x-3 gap-y-1.5 text-[10px]">
-              {/* Key Color */}
-              <div>
-                <label className="text-zinc-500 block mb-0.5">Key Color</label>
-                <div className="flex items-center gap-1">
-                  <input
-                    type="color"
-                    value={clip.chromaKeyColor || "#00ff00"}
-                    onChange={(e) => updateClip(clipId, { chromaKeyColor: e.target.value })}
-                    className="w-6 h-5 rounded border border-zinc-700 bg-transparent cursor-pointer"
-                  />
-                  <span className="text-zinc-400">{clip.chromaKeyColor || "#00ff00"}</span>
-                </div>
-              </div>
-
-              {/* Tolerance (Similarity) */}
-              <div>
-                <label className="text-zinc-500 block mb-0.5">Tolerance</label>
-                <div className="flex items-center gap-1">
-                  <input
-                    type="range"
-                    min={0.01}
-                    max={1}
-                    step={0.01}
-                    value={clip.chromaKeySimilarity ?? 0.3}
-                    onChange={(e) => updateClip(clipId, { chromaKeySimilarity: Number(e.target.value) })}
-                    className="flex-1 h-1 accent-green-500"
-                  />
-                  <span className="text-zinc-300 w-7 text-right">{((clip.chromaKeySimilarity ?? 0.3) * 100).toFixed(0)}%</span>
-                </div>
-              </div>
-
-              {/* Edge Softness (Blend) */}
-              <div>
-                <label className="text-zinc-500 block mb-0.5">Softness</label>
-                <div className="flex items-center gap-1">
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    value={clip.chromaKeyBlend ?? 0.05}
-                    onChange={(e) => updateClip(clipId, { chromaKeyBlend: Number(e.target.value) })}
-                    className="flex-1 h-1 accent-green-500"
-                  />
-                  <span className="text-zinc-300 w-7 text-right">{((clip.chromaKeyBlend ?? 0.05) * 100).toFixed(0)}%</span>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
+        <EffectsPanel
+          values={clip}
+          inheritedFrom={clipTrack}
+          onChange={(patch) => updateClip(clipId, patch)}
+          timing={{
+            windows: clip.effectWindows ?? [],
+            timeBase: "clip",
+            defaultSpan: { start: 0, end: Math.max(0.5, Math.round(clipEffectiveDuration(clip) * 100) / 100) },
+            onAdd: (effect, span) => addEffectWindow({ clipId }, { effect, startTime: span.start, endTime: span.end }),
+            onUpdate: (id, patch) => updateEffectWindow(id, patch),
+            onDelete: (id) => deleteEffectWindow(id),
+          }}
+        />
       )}
 
       {/* Hotspots - only for video clips. Manual user-placed annotations
@@ -1897,6 +1942,14 @@ function ZoomCutsSection({ clip, currentTime }: { clip: Clip; currentTime: numbe
   const pendingZoomTargetId = useStore((s) => s.pendingZoomTargetId);
   const setPendingZoomTargetId = useStore((s) => s.setPendingZoomTargetId);
 
+  const zoomTrackPickClipId = useStore((s) => s.zoomTrackPickClipId);
+  const setZoomTrackPickClipId = useStore((s) => s.setZoomTrackPickClipId);
+  const zoomTrackingClipId = useStore((s) => s.zoomTrackingClipId);
+  const zoomTrackNotice = useStore((s) => s.zoomTrackNotice);
+  const isPickingTrack = zoomTrackPickClipId === clip.id;
+  const isTracking = zoomTrackingClipId === clip.id;
+  const trackNotice = zoomTrackNotice?.clipId === clip.id ? zoomTrackNotice : null;
+
   const [suggesting, setSuggesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1975,6 +2028,15 @@ function ZoomCutsSection({ clip, currentTime }: { clip: Clip; currentTime: numbe
           </button>
           <button
             type="button"
+            onClick={() => setZoomTrackPickClipId(isPickingTrack ? null : clip.id)}
+            disabled={isTracking}
+            title="Follow a moving object: park the playhead where the object is visible, click this, then click the object in the preview"
+            className={`text-[10px] px-2 py-0.5 rounded disabled:opacity-50 ${isPickingTrack ? "bg-amber-600 text-white" : "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"}`}
+          >
+            {isTracking ? "Tracking…" : isPickingTrack ? "Cancel" : "Track Object"}
+          </button>
+          <button
+            type="button"
             onClick={runSuggest}
             disabled={suggesting}
             className="text-[10px] px-2 py-0.5 rounded bg-purple-700 hover:bg-purple-600 disabled:opacity-50 text-zinc-50"
@@ -1985,6 +2047,21 @@ function ZoomCutsSection({ clip, currentTime }: { clip: Clip; currentTime: numbe
       </div>
       {error && (
         <div className="text-[10px] text-amber-400 mb-1">{error}</div>
+      )}
+      {isPickingTrack && (
+        <div className="text-[10px] text-amber-300 mb-1">
+          Click the object in the preview. Tracking starts at the playhead and runs until the object leaves the frame.
+        </div>
+      )}
+      {isTracking && (
+        <div className="text-[10px] text-zinc-400 mb-1">
+          Tracking the object. This can take a minute or more, and the first run downloads the tracking model.
+        </div>
+      )}
+      {trackNotice && !isTracking && (
+        <div className={`text-[10px] mb-1 ${trackNotice.kind === "error" ? "text-amber-400" : "text-emerald-400"}`}>
+          {trackNotice.text}
+        </div>
       )}
       {zooms.length === 0 ? (
         <div className="text-[10px] text-zinc-500 italic">
@@ -2080,6 +2157,7 @@ function ZoomRegionRow({
       if (!Number.isFinite(n)) return;
       onUpdate({ [key]: parser(n) } as Partial<ClipZoom>);
     };
+  const isTracked = !!zoom.trackPath;
 
   return (
     <div className="grid grid-cols-[repeat(7,_minmax(0,1fr))_auto] gap-1 items-center text-[10px]">
@@ -2099,7 +2177,7 @@ function ZoomRegionRow({
       </div>
       <div>
         <label className="text-zinc-500 block">Scale</label>
-        <input type="number" step={0.1} min={1} max={6}
+        <input type="number" step={0.1} min={1} max={10}
           value={num(zoom.scale, 2).toFixed(1)}
           onChange={onNumber("scale")}
           className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200" />
@@ -2118,29 +2196,59 @@ function ZoomRegionRow({
           onChange={onNumber("transitionOut")}
           className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200" />
       </div>
-      <div>
-        <label className="text-zinc-500 block">X%</label>
-        <input type="number" step={1} min={0} max={100}
-          value={num(zoom.targetX, 50).toFixed(0)}
-          onChange={onNumber("targetX")}
-          className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200" />
-      </div>
-      <div>
-        <label className="text-zinc-500 block">Y%</label>
-        <input type="number" step={1} min={0} max={100}
-          value={num(zoom.targetY, 50).toFixed(0)}
-          onChange={onNumber("targetY")}
-          className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200" />
-      </div>
+      {isTracked ? (
+        <>
+          <div>
+            <label className="text-zinc-500 block" title="Keep the object at this % of the frame. 0 = hold Scale; otherwise Scale is the maximum zoom.">Fill%</label>
+            <input type="number" step={5} min={0} max={100}
+              value={num(zoom.trackFill, 0).toFixed(0)}
+              onChange={onNumber("trackFill")}
+              className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200" />
+          </div>
+          <div>
+            <label className="text-zinc-500 block" title="Camera smoothing in seconds. Higher is steadier but slower to follow.">Smooth</label>
+            <input type="number" step={0.05} min={0} max={2}
+              value={num(zoom.trackSmoothing, 0.1).toFixed(2)}
+              onChange={onNumber("trackSmoothing")}
+              className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200" />
+          </div>
+        </>
+      ) : (
+        <>
+          <div>
+            <label className="text-zinc-500 block">X%</label>
+            <input type="number" step={1} min={0} max={100}
+              value={num(zoom.targetX, 50).toFixed(0)}
+              onChange={onNumber("targetX")}
+              className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200" />
+          </div>
+          <div>
+            <label className="text-zinc-500 block">Y%</label>
+            <input type="number" step={1} min={0} max={100}
+              value={num(zoom.targetY, 50).toFixed(0)}
+              onChange={onNumber("targetY")}
+              className="w-full bg-zinc-800 rounded px-1 py-0.5 text-zinc-200" />
+          </div>
+        </>
+      )}
       <div className="flex flex-col gap-0.5 pt-3">
-        <button
-          type="button"
-          onClick={onPickTarget}
-          className={`text-[9px] px-1.5 py-0.5 rounded ${isPickingTarget ? "bg-amber-600 text-white" : "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"}`}
-          title={isPickingTarget ? "Click in preview to set target" : "Set target via preview click"}
-        >
-          {isPickingTarget ? "Click ↑" : "Target"}
-        </button>
+        {isTracked ? (
+          <span
+            className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-900/60 text-emerald-300 text-center"
+            title="This zoom follows a tracked object"
+          >
+            Tracked
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={onPickTarget}
+            className={`text-[9px] px-1.5 py-0.5 rounded ${isPickingTarget ? "bg-amber-600 text-white" : "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"}`}
+            title={isPickingTarget ? "Click in preview to set target" : "Set target via preview click"}
+          >
+            {isPickingTarget ? "Click ↑" : "Target"}
+          </button>
+        )}
         <button
           type="button"
           onClick={onDelete}
@@ -2772,4 +2880,10 @@ function formatTimeShort(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = Math.round(seconds % 60);
   return s > 0 ? `${m}:${s.toString().padStart(2, "0")}` : `${m}m`;
+}
+
+/** Clip-output length in seconds (trim and constant speed applied). */
+function clipEffectiveDuration(clip: Clip): number {
+  const rawDur = (clip.trimEnd || clip.duration || 0) - (clip.trimStart || 0);
+  return rawDur / (clip.speed || 1);
 }

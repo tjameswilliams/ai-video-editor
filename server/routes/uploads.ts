@@ -1,12 +1,10 @@
 import { Hono } from "hono";
-import { newId } from "../lib/nanoid";
-import { resolve } from "path";
 import { existsSync, statSync, createReadStream } from "fs";
-import { writeFile, readFile } from "fs/promises";
+import { readFile } from "fs/promises";
 import { Readable } from "stream";
-import { db, schema } from "../db/client";
 import { describeImageCached } from "../lib/vision";
-import { ensureUploadsDir, safeExtension, resolveUploadPath } from "../lib/uploadPaths";
+import { resolveUploadPath, saveUploadBuffer } from "../lib/uploadPaths";
+import { registerUploadAsset } from "../lib/assetRegistry";
 
 const mimeTypes: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
@@ -22,37 +20,14 @@ app.post("/uploads", async (c) => {
   const file = formData.get("file") as File;
   if (!file) return c.json({ error: "No file provided" }, 400);
 
-  const id = newId();
-  const ext = safeExtension(file.name);
-  const storedName = `${id}.${ext}`;
-  const filePath = resolve(ensureUploadsDir(), storedName);
-
   const arrayBuffer = await file.arrayBuffer();
   const buffer = Buffer.from(arrayBuffer);
-  await writeFile(filePath, buffer);
+  const { storedName } = await saveUploadBuffer(buffer, file.name);
 
   // Track as an asset if projectId is provided
   const projectId = formData.get("projectId") as string | null;
   if (projectId) {
-    const isImage = /\.(png|jpg|jpeg|gif|webp|svg|bmp|tiff)$/i.test(file.name);
-    const isVideo = /\.(mp4|mov|webm|mkv|avi)$/i.test(file.name);
-    const isAudio = /\.(wav|mp3|ogg|flac|aac|m4a)$/i.test(file.name);
-    const assetType = isImage ? "image" : isVideo ? "video" : isAudio ? "audio" : null;
-
-    if (assetType) {
-      const now = new Date().toISOString();
-      await db.insert(schema.assets).values({
-        id: newId(),
-        projectId,
-        type: assetType,
-        filePath: storedName,
-        fileName: file.name,
-        generationTool: "user_upload",
-        fileSize: buffer.length,
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
+    await registerUploadAsset({ projectId, storedName, fileName: file.name, fileSize: buffer.length });
   }
 
   return c.json({ url: `/api/uploads/${storedName}`, name: file.name });

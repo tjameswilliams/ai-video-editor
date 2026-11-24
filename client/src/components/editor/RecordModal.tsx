@@ -37,7 +37,7 @@ interface CapturePrefs {
 
 const DEFAULT_PREFS: CapturePrefs = { videoId: "", audioId: "", captureMode: "match", rotation: 0 };
 
-function loadPrefs(): CapturePrefs {
+export function loadPrefs(): CapturePrefs {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (!raw) return DEFAULT_PREFS;
@@ -55,7 +55,7 @@ function loadPrefs(): CapturePrefs {
   }
 }
 
-function savePrefs(patch: Partial<CapturePrefs>) {
+export function savePrefs(patch: Partial<CapturePrefs>) {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify({ ...loadPrefs(), ...patch }));
   } catch {

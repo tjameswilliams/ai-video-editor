@@ -26,6 +26,7 @@ app.post("/projects/:projectId/messages", async (c) => {
     thinking: body.thinking || null,
     toolCalls: body.toolCalls ? JSON.stringify(body.toolCalls) : null,
     segments: body.segments ? JSON.stringify(body.segments) : null,
+    attachments: Array.isArray(body.attachments) && body.attachments.length > 0 ? JSON.stringify(body.attachments) : null,
     createdAt: new Date().toISOString(),
   });
   return c.json({ id }, 201);

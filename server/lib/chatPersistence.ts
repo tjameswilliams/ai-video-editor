@@ -19,6 +19,7 @@ export interface StoredMessage {
   thinking?: string | null;
   toolCalls?: unknown; // serialized to JSON if not already a string
   segments?: unknown;
+  attachments?: unknown;
   status?: MessageStatus;
   createdAt?: string;
 }
@@ -42,6 +43,7 @@ export async function upsertMessage(ref: ConversationRef, msg: StoredMessage): P
     thinking: msg.thinking ?? null,
     toolCalls: toJsonOrNull(msg.toolCalls),
     segments: toJsonOrNull(msg.segments),
+    attachments: toJsonOrNull(msg.attachments),
     status: msg.status ?? "complete",
     createdAt: msg.createdAt || new Date().toISOString(),
   };
@@ -53,6 +55,7 @@ export async function upsertMessage(ref: ConversationRef, msg: StoredMessage): P
       thinking: row.thinking,
       toolCalls: row.toolCalls,
       segments: row.segments,
+      attachments: row.attachments,
       status: row.status,
     },
   });

@@ -1,4 +1,4 @@
-import type { Project, Folder, Track, Clip, ClipZoom, Hotspot, Overlay, Transition, SceneDescription, Transcription, Marker, ChatMessage, HistoryState, UndoRedoResult, Plan, ComfyWorkflowSummary, McpServerInfo, Asset, AssetProvenance, Styleguide, StyleguideAnimation, StyleguideBrandAsset, AttachedStyleguideSummary } from "../types";
+import type { Project, Folder, Track, Clip, ClipZoom, EffectWindow, Hotspot, Overlay, Transition, SceneDescription, Transcription, Marker, ChatMessage, HistoryState, UndoRedoResult, Plan, ComfyWorkflowSummary, McpServerInfo, Asset, AssetProvenance, Styleguide, StyleguideAnimation, StyleguideBrandAsset, AttachedStyleguideSummary, ExternalAgentConnection, ExternalAgentMode, ExternalAgentReveal, ExternalAgentsInfo } from "../types";
 
 /**
  * Error thrown for any non-2xx API response. Carries the HTTP status and the
@@ -134,6 +134,8 @@ export const api = {
     }),
   extractAudio: (clipId: string) =>
     request<{ success: boolean; result: unknown }>(`/clips/${clipId}/extract-audio`, { method: "POST" }),
+  closeTrackGaps: (trackId: string) =>
+    request<{ success: boolean; result: unknown }>(`/tracks/${trackId}/close-gaps`, { method: "POST" }),
 
   // Downsample source files in place to fit a target resolution
   downsampleTrack: (trackId: string, width: number, height: number) =>
@@ -254,6 +256,11 @@ export const api = {
     request<ClipZoom>(`/clip-zooms/${id}`, { method: "PUT", body: JSON.stringify(data) }),
   deleteClipZoom: (id: string) =>
     request<{ success: boolean }>(`/clip-zooms/${id}`, { method: "DELETE" }),
+  trackClipZoom: (clipId: string, data: { time: number; x: number; y: number; scale?: number; fill?: number | null }) =>
+    request<{ zoom: ClipZoom; lost: boolean; trackedSeconds: number }>(
+      `/clips/${clipId}/zooms/track`,
+      { method: "POST", body: JSON.stringify(data) },
+    ),
   suggestClipZooms: (clipId: string) =>
     request<{ suggestions: Array<Omit<ClipZoom, "id" | "clipId" | "createdAt" | "updatedAt"> & { reason?: string; detectionCount?: number }> }>(
       `/clips/${clipId}/zooms/suggest`,
@@ -320,10 +327,41 @@ export const api = {
   cancelRunSubagent: (runId: string, delegateId: string) =>
     request<{ ok: boolean }>(`/runs/${runId}/subagents/${encodeURIComponent(delegateId)}/cancel`, { method: "POST" }),
 
+  // Effect timing windows
+  createEffectWindow: (owner: { clipId: string } | { trackId: string }, data: Partial<EffectWindow>) =>
+    request<EffectWindow>(
+      "clipId" in owner ? `/clips/${owner.clipId}/effect-windows` : `/tracks/${owner.trackId}/effect-windows`,
+      { method: "POST", body: JSON.stringify(data) },
+    ),
+  updateEffectWindow: (id: string, data: Partial<EffectWindow>) =>
+    request<EffectWindow>(`/effect-windows/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  deleteEffectWindow: (id: string) =>
+    request<{ success: boolean }>(`/effect-windows/${id}`, { method: "DELETE" }),
+
+  // Effect bakes (client-rendered GPU effects, remuxed server-side for export)
+  getBake: (key: string) =>
+    request<{ exists: boolean; storedName?: string }>(`/bakes/${encodeURIComponent(key)}`),
+  uploadBake: async (
+    key: string,
+    h264AnnexB: Blob,
+    meta: { frameRate: number; width: number; height: number },
+  ): Promise<{ storedName: string }> => {
+    const params = new URLSearchParams({
+      frameRate: String(meta.frameRate), width: String(meta.width), height: String(meta.height),
+    });
+    const res = await fetch(`/api/bakes/${encodeURIComponent(key)}?${params}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: h264AnnexB,
+    });
+    if (!res.ok) throw new Error(`Bake upload failed: ${await res.text()}`);
+    return res.json();
+  },
+
   // Export
   exportProject: async (
     projectId: string,
-    options: { format?: string; resolution?: string; quality?: string },
+    options: { format?: string; resolution?: string; quality?: string; bakedSources?: Record<string, string> },
     onProgress?: (percent: number, stage: string) => void
   ): Promise<{ downloadUrl: string; fileName: string }> => {
     const res = await fetch(`/api/projects/${projectId}/export`, {
@@ -422,6 +460,18 @@ export const api = {
     request<McpServerInfo>(`/mcp-servers/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   deleteMcpServer: (id: string) =>
     request<{ ok: boolean }>(`/mcp-servers/${id}`, { method: "DELETE" }),
+
+  // External agent connections
+  listExternalAgents: () => request<ExternalAgentConnection[]>("/external-agents"),
+  createExternalAgent: (data: { name: string; mode: ExternalAgentMode }) =>
+    request<ExternalAgentConnection>("/external-agents", { method: "POST", body: JSON.stringify(data) }),
+  updateExternalAgent: (id: string, data: Partial<{ name: string; mode: ExternalAgentMode; enabled: boolean }>) =>
+    request<ExternalAgentConnection>(`/external-agents/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteExternalAgent: (id: string) =>
+    request<{ ok: boolean }>(`/external-agents/${id}`, { method: "DELETE" }),
+  revealExternalAgent: (id: string) =>
+    request<ExternalAgentReveal>(`/external-agents/${id}/reveal`, { method: "POST" }),
+  getExternalAgentsInfo: () => request<ExternalAgentsInfo>("/external-agents/info"),
 
   // ComfyUI workflows
   listComfyWorkflows: () => request<ComfyWorkflowSummary[]>("/plugins/comfyui/workflows"),

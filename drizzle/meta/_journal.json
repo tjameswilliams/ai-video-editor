@@ -260,6 +260,76 @@
       "when": 1787184000000,
       "tag": "0036_clip_transforms",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1787788800000,
+      "tag": "0037_external_agent_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1789084800000,
+      "tag": "0038_chat_message_attachments",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1789171200000,
+      "tag": "0039_clip_shader_effects",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1789257600000,
+      "tag": "0040_clip_vhs_crt_effects",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1789344000000,
+      "tag": "0041_track_effects",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1789430400000,
+      "tag": "0042_extended_effects",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "6",
+      "when": 1789516800000,
+      "tag": "0043_effect_windows",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "6",
+      "when": 1789603200000,
+      "tag": "0044_compression_effect",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1789689600000,
+      "tag": "0045_workflow_skills_comfy_mcp",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "6",
+      "when": 1789776000000,
+      "tag": "0046_clip_zoom_tracking",
+      "breakpoints": true
     }
   ]
 }

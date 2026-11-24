@@ -1,7 +1,7 @@
 /**
- * Canvas 2D-based chroma key (green screen) removal.
- * Processes video frames and outputs to a canvas with transparent pixels
- * where the key color was detected.
+ * Chroma key (green screen) math shared by the preview shader
+ * (lib/effects/registry.ts) and its tests. The live preview now runs this on
+ * the GPU; these functions are the reference implementation.
  *
  * Matches FFmpeg's chromakey filter behavior by computing chroma distance
  * directly in RGB space (avoiding YUV→RGB→YUV round-trip errors).
@@ -61,82 +61,4 @@ export function chromaAlpha(
     return Math.round(Math.min(255, ((dist - maxDist) / blendRange) * 255));
   }
   return null;
-}
-
-/**
- * Creates a chroma key processor that draws processed frames
- * from a video element onto a canvas with the key color removed.
- */
-export function createChromaKeyProcessor(
-  video: HTMLVideoElement,
-  canvas: HTMLCanvasElement,
-  options: ChromaKeyOptions,
-) {
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) throw new Error("Could not get 2D context");
-
-  let animFrameId = 0;
-  let running = false;
-  let currentOptions = { ...options };
-
-  let keyR = 0, keyG = 0, keyB = 0;
-
-  function updateKeyColor() {
-    [keyR, keyG, keyB] = hexToRgb(currentOptions.color);
-  }
-  updateKeyColor();
-
-  function updateOptions(newOptions: Partial<ChromaKeyOptions>) {
-    Object.assign(currentOptions, newOptions);
-    if (newOptions.color !== undefined) updateKeyColor();
-  }
-
-  function processFrame() {
-    if (!running) return;
-
-    if (video.readyState >= 2 && video.videoWidth > 0) {
-      const scale = Math.min(1, 640 / video.videoWidth);
-      const w = Math.round(video.videoWidth * scale);
-      const h = Math.round(video.videoHeight * scale);
-
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
-      }
-
-      ctx.drawImage(video, 0, 0, w, h);
-      const imageData = ctx.getImageData(0, 0, w, h);
-      const data = imageData.data;
-
-      const { similarity, blend } = currentOptions;
-      for (let i = 0; i < data.length; i += 4) {
-        const dist = chromaDistance(data[i], data[i + 1], data[i + 2], keyR, keyG, keyB);
-        const alpha = chromaAlpha(dist, similarity, blend);
-        if (alpha !== null) data[i + 3] = alpha;
-      }
-
-      ctx.putImageData(imageData, 0, 0);
-    }
-
-    animFrameId = requestAnimationFrame(processFrame);
-  }
-
-  return {
-    start() {
-      if (running) return;
-      running = true;
-      processFrame();
-    },
-    stop() {
-      running = false;
-      if (animFrameId) {
-        cancelAnimationFrame(animFrameId);
-        animFrameId = 0;
-      }
-    },
-    updateOptions,
-    get isRunning() {
-      return running;
-    },
-  };
 }

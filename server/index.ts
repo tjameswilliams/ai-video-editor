@@ -15,6 +15,8 @@ import transitionRoutes from "./routes/transitions";
 import clipZoomRoutes from "./routes/clipZooms";
 import hotspotRoutes from "./routes/hotspots";
 import exportRoute from "./routes/exportRoute";
+import bakeRoutes from "./routes/bakes";
+import effectWindowRoutes from "./routes/effectWindows";
 import comfyuiRoutes from "./routes/comfyui";
 import workflowMappingRoutes from "./routes/workflowMapping";
 import planRoutes from "./routes/plans";
@@ -25,12 +27,22 @@ import styleguideRoutes from "./routes/styleguides";
 import runRoutes from "./routes/runs";
 import preflightRoutes from "./routes/preflight";
 import updateCheckRoutes from "./routes/updateCheck";
+import externalAgentRoutes from "./routes/externalAgents";
+import eventRoutes from "./routes/events";
 import { mcpClientManager } from "./lib/mcp/clientManager";
+import { ensureComfyMcpServer } from "./lib/mcp/comfyMcp";
+import { handleMcpRequest } from "./lib/mcp/httpServer";
+import { remoteGuard, loadLanEnabled } from "./lib/remoteGuard";
 import { backfillOverlayComponents } from "./lib/overlayMigration";
 import { reconcileInterruptedRuns } from "./lib/agentRuns";
 import { reconcileStreamingMessages } from "./lib/chatPersistence";
+import { scheduleRemotionCachePrune } from "./lib/remotionCachePrune";
 
 const app = new Hono();
+
+// When LAN exposure is on, non-loopback clients may only reach /mcp and
+// GET /api/uploads/* - everything else is loopback-only (see remoteGuard).
+app.use("*", remoteGuard);
 
 backfillOverlayComponents()
   .then(({ scanned, updated }) => {
@@ -90,6 +102,8 @@ app.route("/api", transitionRoutes);
 app.route("/api", clipZoomRoutes);
 app.route("/api", hotspotRoutes);
 app.route("/api", exportRoute);
+app.route("/api", bakeRoutes);
+app.route("/api", effectWindowRoutes);
 app.route("/api", comfyuiRoutes);
 app.route("/api", workflowMappingRoutes);
 app.route("/api", planRoutes);
@@ -100,20 +114,38 @@ app.route("/api", styleguideRoutes);
 app.route("/api", runRoutes);
 app.route("/api", preflightRoutes);
 app.route("/api", updateCheckRoutes);
+app.route("/api", eventRoutes);
+app.route("/api", externalAgentRoutes);
+
+// MCP over Streamable HTTP for external agents. Mounted at the root, outside
+// the /api CORS and x-ave-token middleware: it carries its own Bearer auth
+// (per-connection tokens from Settings, External Agents) on every request.
+app.all("/mcp", (c) => handleMcpRequest(c.req.raw));
 
 // Init external MCP connections on startup
-mcpClientManager.initAll().catch((err) =>
-  console.error("[mcp-client] Init failed:", err)
-);
+// The first-party ComfyUI MCP row is created (disabled) before init so the
+// settings UI always has one to show.
+ensureComfyMcpServer()
+  .catch((err) => console.error("[mcp-client] ComfyUI MCP setup failed:", err))
+  .then(() => mcpClientManager.initAll())
+  .catch((err) => console.error("[mcp-client] Init failed:", err));
 
-const port = 3084;
+// Trim the overlay render cache back under its size cap.
+scheduleRemotionCachePrune();
+
+const port = Number(process.env.AVE_PORT) || 3084;
 
 const isBun = typeof globalThis.Bun !== "undefined";
 const isElectron = typeof process !== "undefined" && process.versions && !!process.versions.electron;
 
+// LAN exposure (Settings, External Agents) rebinds to 0.0.0.0. Restart
+// required: the flag is read once at boot.
+const lanEnabled = await loadLanEnabled().catch(() => false);
+const hostname = lanEnabled ? "0.0.0.0" : "127.0.0.1";
+
 if (!isBun && !isElectron) {
   const { serve } = await import("@hono/node-server");
-  const server = serve({ fetch: app.fetch, port, hostname: "127.0.0.1" });
+  const server = serve({ fetch: app.fetch, port, hostname });
   console.log(`[server] Listening on http://localhost:${port}`);
   (globalThis as Record<string, unknown>).__honoServer = server;
   const { setApiPort } = await import("./lib/config");
@@ -132,9 +164,10 @@ export { app, port };
 
 export default {
   port,
-  // Loopback only - this server carries API keys and spawns local tools;
-  // it must never be reachable from the network.
-  hostname: "127.0.0.1",
+  // Loopback by default - this server carries API keys and spawns local
+  // tools. With the LAN toggle on it binds 0.0.0.0, and remoteGuard limits
+  // non-loopback clients to /mcp (Bearer-authed) and uploads GETs.
+  hostname,
   fetch: app.fetch,
   idleTimeout: 0,
   maxRequestBodySize: 1024 * 1024 * 500,

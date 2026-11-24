@@ -9,4 +9,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Ask the main process to trigger the macOS camera/microphone permission
   // prompt (no-op -> true on other platforms). Used by the in-app recorder.
   requestMediaAccess: (type) => ipcRenderer.invoke("request-media-access", type),
+  // Capture a region of the window as a JPEG into ~/Downloads (see main.ts).
+  saveFrameCapture: (req) => ipcRenderer.invoke("save-frame-capture", req),
 });

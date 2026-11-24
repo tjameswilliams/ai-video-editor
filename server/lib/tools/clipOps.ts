@@ -3,6 +3,7 @@ import { db, schema } from "../../db/client";
 import { eq } from "drizzle-orm";
 import { newId } from "../nanoid";
 import { getMediaInfo, getFilePath, runFFmpeg, computeEffectiveDuration, generateWaveformData } from "../video";
+import { normalizeClipSource } from "../sourceNormalize";
 import { generateThumbnails } from "../thumbnails";
 import { extractFrameAtTime } from "../sceneDetection";
 import { snapshotClip, snapshotAllClips, snapshotTrack, withUndo } from "../trackHelpers";
@@ -10,6 +11,8 @@ import { copyFileSync } from "fs";
 import { resolve } from "path";
 import { getUploadsDir } from "../config";
 import { cascadeSplit, cascadeMove, cascadeTrim, cascadeDelete, cascadeFreezeGap } from "../linkedClipCascade";
+import { effectUpdatesFromArgs } from "../effectFields";
+import { applyEffectWindowArgs } from "../effectWindowOps";
 
 /** Update transition references when a clip is split. Transitions that pointed to the original
  *  clip as clipAId (outgoing) should now point to the new clip (the second half), since that's
@@ -35,6 +38,11 @@ export const clipOpsTools: Record<string, ToolHandler> = {
     const offset = (args.offset as number) || 0;
 
     const fullPath = getFilePath(filePath);
+    // Library files (chat attachments, clip-hunt downloads) skip the upload
+    // routes' normalization, so do it here before the probe: bakes rotation
+    // and re-encodes preview-hostile codecs, refreshing any rows that already
+    // point at the same file.
+    await normalizeClipSource(filePath);
     const info = await getMediaInfo(fullPath);
 
     let targetTrackId = trackId;
@@ -232,6 +240,70 @@ export const clipOpsTools: Record<string, ToolHandler> = {
         return { result: "Clip moved" };
       },
       snapshotAfter: async () => [await snapshotClip(clipId)],
+    });
+  },
+
+  close_track_gaps: async (args, projectId, undoContext) => {
+    const trackId = args.track_id as string;
+    const startTime = args.start_time as number | undefined;
+
+    const [track] = await db.select().from(schema.tracks).where(eq(schema.tracks.id, trackId));
+    if (!track) return { success: false, result: "Track not found" };
+
+    const clips = await db.select().from(schema.clips).where(eq(schema.clips.trackId, trackId));
+    if (clips.length === 0) return { success: false, result: "Track has no clips" };
+
+    // Pack in timeline order; ties broken by the stored order field so two
+    // clips stacked at the same offset keep a stable sequence.
+    const sorted = [...clips].sort(
+      (a, b) => (a.offset || 0) - (b.offset || 0) || (a.order || 0) - (b.order || 0)
+    );
+
+    // cascadeMove can shift locked linked audio on other tracks, so snapshot
+    // the whole project's clips for undo (same as remove_track_silence).
+    const allTracks = await db.select().from(schema.tracks).where(eq(schema.tracks.projectId, projectId));
+    const snapshotAll = async () =>
+      (await Promise.all(allTracks.map((t: typeof schema.tracks.$inferSelect) => snapshotAllClips(t.id)))).flat();
+
+    return withUndo({
+      undoContext,
+      projectId,
+      toolName: "close_track_gaps",
+      label: "Close track gaps",
+      snapshotBefore: async () => ({ snapshots: await snapshotAll() }),
+      execute: async () => {
+        const now = new Date().toISOString();
+        let cursor = startTime ?? (sorted[0].offset || 0);
+        let moved = 0;
+        for (let i = 0; i < sorted.length; i++) {
+          const clip = sorted[i];
+          const oldOffset = clip.offset || 0;
+          const rawDur = (clip.trimEnd || clip.duration || 0) - (clip.trimStart || 0);
+          const effective = computeEffectiveDuration(
+            rawDur, clip.speed || 1, clip.speedRampIn || 0, clip.speedRampOut || 0
+          );
+          const needsMove = Math.abs(oldOffset - cursor) > 0.0001;
+          if (needsMove || (clip.order || 0) !== i) {
+            await db.update(schema.clips)
+              .set({ offset: cursor, order: i, updatedAt: now })
+              .where(eq(schema.clips.id, clip.id));
+            if (needsMove) {
+              moved++;
+              if (clip.type === "video") await cascadeMove(clip.id, cursor, oldOffset);
+            }
+          }
+          cursor += effective;
+        }
+        return {
+          result: {
+            clips: sorted.length,
+            moved,
+            trackEnd: cursor,
+            message: `Aligned ${sorted.length} clips end to end (${moved} moved).`,
+          },
+        };
+      },
+      snapshotAfter: snapshotAll,
     });
   },
 
@@ -539,6 +611,35 @@ export const clipOpsTools: Record<string, ToolHandler> = {
         }
         await db.update(schema.clips).set(updates).where(eq(schema.clips.id, clipId));
         return { result: enabled ? `Chroma key enabled (color: ${color}, tolerance: ${similarity}, softness: ${blend})` : "Chroma key disabled" };
+      },
+      snapshotAfter: async () => [await snapshotClip(clipId)],
+    });
+  },
+
+  /**
+   * Switch a GPU effect (chromatic aberration, VHS, CRT, chroma key) on or
+   * off for one clip, or tune its parameters. Track-level settings apply to
+   * every clip; a clip that enables the same effect overrides them.
+   */
+  set_clip_effect: async (args, projectId, undoContext) => {
+    const clipId = args.clip_id as string;
+    const [clip] = await db.select().from(schema.clips).where(eq(schema.clips.id, clipId));
+    if (!clip) return { success: false, result: "Clip not found" };
+    if (clip.type !== "video") return { success: false, result: "Effects only apply to video clips" };
+    const parsed = effectUpdatesFromArgs(args);
+    if (!parsed.ok) return { success: false, result: parsed.error };
+
+    return withUndo({
+      undoContext, projectId, toolName: "set_clip_effect",
+      label: `Clip effect: ${parsed.summary}`,
+      snapshotBefore: async () => ({ snapshots: [await snapshotClip(clipId)] }),
+      execute: async () => {
+        await db.update(schema.clips)
+          .set({ ...parsed.updates, updatedAt: new Date().toISOString() })
+          .where(eq(schema.clips.id, clipId));
+        const timing = await applyEffectWindowArgs({ clipId }, args.effect as string, args);
+        if (!timing.ok) return { result: `Clip effect updated: ${parsed.summary}, but timing was rejected: ${timing.error}` };
+        return { result: `Clip effect updated: ${parsed.summary}${timing.summary ? `, ${timing.summary}` : ""}` };
       },
       snapshotAfter: async () => [await snapshotClip(clipId)],
     });

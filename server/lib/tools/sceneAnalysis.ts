@@ -1,6 +1,6 @@
 import type { ToolHandler } from "../types";
 import { db, schema } from "../../db/client";
-import { eq, and } from "drizzle-orm";
+import { eq, and, or } from "drizzle-orm";
 import { newId } from "../nanoid";
 import { getFilePath } from "../video";
 import { extractSceneFrames, extractFrameAtTime } from "../sceneDetection";
@@ -8,6 +8,38 @@ import { describeFrame } from "../vision";
 import { resolve } from "path";
 import { getUploadsDir } from "../config";
 import { existsSync, mkdirSync, statSync } from "fs";
+import { resolveUploadPath } from "../uploadPaths";
+import { assetTypeForFileName } from "../assetRegistry";
+
+/**
+ * Resolve whatever the agent passed as `asset_id` to something describable.
+ * Agents routinely hand over a stored filename or an `/api/uploads/...` URL
+ * instead of the asset id (export results only ever expose a filename, and
+ * exports are not asset rows at all), so fall back from id, to an asset whose
+ * stored/display name matches, to a bare file inside the uploads dir.
+ */
+export async function resolveDescribableAsset(
+  ref: string,
+  projectId: string,
+): Promise<{ id: string; type: string; filePath: string; fileName: string; duration: number | null } | null> {
+  const [byId] = await db.select().from(schema.assets)
+    .where(and(eq(schema.assets.id, ref), eq(schema.assets.projectId, projectId)));
+  if (byId) return byId;
+
+  const name = ref.replace(/^.*\/api\/uploads\//, "").split(/[?#]/)[0];
+  if (!name) return null;
+  const [byName] = await db.select().from(schema.assets)
+    .where(and(
+      eq(schema.assets.projectId, projectId),
+      or(eq(schema.assets.filePath, name), eq(schema.assets.fileName, name)),
+    ));
+  if (byName) return byName;
+
+  const onDisk = resolveUploadPath(name);
+  const type = assetTypeForFileName(name);
+  if (!onDisk || !type || !existsSync(onDisk) || !statSync(onDisk).isFile()) return null;
+  return { id: name, type, filePath: name, fileName: name, duration: null };
+}
 
 export const sceneAnalysisTools: Record<string, ToolHandler> = {
   analyze_scenes: async (args, projectId) => {
@@ -230,12 +262,17 @@ export const sceneAnalysisTools: Record<string, ToolHandler> = {
   },
 
   describe_asset_frame: async (args, projectId) => {
-    const assetId = args.asset_id as string;
+    const assetRef = String(args.asset_id ?? "");
     const requestedTime = args.time as number | undefined;
 
-    const [asset] = await db.select().from(schema.assets)
-      .where(and(eq(schema.assets.id, assetId), eq(schema.assets.projectId, projectId)));
-    if (!asset) return { success: false, result: `Asset ${assetId} not found in this project` };
+    const asset = await resolveDescribableAsset(assetRef, projectId);
+    if (!asset) {
+      return {
+        success: false,
+        result: `Asset ${assetRef} not found in this project (no asset with that id or filename, and no such file in uploads). Use list_assets to get valid asset ids.`,
+      };
+    }
+    const assetId = asset.id;
 
     if (asset.type === "image") {
       // Images: skip ffmpeg, describe the file directly via vision.

@@ -13,6 +13,18 @@ import {
 } from "../lib/chatStream";
 import type { AppState } from "./index";
 
+// Persisted rows carry attachments as a JSON string; in-memory rows (or a
+// row saved before the column existed) may be an array, null, or absent.
+function parseAttachments(raw: unknown): ChatAttachment[] | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+    return Array.isArray(parsed) && parsed.length > 0 ? (parsed as ChatAttachment[]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface ChatSlice {
   messages: ChatMessage[];
   isStreaming: boolean;
@@ -66,6 +78,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
         thinking: r.thinking || undefined,
         segments: typeof r.segments === "string" ? JSON.parse(r.segments) : r.segments,
         toolCalls: typeof r.toolCalls === "string" ? JSON.parse(r.toolCalls) : r.toolCalls,
+        attachments: parseAttachments((r as { attachments?: unknown }).attachments),
         timestamp: r.createdAt,
       }));
       set({ messages, messagesLoaded: true });

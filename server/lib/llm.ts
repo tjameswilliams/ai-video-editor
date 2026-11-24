@@ -1,3 +1,4 @@
+import { WORKFLOW_SKILL_TOOL_DEFINITIONS, COMFY_DIRECT_TOOL_DEFINITIONS } from "./tools/comfyDirectDefs";
 import { db, schema } from "../db/client";
 import { Agent as HttpAgent, request as httpRequest } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
@@ -9,6 +10,7 @@ import {
   type OAIMessage,
   type OAITool,
 } from "./llmAnthropic";
+import { openaiResponsesStream } from "./llmOpenAIResponses";
 
 type MessageContent =
   | string
@@ -168,10 +170,9 @@ export function estimateTokens(text: string): number {
 }
 
 /**
- * OpenAI's newer models (o1, o3, GPT-5, …) rejected `max_tokens` in favor of
- * `max_completion_tokens`. Other OpenAI-compat providers (Ollama, OpenRouter,
- * LiteLLM, vLLM, LMStudio) still accept `max_tokens`, so the switch only fires
- * for api.openai.com.
+ * True for api.openai.com itself, which is served through the Responses API
+ * (see llmOpenAIResponses.ts). Other OpenAI-compat providers (Ollama,
+ * OpenRouter, LiteLLM, vLLM, LMStudio) stay on /chat/completions.
  */
 function isOpenAIEndpoint(apiBaseUrl: string): boolean {
   return /(^|\/\/)([^/]*\.)?openai\.com(\/|$)/i.test(apiBaseUrl);
@@ -355,6 +356,21 @@ export function getToolDefinitions() {
     {
       type: "function" as const,
       function: {
+        name: "close_track_gaps",
+        description: "Pack all clips on a track end to end in start-time order, removing gaps and overlaps left by trimming. The first clip stays where it is unless start_time is given.",
+        parameters: {
+          type: "object",
+          properties: {
+            track_id: { type: "string" },
+            start_time: { type: "number", description: "Timeline position for the first clip (default: its current position)" },
+          },
+          required: ["track_id"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
         name: "delete_clip",
         description: "Remove a clip from the timeline.",
         parameters: {
@@ -513,6 +529,66 @@ export function getToolDefinitions() {
             color: { type: "string", description: "Hex color for the 'tint' preset." },
           },
           required: ["track_id"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "set_track_effect",
+        description: "Apply a GPU effect to every video clip on a track, or tune/disable it (same effects and parameters as set_clip_effect: color_correction, look, region, glitch, old_film, duotone, posterize, halftone, motion, letterbox, compression, chromatic_aberration, vhs, crt, chroma_key). Clips that enable the same effect themselves keep their own settings. Use this for a whole-video look such as 'make the whole thing look like an old VHS tape'.",
+        parameters: {
+          type: "object",
+          properties: {
+            track_id: { type: "string", description: "The video track ID" },
+            effect: { type: "string", enum: ["chromatic_aberration", "vhs", "crt", "chroma_key", "color_correction", "look", "region", "glitch", "old_film", "duotone", "posterize", "halftone", "motion", "letterbox", "compression"], description: "Which effect to change" },
+            enabled: { type: "boolean", description: "Switch the effect on or off. Defaults to true when any parameter is given." },
+            amount: { type: "number", description: "chromatic_aberration: 0..1 red/blue fringe strength (default 0.3)" },
+            angle: { type: "number", description: "chromatic_aberration: fringe direction in degrees, 0 = horizontal" },
+            grain: { type: "number", description: "vhs: 0..1 film grain (default 0.5)" },
+            bleed: { type: "number", description: "vhs: 0..1 color bleed and tape wash (default 0.5)" },
+            tracking: { type: "number", description: "vhs: 0..1 row jitter and drifting tracking static (default 0.3)" },
+            intensity: { type: "number", description: "crt: 0..1 scan line, vignette and flicker strength (default 0.6)" },
+            tint: { type: "number", description: "crt: 0..1 how far toward green phosphor (default 0.8)" },
+            color: { type: "string", description: "chroma_key: key color as hex (default #00ff00)" },
+            similarity: { type: "number", description: "chroma_key: 0..1 match tolerance (default 0.3)" },
+            blend: { type: "number", description: "chroma_key: 0..1 edge softness (default 0.05)" },
+            exposure: { type: "number", description: "color_correction: -1..1" },
+            contrast: { type: "number", description: "color_correction: -1..1" },
+            saturation: { type: "number", description: "color_correction: -1..1 (-1 = grayscale)" },
+            temperature: { type: "number", description: "color_correction: -1 (cool) .. 1 (warm)" },
+            color_tint: { type: "number", description: "color_correction: -1 (green) .. 1 (magenta)" },
+            vignette: { type: "number", description: "color_correction: 0..1" },
+            preset: { type: "string", enum: ["tealOrange", "vintage", "faded", "bwContrast", "cinematic"], description: "look: named grade" },
+            strength: { type: "number", description: "look: 0..1 mix (default 1)" },
+            mode: { type: "string", enum: ["blur", "pixelate"], description: "region: how to obscure the rectangle (default pixelate)" },
+            x: { type: "number", description: "region: left edge as % of frame from the left (default 35)" },
+            y: { type: "number", description: "region: top edge as % of frame from the top (default 35)" },
+            width: { type: "number", description: "region: width as % of frame (default 30)" },
+            height: { type: "number", description: "region: height as % of frame (default 30)" },
+            blocks: { type: "number", description: "glitch: 0..1 block corruption (default 0.5); amount = 0..1 overall glitch strength" },
+            sepia: { type: "number", description: "old_film: 0..1" },
+            scratches: { type: "number", description: "old_film: 0..1 scratches and dust" },
+            flicker: { type: "number", description: "old_film: 0..1" },
+            jitter: { type: "number", description: "old_film: 0..1 gate weave" },
+            shadow_color: { type: "string", description: "duotone: hex color for shadows" },
+            highlight_color: { type: "string", description: "duotone: hex color for highlights" },
+            levels: { type: "number", description: "posterize: 2..16 color levels (default 4)" },
+            size: { type: "number", description: "halftone: 0..1 dot size" },
+            shake: { type: "number", description: "motion: 0..1 handheld camera shake" },
+            shake_speed: { type: "number", description: "motion: 0..1" },
+            pulse: { type: "number", description: "motion: 0..1 zoom punch on each beat" },
+            pulse_rate: { type: "number", description: "motion: beats per second (default 2)" },
+            ratio: { type: "number", description: "letterbox: target aspect ratio, e.g. 2.35 (default)" },
+            block_size: { type: "number", description: "compression: 0..1 macroblock size (default 0.4); amount = 0..1 how bad the bitrate is (default 0.6)" },
+            start_time: { type: "number", description: "Timing: when the effect starts, in seconds. For a clip: seconds from the clip's start (output time). For a track: timeline seconds. Requires end_time. Without timing the effect applies for the whole clip/track." },
+            end_time: { type: "number", description: "Timing: when the effect ends, in seconds (same time base as start_time)" },
+            fade_in: { type: "number", description: "Timing: seconds to ramp the effect in from start_time (default 0.5)" },
+            fade_out: { type: "number", description: "Timing: seconds to ramp the effect out before end_time (default 0.5)" },
+            easing: { type: "string", enum: ["linear", "easeIn", "easeOut", "easeInOut"], description: "Timing: ramp curve (default easeInOut)" },
+            whole_clip: { type: "boolean", description: "Timing: true removes any timing window so the effect applies throughout" },
+          },
+          required: ["track_id", "effect"],
         },
       },
     },
@@ -942,6 +1018,66 @@ export function getToolDefinitions() {
             blend: { type: "number", description: "Edge softness 0.0-1.0 (default 0.05). Higher = softer edges" },
           },
           required: ["clip_id", "enabled"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "set_clip_effect",
+        description: "Apply a GPU effect to one video clip, or tune/disable it. Effects: 'color_correction' (exposure/contrast/saturation/temperature/tint/vignette), 'look' (named grades), 'region' (blur or pixelate a rectangle, e.g. to hide an email or API key), 'glitch', 'old_film', 'duotone', 'posterize', 'halftone', 'motion' (camera shake / zoom pulse), 'letterbox' (cinematic bars), 'compression' (bad-bitrate blocking and artifacts), 'chromatic_aberration', 'vhs', 'crt', 'chroma_key'. A clip that enables an effect overrides the track-level setting for that effect; use set_track_effect to style a whole track. Effects show in the preview and are baked into the export. Add start_time/end_time (plus fade_in/fade_out) to apply the effect only for part of the clip, e.g. a 2s glitch at a cut, or a pixelated region only while a password is on screen.",
+        parameters: {
+          type: "object",
+          properties: {
+            clip_id: { type: "string", description: "The video clip ID" },
+            effect: { type: "string", enum: ["chromatic_aberration", "vhs", "crt", "chroma_key", "color_correction", "look", "region", "glitch", "old_film", "duotone", "posterize", "halftone", "motion", "letterbox", "compression"], description: "Which effect to change" },
+            enabled: { type: "boolean", description: "Switch the effect on or off. Defaults to true when any parameter is given." },
+            amount: { type: "number", description: "chromatic_aberration: 0..1 red/blue fringe strength (default 0.3)" },
+            angle: { type: "number", description: "chromatic_aberration: fringe direction in degrees, 0 = horizontal" },
+            grain: { type: "number", description: "vhs: 0..1 film grain (default 0.5)" },
+            bleed: { type: "number", description: "vhs: 0..1 color bleed and tape wash (default 0.5)" },
+            tracking: { type: "number", description: "vhs: 0..1 row jitter and drifting tracking static (default 0.3)" },
+            intensity: { type: "number", description: "crt: 0..1 scan line, vignette and flicker strength (default 0.6)" },
+            tint: { type: "number", description: "crt: 0..1 how far toward green phosphor (default 0.8)" },
+            color: { type: "string", description: "chroma_key: key color as hex (default #00ff00)" },
+            similarity: { type: "number", description: "chroma_key: 0..1 match tolerance (default 0.3)" },
+            blend: { type: "number", description: "chroma_key: 0..1 edge softness (default 0.05)" },
+            exposure: { type: "number", description: "color_correction: -1..1" },
+            contrast: { type: "number", description: "color_correction: -1..1" },
+            saturation: { type: "number", description: "color_correction: -1..1 (-1 = grayscale)" },
+            temperature: { type: "number", description: "color_correction: -1 (cool) .. 1 (warm)" },
+            color_tint: { type: "number", description: "color_correction: -1 (green) .. 1 (magenta)" },
+            vignette: { type: "number", description: "color_correction: 0..1" },
+            preset: { type: "string", enum: ["tealOrange", "vintage", "faded", "bwContrast", "cinematic"], description: "look: named grade" },
+            strength: { type: "number", description: "look: 0..1 mix (default 1)" },
+            mode: { type: "string", enum: ["blur", "pixelate"], description: "region: how to obscure the rectangle (default pixelate)" },
+            x: { type: "number", description: "region: left edge as % of frame from the left (default 35)" },
+            y: { type: "number", description: "region: top edge as % of frame from the top (default 35)" },
+            width: { type: "number", description: "region: width as % of frame (default 30)" },
+            height: { type: "number", description: "region: height as % of frame (default 30)" },
+            blocks: { type: "number", description: "glitch: 0..1 block corruption (default 0.5); amount = 0..1 overall glitch strength" },
+            sepia: { type: "number", description: "old_film: 0..1" },
+            scratches: { type: "number", description: "old_film: 0..1 scratches and dust" },
+            flicker: { type: "number", description: "old_film: 0..1" },
+            jitter: { type: "number", description: "old_film: 0..1 gate weave" },
+            shadow_color: { type: "string", description: "duotone: hex color for shadows" },
+            highlight_color: { type: "string", description: "duotone: hex color for highlights" },
+            levels: { type: "number", description: "posterize: 2..16 color levels (default 4)" },
+            size: { type: "number", description: "halftone: 0..1 dot size" },
+            shake: { type: "number", description: "motion: 0..1 handheld camera shake" },
+            shake_speed: { type: "number", description: "motion: 0..1" },
+            pulse: { type: "number", description: "motion: 0..1 zoom punch on each beat" },
+            pulse_rate: { type: "number", description: "motion: beats per second (default 2)" },
+            ratio: { type: "number", description: "letterbox: target aspect ratio, e.g. 2.35 (default)" },
+            block_size: { type: "number", description: "compression: 0..1 macroblock size (default 0.4); amount = 0..1 how bad the bitrate is (default 0.6)" },
+            start_time: { type: "number", description: "Timing: when the effect starts, in seconds. For a clip: seconds from the clip's start (output time). For a track: timeline seconds. Requires end_time. Without timing the effect applies for the whole clip/track." },
+            end_time: { type: "number", description: "Timing: when the effect ends, in seconds (same time base as start_time)" },
+            fade_in: { type: "number", description: "Timing: seconds to ramp the effect in from start_time (default 0.5)" },
+            fade_out: { type: "number", description: "Timing: seconds to ramp the effect out before end_time (default 0.5)" },
+            easing: { type: "string", enum: ["linear", "easeIn", "easeOut", "easeInOut"], description: "Timing: ramp curve (default easeInOut)" },
+            whole_clip: { type: "boolean", description: "Timing: true removes any timing window so the effect applies throughout" },
+          },
+          required: ["clip_id", "effect"],
         },
       },
     },
@@ -1499,8 +1635,40 @@ export function getToolDefinitions() {
             target_y: { type: "number" },
             scale: { type: "number" },
             easing: { type: "string" },
+            fill: { type: "number", description: "Tracked zooms only: keep the object at this % of the frame (scale becomes the max zoom). 0 switches back to a fixed scale." },
+            smoothing: { type: "number", description: "Tracked zooms only: camera smoothing in seconds (default 0.1). Higher = steadier, slower to follow." },
           },
           required: ["zoom_id"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "track_object_zoom",
+        description: [
+          "Zoom in on a moving object and keep it in frame: tracks the object from one frame onward (video segmentation) and creates a zoom region whose target follows it. Use for 'follow the bird / ball / car / person' requests. For static screen-recording moments use add_hotspot or add_zoom instead.",
+          "",
+          "How to use: look at a frame of the clip at `time` to find the object, then pass its position as x/y (a point ON the object) or as a box around it. Coordinates are % of the frame as displayed (0,0 = top-left). Pick a frame where the object is clearly visible and reasonably large.",
+          "Tracking runs until the object leaves the frame, the clip ends, or `end_time`. It can take a minute or more for long spans; the result reports how many seconds were tracked and whether the object was lost.",
+          "Zoom level: `scale` holds a fixed zoom. Set `fill` to keep the object at a constant size instead (e.g. 40 = object spans 40% of the frame), with `scale` as the maximum zoom. Heavy zoom (above ~3x on 4K-to-1080p) looks soft, so keep `scale` modest.",
+        ].join("\n"),
+        parameters: {
+          type: "object",
+          properties: {
+            clip_id: { type: "string", description: "The video clip ID" },
+            time: { type: "number", description: "Clip-output seconds of the frame the position refers to. Tracking starts here." },
+            x: { type: "number", description: "Point on the object, 0-100 % of frame width." },
+            y: { type: "number", description: "Point on the object, 0-100 % of frame height." },
+            box_x: { type: "number", description: "Optional box around the object (more reliable than a point for thin or spread-out shapes): left edge %." },
+            box_y: { type: "number", description: "Box top edge %." },
+            box_width: { type: "number", description: "Box width %." },
+            box_height: { type: "number", description: "Box height %." },
+            scale: { type: "number", description: "Zoom level, or the maximum when fill is set. Default 2.5." },
+            fill: { type: "number", description: "Keep the object at this % of the frame (auto zoom). Omit for a fixed scale." },
+            end_time: { type: "number", description: "Stop tracking at this clip-output time. Default: until the object is lost or the clip ends." },
+          },
+          required: ["clip_id", "time"],
         },
       },
     },
@@ -1718,7 +1886,7 @@ export function getToolDefinitions() {
         parameters: {
           type: "object",
           properties: {
-            asset_id: { type: "string", description: "Asset ID (from list_assets / search_assets / get_asset_info)." },
+            asset_id: { type: "string", description: "Asset ID (from list_assets / search_assets / get_asset_info). A stored uploads filename also works, e.g. the file name returned by an export." },
             time: {
               type: "number",
               description: "For video assets: seconds from the start of the source file. Omit to default to the midpoint of the asset.",
@@ -1957,6 +2125,8 @@ export function getToolDefinitions() {
         },
       },
     },
+    ...WORKFLOW_SKILL_TOOL_DEFINITIONS,
+    ...COMFY_DIRECT_TOOL_DEFINITIONS,
   ];
 }
 
@@ -1979,14 +2149,26 @@ export async function streamChat(
     });
   }
 
-  const tokenLimitKey = isOpenAIEndpoint(config.apiBaseUrl)
-    ? "max_completion_tokens"
-    : "max_tokens";
+  // api.openai.com goes through the Responses API: the newer reasoning models
+  // refuse function tools on /chat/completions. Other OpenAI-compatible
+  // servers (Ollama, OpenRouter, vLLM, LMStudio) only speak chat completions.
+  if (isOpenAIEndpoint(config.apiBaseUrl)) {
+    return openaiResponsesStream({
+      apiBaseUrl: config.apiBaseUrl,
+      apiKey: config.apiKey,
+      model: config.model,
+      temperature: config.temperature,
+      maxOutputTokens: config.maxOutputTokens,
+      messages: messages as unknown as OAIMessage[],
+      tools: tools as unknown as OAITool[] | undefined,
+    });
+  }
+
   const body: Record<string, unknown> = {
     model: config.model,
     messages,
     temperature: config.temperature,
-    [tokenLimitKey]: config.maxOutputTokens,
+    max_tokens: config.maxOutputTokens,
     stream: true,
   };
 
@@ -2119,14 +2301,12 @@ export async function chatCompletion(
     });
   }
 
-  const tokenLimitKey = isOpenAIEndpoint(apiBaseUrl)
-    ? "max_completion_tokens"
-    : "max_tokens";
+  const useResponsesApi = isOpenAIEndpoint(apiBaseUrl);
   const body: Record<string, unknown> = {
     model,
     messages,
     temperature: config.temperature,
-    [tokenLimitKey]: overrides?.maxOutputTokens ?? config.maxOutputTokens,
+    max_tokens: overrides?.maxOutputTokens ?? config.maxOutputTokens,
     // Streaming is an internal implementation detail here - we assemble the
     // full response and return the same OAIChatResponse-shaped object that
     // the old non-streaming path did. The reason to stream: a non-streaming
@@ -2151,28 +2331,19 @@ export async function chatCompletion(
     // Per-provider flags to minimize server-side chain-of-thought. The
     // providers use overlapping-but-not-identical enums for `reasoning_effort`,
     // so we pick the lowest value that's safe across all of them:
-    //   OpenAI  (gpt-5.x): `none|low|medium|high|xhigh` - use "none", but
-    //   /v1/chat/completions rejects the key whenever function tools are
-    //   attached ("Function tools with reasoning_effort are not supported
-    //   … Please use /v1/responses instead"), so we skip it in that case
-    //   and accept the model's default reasoning behavior.
     //   Moonshot/Kimi: `minimal|low|medium|high` - accepts "low".
     //   vLLM (Qwen, etc.): `none|low|medium|high` - 400s on "minimal"
     //   ("Input should be 'none', 'low', 'medium' or 'high'").
     //   "low" is the lowest value the Moonshot/vLLM branch can both accept;
     //   for Moonshot the reduction below "minimal" doesn't matter in
     //   practice since `enable_thinking=false` is the hard off switch.
-    //   OpenAI 400s on `enable_thinking`, so it only goes to non-OpenAI.
     // We intentionally skip `thinking: false` - Moonshot/Anthropic both
     // require `thinking` to be an object when present (Moonshot 400s with
     // "bool is not acceptable").
-    const hasTools = Array.isArray(tools) && tools.length > 0;
-    if (isOpenAIEndpoint(apiBaseUrl)) {
-      if (!hasTools) body.reasoning_effort = "none";
-    } else {
-      body.enable_thinking = false;
-      body.reasoning_effort = "low";
-    }
+    // api.openai.com never sees this body: the Responses adapter below maps
+    // disableThinking to `reasoning.effort: "none"` itself.
+    body.enable_thinking = false;
+    body.reasoning_effort = "low";
   }
 
   // Idle timeout: abort if no bytes arrive within this window. An active
@@ -2205,20 +2376,38 @@ export async function chatCompletion(
 
   let res: Response;
   try {
-    res = await fetch(buildChatCompletionsUrl(apiBaseUrl), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify(body),
-      signal: abort.signal,
-    });
+    res = useResponsesApi
+      ? await openaiResponsesStream({
+          apiBaseUrl,
+          apiKey,
+          model,
+          temperature: config.temperature,
+          maxOutputTokens: overrides?.maxOutputTokens ?? config.maxOutputTokens,
+          messages: messages as unknown as OAIMessage[],
+          tools: tools as unknown as OAITool[] | undefined,
+          toolChoice: overrides?.toolChoice,
+          disableThinking: overrides?.disableThinking,
+          signal: abort.signal,
+        })
+      : await fetch(buildChatCompletionsUrl(apiBaseUrl), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify(body),
+          signal: abort.signal,
+        });
   } catch (err) {
     clearTimeout(idleTimer);
+    // fetch reports every network failure as a bare "fetch failed"; the real
+    // reason (EHOSTDOWN, ECONNREFUSED, ...) lives on err.cause. Surface it with
+    // the endpoint so a stale API URL is obvious from the tool result alone.
+    const cause = (err as { cause?: { code?: string; message?: string } }).cause;
+    const reason = cause?.code || cause?.message;
     const msg = idleTimedOut
       ? `chatCompletion idle ${IDLE_MS}ms without headers`
-      : (err as Error).message;
+      : `${(err as Error).message}${reason ? ` (${reason})` : ""} - could not reach ${apiBaseUrl}`;
     console.error(`${tag} ✗ connect failed after ${Date.now() - t0}ms: ${msg}`);
     throw new Error(msg);
   }

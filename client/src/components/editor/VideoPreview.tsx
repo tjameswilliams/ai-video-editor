@@ -3,12 +3,14 @@ import { useStore } from "../../store";
 import { api } from "../../api/client";
 import type { Clip, Track, Overlay, ClipZoom, Hotspot, HotspotKind } from "../../types";
 import { getActiveOverlays, computeOverlayBoxStyle } from "../../lib/overlayRenderer";
-import { createChromaKeyProcessor } from "../../lib/chromaKey";
+import { createClipEffectProcessor, type ClipEffectProcessor } from "../../lib/effects/clipEffectProcessor";
+import { clipHasGpuEffects, mergeEffectFields } from "../../lib/effects/registry";
+import { makeEnvelopeResolver } from "../../lib/effects/envelopes";
 import { InfographicLayer } from "./InfographicLayer";
 import { CanvasItemMenu, type CanvasItemRef } from "./CanvasItemMenu";
 import { inferComponentId } from "../../lib/inferComponent";
 import { resolveBackdrop, backdropToCssFilter, backdropTintOverlay } from "infographics/backdrop";
-import { evaluateZoomAt, type ZoomRegion, type ZoomEasing } from "infographics/zoom";
+import { evaluateZoomAt, zoomRowsToRegions } from "infographics/zoom";
 
 /**
  * Append `?v=<version>` to a media URL so an in-place regeneration (which
@@ -21,20 +23,35 @@ function withVersion(url: string, version?: string | null): string {
   return `${url}${sep}v=${encodeURIComponent(version)}`;
 }
 
-function clipZoomsToRegions(zooms: ClipZoom[] | undefined): ZoomRegion[] {
-  if (!zooms || zooms.length === 0) return [];
-  return zooms.map((z) => ({
-    id: z.id,
-    startTime: z.startTime,
-    endTime: z.endTime,
-    transitionIn: z.transitionIn ?? 0.4,
-    transitionOut: z.transitionOut ?? 0.4,
-    targetX: z.targetX ?? 50,
-    targetY: z.targetY ?? 50,
-    scale: z.scale ?? 2,
-    easing: ((z.easing as ZoomEasing) ?? "easeInOut"),
-    order: z.order ?? 0,
-  }));
+/**
+ * How much of a wrapper a `object-fit: contain` video actually covers, per
+ * axis (1 = fills it, less = letterboxed). Zoom targets and object tracks
+ * are in % of the video frame, while clicks and CSS translate work in % of
+ * the wrapper, so this converts between the two.
+ */
+function containFraction(
+  video: HTMLVideoElement | null,
+  wrapper: HTMLDivElement | null,
+  rotationDeg: number,
+): { fx: number; fy: number } {
+  // Sideways rotations are refit by their own transform; leave them alone.
+  if (!video || !wrapper || !video.videoWidth || !video.videoHeight || rotationDeg % 180 === 90) {
+    return { fx: 1, fy: 1 };
+  }
+  const bw = wrapper.clientWidth;
+  const bh = wrapper.clientHeight;
+  if (bw <= 0 || bh <= 0) return { fx: 1, fy: 1 };
+  const boxAspect = bw / bh;
+  const videoAspect = video.videoWidth / video.videoHeight;
+  return videoAspect > boxAspect
+    ? { fx: 1, fy: boxAspect / videoAspect }
+    : { fx: videoAspect / boxAspect, fy: 1 };
+}
+
+/** Wrapper % to video-frame %, clamped to the frame. */
+function wrapperToFramePct(pct: { x: number; y: number }, frac: { fx: number; fy: number }) {
+  const clamp = (v: number) => Math.max(0, Math.min(100, v));
+  return { x: clamp(50 + (pct.x - 50) / frac.fx), y: clamp(50 + (pct.y - 50) / frac.fy) };
 }
 
 /**
@@ -296,6 +313,7 @@ export function VideoPreview() {
   return (
     <div
       ref={containerRef}
+      data-preview-stage
       className="h-full w-full flex items-center justify-center bg-black relative"
       onContextMenuCapture={handleCanvasContextMenu}
     >
@@ -359,7 +377,7 @@ export function VideoPreview() {
         />
       ))}
       {!anyActiveClip && allVideoClips.length > 0 && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/80">
+        <div className="preview-chrome absolute inset-0 flex items-center justify-center bg-black/80">
           <span className="text-zinc-500 text-sm">No clip at current position</span>
         </div>
       )}
@@ -400,7 +418,7 @@ function VideoTrackLayer({
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const posRef = useRef<HTMLDivElement>(null);
-  const chromaProcessorRef = useRef<ReturnType<typeof createChromaKeyProcessor> | null>(null);
+  const effectProcessorRef = useRef<ClipEffectProcessor | null>(null);
   const loadedClipIdRef = useRef<string | null>(null);
   // The <video> src actually loaded. Keyed on file URL (not clip id) so that a
   // single file sliced into several contiguous clips - a reaction take split
@@ -430,7 +448,19 @@ function VideoTrackLayer({
   const activeResult = getLocalTime(currentTime);
   const activeClip = activeResult?.clip ?? null;
   const activeClipId = activeClip?.id ?? null;
-  const hasChromaKey = !!(activeClip?.chromaKeyEnabled);
+  // Any GPU effect (chroma key, chromatic aberration, ...) routes the frame
+  // through the WebGL canvas that sits over the (then hidden) video element.
+  // Track-level effects apply unless the clip enables the same effect itself.
+  const effectFields = useMemo(
+    () => (activeClip ? mergeEffectFields(track, activeClip) : null),
+    [track, activeClip],
+  );
+  const envelopeResolver = useMemo(
+    () => (activeClip ? makeEnvelopeResolver(track, activeClip) : null),
+    [track, activeClip],
+  );
+  const effectKey = JSON.stringify(effectFields) + (envelopeResolver?.key ?? "");
+  const hasGpuEffects = !!effectFields && clipHasGpuEffects(effectFields);
   const isSelected = activeClip ? selectedClipId === activeClip.id : false;
 
   // Canvas position values (percentage-based, defaults to centered full-size)
@@ -442,12 +472,31 @@ function VideoTrackLayer({
   // Zoom-cut evaluation at the current clip-output time. activeResult.localTime
   // is source-time (for video.currentTime); for zoom we need output-time.
   const outT = activeClip ? currentTime - (activeClip.offset || 0) : 0;
+  // Regions are rebuilt only when the clip changes: tracked zooms smooth a
+  // per-frame object track here, which is too much work to redo every tick.
+  const zoomRegions = useMemo(() => {
+    if (!activeClip) return [];
+    return zoomRowsToRegions(activeClip.zooms, {
+      trimStart: activeClip.trimStart || 0,
+      trimEnd: activeClip.trimEnd || activeClip.duration || 0,
+      speed: activeClip.speed || 1,
+      speedRampIn: activeClip.speedRampIn || 0,
+      speedRampOut: activeClip.speedRampOut || 0,
+      reverse: !!activeClip.reverse,
+      flipH: !!activeClip.flipH,
+      flipV: !!activeClip.flipV,
+      rotation: activeClip.rotation ?? 0,
+    });
+  }, [activeClip]);
   const zoomState = useMemo(() => {
     if (!activeClip) {
       return { scale: 1, targetXPct: 50, targetYPct: 50, centerXPct: 50, centerYPct: 50 };
     }
-    return evaluateZoomAt(clipZoomsToRegions(activeClip.zooms), outT);
-  }, [activeClip, outT]);
+    return evaluateZoomAt(zoomRegions, outT);
+  }, [activeClip, zoomRegions, outT]);
+  const zoomTrackPickClipId = useStore((s) => s.zoomTrackPickClipId);
+  const trackClipZoom = useStore((s) => s.trackClipZoom);
+  const isPickingTrackObject = !!activeClip && zoomTrackPickClipId === activeClip.id;
   const isZoomTargeting = pendingZoomTargetId !== null && activeClip
     ? (activeClip.zooms ?? []).some((z) => z.id === pendingZoomTargetId)
     : false;
@@ -472,11 +521,24 @@ function VideoTrackLayer({
     if (!isZoomTargeting || !pendingZoomTargetId) return;
     e.stopPropagation();
     e.preventDefault();
-    const pct = getPreviewClickPct(e, posRef.current);
-    if (!pct) return;
+    const raw = getPreviewClickPct(e, posRef.current);
+    if (!raw) return;
+    const pct = wrapperToFramePct(raw, containFraction(videoRef.current, posRef.current, activeClip?.rotation || 0));
     await updateClipZoom(pendingZoomTargetId, { targetX: pct.x, targetY: pct.y });
     setPendingZoomTargetId(null);
-  }, [isZoomTargeting, pendingZoomTargetId, updateClipZoom, setPendingZoomTargetId]);
+  }, [isZoomTargeting, pendingZoomTargetId, updateClipZoom, setPendingZoomTargetId, activeClip?.rotation]);
+
+  // Click capture for "track object" mode: the click picks the object on the
+  // frame under the playhead, and the server tracks it from there.
+  const handleTrackObjectClick = useCallback((e: React.MouseEvent) => {
+    if (!isPickingTrackObject || !activeClip) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const raw = getPreviewClickPct(e, posRef.current);
+    if (!raw) return;
+    const pct = wrapperToFramePct(raw, containFraction(videoRef.current, posRef.current, activeClip.rotation || 0));
+    void trackClipZoom(activeClip.id, { time: Math.max(0, outT), x: pct.x, y: pct.y });
+  }, [isPickingTrackObject, activeClip, outT, trackClipZoom]);
 
   // Click capture for hotspot placement - drops a hotspot at (currentTime
   // relative to clip) with the kind currently selected in the editor panel.
@@ -499,7 +561,7 @@ function VideoTrackLayer({
   const handleDragStart = useCallback((e: React.MouseEvent) => {
     if (e.button !== 0) return; // ignore right/middle click (right-click opens the layer menu)
     if (!activeClip) return;
-    if (isZoomTargeting) return; // suppress drag while picking zoom target
+    if (isZoomTargeting || isPickingTrackObject) return; // suppress drag while picking in the preview
     if (isPlacingHotspot) return; // suppress drag while placing hotspots
     e.stopPropagation();
     e.preventDefault();
@@ -581,40 +643,37 @@ function VideoTrackLayer({
     window.addEventListener("mouseup", onUp);
   }, [activeClip, containerSize, updateClip]);
 
-  // Manage chroma key processor lifecycle
+  // Manage the GPU effect processor lifecycle. The processor owns a WebGL
+  // context on the canvas; it is created when the first effect switches on
+  // and torn down when the last one switches off. Parameter changes only
+  // swap the pass list.
   useEffect(() => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
 
-    if (hasChromaKey && video && canvas) {
-      if (!chromaProcessorRef.current) {
-        chromaProcessorRef.current = createChromaKeyProcessor(video, canvas, {
-          color: activeClip!.chromaKeyColor || "#00ff00",
-          similarity: activeClip!.chromaKeySimilarity ?? 0.3,
-          blend: activeClip!.chromaKeyBlend ?? 0.05,
-        });
-        chromaProcessorRef.current.start();
+    if (hasGpuEffects && video && canvas && effectFields) {
+      if (!effectProcessorRef.current) {
+        try {
+          effectProcessorRef.current = createClipEffectProcessor(video, canvas, effectFields, envelopeResolver?.at);
+          effectProcessorRef.current.start();
+        } catch (err) {
+          console.warn("[effects] GPU preview unavailable:", err);
+        }
       } else {
-        chromaProcessorRef.current.updateOptions({
-          color: activeClip!.chromaKeyColor || "#00ff00",
-          similarity: activeClip!.chromaKeySimilarity ?? 0.3,
-          blend: activeClip!.chromaKeyBlend ?? 0.05,
-        });
+        effectProcessorRef.current.setClip(effectFields, envelopeResolver?.at);
       }
-    } else {
-      if (chromaProcessorRef.current) {
-        chromaProcessorRef.current.stop();
-        chromaProcessorRef.current = null;
-      }
+    } else if (effectProcessorRef.current) {
+      effectProcessorRef.current.stop();
+      effectProcessorRef.current = null;
     }
-
-    return () => {
-      if (chromaProcessorRef.current) {
-        chromaProcessorRef.current.stop();
-        chromaProcessorRef.current = null;
-      }
-    };
-  }, [hasChromaKey, activeClip?.chromaKeyColor, activeClip?.chromaKeySimilarity, activeClip?.chromaKeyBlend]);
+    // effectKey is the serialized effective settings; it changes whenever any
+    // effect field on the clip or its track changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasGpuEffects, effectKey]);
+  useEffect(() => () => {
+    effectProcessorRef.current?.stop();
+    effectProcessorRef.current = null;
+  }, []);
 
   // Unified clip loading + seeking
   useEffect(() => {
@@ -776,7 +835,7 @@ function VideoTrackLayer({
     top: `${cy - ch / 2}%`,
     width: `${cw}%`,
     height: `${ch}%`,
-    cursor: (isZoomTargeting || isPlacingHotspot) ? "crosshair" : "grab",
+    cursor: (isZoomTargeting || isPlacingHotspot || isPickingTrackObject) ? "crosshair" : "grab",
     outline: isSelected ? "2px solid rgba(59,130,246,0.7)" : undefined,
     outlineOffset: 2,
     overflow: "hidden",
@@ -792,10 +851,21 @@ function VideoTrackLayer({
   // window center (zoomState.centerXPct, centerYPct of source) ends up at
   // (50%, 50%) of container. translate(%) is relative to the element's
   // pre-transform size (= container size).
+  // The zoom centre is in % of the video frame; for a letterboxed clip the
+  // frame is only part of the element, so shrink the pan by that fraction.
+  const zoomFrac = zoomState.scale > 1.001
+    ? containFraction(videoRef.current, posRef.current, activeClip.rotation || 0)
+    : { fx: 1, fy: 1 };
+  const zoomDx = (50 - zoomState.centerXPct) * zoomFrac.fx * zoomState.scale;
+  const zoomDy = (50 - zoomState.centerYPct) * zoomFrac.fy * zoomState.scale;
+  const zoomClipStyle: React.CSSProperties | undefined =
+    zoomFrac.fx < 0.999 || zoomFrac.fy < 0.999
+      ? { clipPath: `inset(${(1 - zoomFrac.fy) * 50}% ${(1 - zoomFrac.fx) * 50}%)` }
+      : undefined;
   const zoomTransform = zoomState.scale > 1.001
     ? (() => {
-        const dx = (50 - zoomState.centerXPct) * zoomState.scale;
-        const dy = (50 - zoomState.centerYPct) * zoomState.scale;
+        const dx = zoomDx;
+        const dy = zoomDy;
         return {
           transform: `translate(${dx}%, ${dy}%) scale(${zoomState.scale})`,
           transformOrigin: "50% 50%",
@@ -812,8 +882,8 @@ function VideoTrackLayer({
   const rotationDeg = (((activeClip.rotation || 0) % 360) + 360) % 360;
   const transformPieces: string[] = [];
   if (zoomTransform) {
-    const dx = (50 - zoomState.centerXPct) * zoomState.scale;
-    const dy = (50 - zoomState.centerYPct) * zoomState.scale;
+    const dx = zoomDx;
+    const dy = zoomDy;
     transformPieces.push(`translate(${dx}%, ${dy}%) scale(${zoomState.scale})`);
   }
   if (rotationDeg !== 0) {
@@ -841,13 +911,13 @@ function VideoTrackLayer({
     ? { transform: transformPieces.join(" "), transformOrigin: "50% 50%" }
     : null;
 
-  const handleStyle = "w-2 h-2 bg-blue-500 border border-white rounded-sm absolute z-10";
+  const handleStyle = "preview-chrome w-2 h-2 bg-blue-500 border border-white rounded-sm absolute z-10";
 
   // Resolve per-track / per-clip backdrop look for the preview.
   const backdrop = resolveBackdrop(track, activeClip ?? undefined);
   const cssFilter = backdropToCssFilter(backdrop);
   const tintStyle = backdropTintOverlay(backdrop);
-  const videoBaseStyle: React.CSSProperties = hasChromaKey
+  const videoBaseStyle: React.CSSProperties = hasGpuEffects
     ? { position: "absolute", opacity: 0, pointerEvents: "none" }
     : {};
   if (cssFilter) videoBaseStyle.filter = cssFilter;
@@ -866,25 +936,43 @@ function VideoTrackLayer({
         style={posStyle}
         onMouseDown={handleDragStart}
         onClick={
+          isPickingTrackObject ? handleTrackObjectClick :
           isZoomTargeting ? handleZoomTargetClick :
           isPlacingHotspot ? handleHotspotPlaceClick :
           undefined
         }
       >
-        <video
-          ref={videoRef}
-          className="w-full h-full object-contain"
-          style={videoStyle}
-          playsInline
-        />
-        {hasChromaKey && (
-          <canvas
-            ref={canvasRef}
+        {/* While zoomed, a letterboxed clip is clipped to its own frame so the
+            enlarged picture cannot spill into the bars (export zooms inside
+            the frame too). */}
+        <div className="w-full h-full" style={zoomClipStyle}>
+          <video
+            ref={videoRef}
             className="w-full h-full object-contain"
-            style={canvasStyle}
+            style={videoStyle}
+            playsInline
+          />
+          {hasGpuEffects && (
+            <canvas
+              ref={canvasRef}
+              className="w-full h-full object-contain"
+              style={canvasStyle}
+            />
+          )}
+        </div>
+        {tintStyle && <div style={tintStyle} />}
+
+        {/* Region blur/pixelate box: drag to move, corner handle to resize.
+            Editable only when the clip itself owns the effect; a track-level
+            region shows as a dashed outline. */}
+        {isSelected && effectFields?.regionEnabled && (
+          <RegionBox
+            fields={effectFields}
+            editable={!!activeClip.regionEnabled}
+            containerSize={{ width: containerSize.width * cw / 100, height: containerSize.height * ch / 100 }}
+            onChange={(patch) => updateClip(activeClip.id, patch)}
           />
         )}
-        {tintStyle && <div style={tintStyle} />}
 
         {/* Hotspot dots - visible when scrubbed within ±0.5s of a hotspot */}
         {visibleHotspots.map((h) => {
@@ -895,6 +983,7 @@ function VideoTrackLayer({
             <button
               key={h.id}
               type="button"
+              className="preview-chrome"
               onClick={(e) => {
                 e.stopPropagation();
                 setSelectedHotspotId(h.id);
@@ -927,10 +1016,10 @@ function VideoTrackLayer({
             <div className={handleStyle} style={{ top: -4, right: -4, cursor: "ne-resize" }} onMouseDown={(e) => handleResizeStart("ne", e)} />
             <div className={handleStyle} style={{ bottom: -4, left: -4, cursor: "sw-resize" }} onMouseDown={(e) => handleResizeStart("sw", e)} />
             <div className={handleStyle} style={{ bottom: -4, right: -4, cursor: "se-resize" }} onMouseDown={(e) => handleResizeStart("se", e)} />
-            <div className="absolute top-0 left-2 right-2 h-1 cursor-n-resize z-10" style={{ top: -2 }} onMouseDown={(e) => handleResizeStart("n", e)} />
-            <div className="absolute bottom-0 left-2 right-2 h-1 cursor-s-resize z-10" style={{ bottom: -2 }} onMouseDown={(e) => handleResizeStart("s", e)} />
-            <div className="absolute top-2 bottom-2 left-0 w-1 cursor-w-resize z-10" style={{ left: -2 }} onMouseDown={(e) => handleResizeStart("w", e)} />
-            <div className="absolute top-2 bottom-2 right-0 w-1 cursor-e-resize z-10" style={{ right: -2 }} onMouseDown={(e) => handleResizeStart("e", e)} />
+            <div className="preview-chrome absolute top-0 left-2 right-2 h-1 cursor-n-resize z-10" style={{ top: -2 }} onMouseDown={(e) => handleResizeStart("n", e)} />
+            <div className="preview-chrome absolute bottom-0 left-2 right-2 h-1 cursor-s-resize z-10" style={{ bottom: -2 }} onMouseDown={(e) => handleResizeStart("s", e)} />
+            <div className="preview-chrome absolute top-2 bottom-2 left-0 w-1 cursor-w-resize z-10" style={{ left: -2 }} onMouseDown={(e) => handleResizeStart("w", e)} />
+            <div className="preview-chrome absolute top-2 bottom-2 right-0 w-1 cursor-e-resize z-10" style={{ right: -2 }} onMouseDown={(e) => handleResizeStart("e", e)} />
           </>
         )}
       </div>
@@ -1115,7 +1204,7 @@ function DraggableOverlay({
     window.addEventListener("mouseup", onUp);
   }, [overlay.id, overlay.width, overlay.height, overlay.x, overlay.y, overlay.anchorX, overlay.anchorY, containerSize, updateOverlay]);
 
-  const handleStyle = "w-2 h-2 bg-blue-500 border border-white rounded-sm absolute z-10";
+  const handleStyle = "preview-chrome w-2 h-2 bg-blue-500 border border-white rounded-sm absolute z-10";
 
   const isCustomComponent = (overlay.component ?? "").startsWith("custom.");
 
@@ -1152,11 +1241,85 @@ function DraggableOverlay({
           <div className={handleStyle} style={{ bottom: -4, left: -4, cursor: "sw-resize" }} onMouseDown={(e) => handleResizeStart("sw", e)} />
           <div className={handleStyle} style={{ bottom: -4, right: -4, cursor: "se-resize" }} onMouseDown={(e) => handleResizeStart("se", e)} />
           {/* Edges */}
-          <div className="absolute top-0 left-2 right-2 h-1 cursor-n-resize z-10" style={{ top: -2 }} onMouseDown={(e) => handleResizeStart("n", e)} />
-          <div className="absolute bottom-0 left-2 right-2 h-1 cursor-s-resize z-10" style={{ bottom: -2 }} onMouseDown={(e) => handleResizeStart("s", e)} />
-          <div className="absolute top-2 bottom-2 left-0 w-1 cursor-w-resize z-10" style={{ left: -2 }} onMouseDown={(e) => handleResizeStart("w", e)} />
-          <div className="absolute top-2 bottom-2 right-0 w-1 cursor-e-resize z-10" style={{ right: -2 }} onMouseDown={(e) => handleResizeStart("e", e)} />
+          <div className="preview-chrome absolute top-0 left-2 right-2 h-1 cursor-n-resize z-10" style={{ top: -2 }} onMouseDown={(e) => handleResizeStart("n", e)} />
+          <div className="preview-chrome absolute bottom-0 left-2 right-2 h-1 cursor-s-resize z-10" style={{ bottom: -2 }} onMouseDown={(e) => handleResizeStart("s", e)} />
+          <div className="preview-chrome absolute top-2 bottom-2 left-0 w-1 cursor-w-resize z-10" style={{ left: -2 }} onMouseDown={(e) => handleResizeStart("w", e)} />
+          <div className="preview-chrome absolute top-2 bottom-2 right-0 w-1 cursor-e-resize z-10" style={{ right: -2 }} onMouseDown={(e) => handleResizeStart("e", e)} />
         </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Draggable rectangle for the region blur/pixelate effect. Coordinates are %
+ * of the clip's rendered box, matching what the shader receives.
+ */
+function RegionBox({
+  fields, editable, containerSize, onChange,
+}: {
+  fields: { regionX?: number | null; regionY?: number | null; regionWidth?: number | null; regionHeight?: number | null; regionMode?: string | null };
+  editable: boolean;
+  containerSize: { width: number; height: number };
+  onChange: (patch: { regionX?: number; regionY?: number; regionWidth?: number; regionHeight?: number }) => void;
+}) {
+  const x = fields.regionX ?? 35;
+  const y = fields.regionY ?? 35;
+  const w = fields.regionWidth ?? 30;
+  const h = fields.regionHeight ?? 30;
+
+  const startDrag = (e: React.MouseEvent, mode: "move" | "resize") => {
+    if (!editable) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const orig = { x, y, w, h };
+    const onMove = (ev: MouseEvent) => {
+      if (containerSize.width <= 0 || containerSize.height <= 0) return;
+      const dx = ((ev.clientX - startX) / containerSize.width) * 100;
+      const dy = ((ev.clientY - startY) / containerSize.height) * 100;
+      const r = (v: number) => Math.round(v * 2) / 2;
+      if (mode === "move") {
+        onChange({ regionX: r(orig.x + dx), regionY: r(orig.y + dy) });
+      } else {
+        onChange({ regionWidth: r(Math.max(1, orig.w + dx)), regionHeight: r(Math.max(1, orig.h + dy)) });
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  return (
+    <div
+      className="preview-chrome"
+      onMouseDown={(e) => startDrag(e, "move")}
+      title={editable ? `${fields.regionMode ?? "pixelate"} region: drag to move` : "Region set on the track"}
+      style={{
+        position: "absolute",
+        left: `${x}%`,
+        top: `${y}%`,
+        width: `${w}%`,
+        height: `${h}%`,
+        border: `1px ${editable ? "solid" : "dashed"} rgba(245,158,11,0.9)`,
+        boxShadow: "0 0 0 1px rgba(0,0,0,0.5)",
+        cursor: editable ? "move" : "default",
+        zIndex: 6,
+        pointerEvents: editable ? "auto" : "none",
+      }}
+    >
+      {editable && (
+        <div
+          onMouseDown={(e) => startDrag(e, "resize")}
+          style={{
+            position: "absolute", right: -4, bottom: -4, width: 8, height: 8,
+            background: "rgb(245,158,11)", border: "1px solid white", cursor: "se-resize",
+          }}
+        />
       )}
     </div>
   );

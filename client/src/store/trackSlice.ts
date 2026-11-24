@@ -1,6 +1,6 @@
 import type { StateCreator } from "zustand";
 import { api } from "../api/client";
-import type { Track, Clip, ClipZoom, Hotspot, HotspotKind, Transcription, SceneDescription, ReactionSession } from "../types";
+import type { Track, Clip, ClipZoom, EffectWindow, Hotspot, HotspotKind, Transcription, SceneDescription, ReactionSession } from "../types";
 import type { AppState } from "./index";
 
 export interface TrackSlice {
@@ -19,6 +19,7 @@ export interface TrackSlice {
   dismissEmptyTrack: () => void;
   splitClip: (trackId: string, clipId: string, time: number) => Promise<void>;
   stitchClips: (clipIds: string[]) => Promise<void>;
+  closeTrackGaps: (trackId: string) => Promise<void>;
   extractAudio: (clipId: string) => Promise<void>;
   freezeFrame: (clipId: string, time: number, duration?: number) => Promise<void>;
   toggleClipLock: (clipId: string) => Promise<void>;
@@ -36,10 +37,21 @@ export interface TrackSlice {
   // Zoom cuts
   pendingZoomTargetId: string | null;
   setPendingZoomTargetId: (id: string | null) => void;
+  addEffectWindow: (owner: { clipId: string } | { trackId: string }, data: Partial<EffectWindow>) => Promise<EffectWindow | null>;
+  updateEffectWindow: (id: string, data: Partial<EffectWindow>) => Promise<void>;
+  deleteEffectWindow: (id: string) => Promise<void>;
   addClipZoom: (clipId: string, data: Partial<ClipZoom>) => Promise<ClipZoom | null>;
   updateClipZoom: (id: string, data: Partial<ClipZoom>) => Promise<void>;
   deleteClipZoom: (id: string) => Promise<void>;
   suggestClipZooms: (clipId: string) => Promise<Array<Omit<ClipZoom, "id" | "clipId" | "createdAt" | "updatedAt">> | null>;
+  /** Clip waiting for a preview click that picks the object to track. */
+  zoomTrackPickClipId: string | null;
+  setZoomTrackPickClipId: (id: string | null) => void;
+  /** Clip whose object track is being computed right now. */
+  zoomTrackingClipId: string | null;
+  /** Outcome of the last track attempt, shown in the zoom panel. */
+  zoomTrackNotice: { clipId: string; kind: "error" | "info"; text: string } | null;
+  trackClipZoom: (clipId: string, data: { time: number; x: number; y: number; scale?: number; fill?: number | null }) => Promise<void>;
   // Hotspots
   hotspotPlaceMode: { active: boolean; kind: HotspotKind } | null;
   setHotspotPlaceMode: (m: { active: boolean; kind: HotspotKind } | null) => void;
@@ -75,8 +87,10 @@ export const createTrackSlice: StateCreator<AppState, [], [], TrackSlice> = (set
     const ext = file.name.split(".").pop()?.toLowerCase() || "";
     const videoExts = new Set(["mp4", "mov", "webm", "mkv", "avi", "m4v", "wmv", "flv"]);
     const audioExts = new Set(["wav", "mp3", "aac", "ogg", "flac", "m4a", "wma"]);
-    const isLikelyVideo = videoExts.has(ext) || file.type.startsWith("video/");
+    // An explicit audio/* MIME type wins over the extension: a mic-only
+    // recording is "audio/webm" in a .webm container, which is not video.
     const isLikelyAudio = audioExts.has(ext) || file.type.startsWith("audio/");
+    const isLikelyVideo = !file.type.startsWith("audio/") && (videoExts.has(ext) || file.type.startsWith("video/"));
     const expectedType = isLikelyVideo ? "video" : isLikelyAudio ? "audio" : null;
 
     // Try to find an existing track of the same type to append to
@@ -167,6 +181,10 @@ export const createTrackSlice: StateCreator<AppState, [], [], TrackSlice> = (set
     set({ selectedClipId: result.clipId, selectedClipIds: [result.clipId] });
     await get().loadTracks();
   },
+  closeTrackGaps: async (trackId: string) => {
+    await api.closeTrackGaps(trackId);
+    await get().loadTracks();
+  },
   extractAudio: async (clipId: string) => {
     await api.extractAudio(clipId);
     await get().loadTracks();
@@ -237,6 +255,28 @@ export const createTrackSlice: StateCreator<AppState, [], [], TrackSlice> = (set
   // Zoom cuts
   pendingZoomTargetId: null,
   setPendingZoomTargetId: (id) => set({ pendingZoomTargetId: id }),
+  addEffectWindow: async (owner, data) => {
+    try {
+      const created = await api.createEffectWindow(owner, data);
+      await get().loadTracks();
+      return created;
+    } catch (e) {
+      console.error("[store] addEffectWindow failed", e);
+      return null;
+    }
+  },
+  updateEffectWindow: async (id, data) => {
+    try {
+      await api.updateEffectWindow(id, data);
+      await get().loadTracks();
+    } catch (e) {
+      console.error("[store] updateEffectWindow failed", e);
+    }
+  },
+  deleteEffectWindow: async (id) => {
+    await api.deleteEffectWindow(id);
+    await get().loadTracks();
+  },
   addClipZoom: async (clipId, data) => {
     try {
       const created = await api.createClipZoom(clipId, data);
@@ -258,6 +298,34 @@ export const createTrackSlice: StateCreator<AppState, [], [], TrackSlice> = (set
   deleteClipZoom: async (id) => {
     await api.deleteClipZoom(id);
     await get().loadTracks();
+  },
+  zoomTrackPickClipId: null,
+  setZoomTrackPickClipId: (id) => set({ zoomTrackPickClipId: id, ...(id ? { zoomTrackNotice: null } : {}) }),
+  zoomTrackingClipId: null,
+  zoomTrackNotice: null,
+  trackClipZoom: async (clipId, data) => {
+    set({ zoomTrackPickClipId: null, zoomTrackingClipId: clipId, zoomTrackNotice: null });
+    try {
+      const result = await api.trackClipZoom(clipId, data);
+      await get().loadTracks();
+      const secs = result.trackedSeconds.toFixed(1);
+      set({
+        zoomTrackNotice: {
+          clipId,
+          kind: "info",
+          text: result.lost
+            ? `Tracked for ${secs}s, then the object left the frame or became too small to follow.`
+            : `Tracked for ${secs}s.`,
+        },
+      });
+    } catch (e) {
+      // The server sends { error } as the body; fall back to the raw text.
+      let text = e instanceof Error ? e.message : String(e);
+      try { text = JSON.parse(text).error ?? text; } catch { /* not JSON */ }
+      set({ zoomTrackNotice: { clipId, kind: "error", text } });
+    } finally {
+      set({ zoomTrackingClipId: null });
+    }
   },
   suggestClipZooms: async (clipId) => {
     try {

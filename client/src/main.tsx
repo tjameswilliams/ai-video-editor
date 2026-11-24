@@ -26,6 +26,12 @@ declare global {
       isElectron: boolean;
       getVersion: () => string;
       requestMediaAccess?: (type: "camera" | "microphone") => Promise<boolean>;
+      saveFrameCapture?: (req: {
+        rect: { x: number; y: number; width: number; height: number };
+        width: number;
+        height: number;
+        fileName: string;
+      }) => Promise<string>;
     };
   }
 }

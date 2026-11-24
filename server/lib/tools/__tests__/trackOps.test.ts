@@ -124,3 +124,20 @@ describe("set_track_visibility", () => {
     expect(track.visible).toBe(1);
   });
 });
+
+describe("set_track_effect", () => {
+  test("enables CRT on a video track", async () => {
+    const trackId = await createTestTrack(projectId, { name: "V", type: "video" });
+    const result = await trackOpsTools.set_track_effect({ track_id: trackId, effect: "crt", intensity: 0.9 }, projectId);
+    expect(result.success).not.toBe(false);
+    const [track] = await db.select().from(schema.tracks).where(eq(schema.tracks.id, trackId));
+    expect(track.crtEnabled).toBe(1);
+    expect(track.crtIntensity).toBe(0.9);
+  });
+
+  test("refuses audio tracks", async () => {
+    const trackId = await createTestTrack(projectId, { name: "A", type: "audio" });
+    const result = await trackOpsTools.set_track_effect({ track_id: trackId, effect: "vhs", enabled: true }, projectId);
+    expect(result.success).toBe(false);
+  });
+});

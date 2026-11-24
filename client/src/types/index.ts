@@ -88,9 +88,64 @@ export interface Track {
   backdropEffect?: string | null;   // "none" | "mute" | "mono" | "dim" | "blur" | "tint"
   backdropIntensity?: number | null; // 0..1
   backdropColor?: string | null;
+  /** Track-level GPU effects (same fields as Clip). A clip that enables an
+   * effect overrides the track's settings for that effect. */
+  chromaKeyEnabled?: number | null;
+  chromaKeyColor?: string | null;
+  chromaKeySimilarity?: number | null;
+  chromaKeyBlend?: number | null;
+  chromaticAberration?: number | null;
+  chromaticAberrationAngle?: number | null;
+  vhsEnabled?: number | null;
+  vhsGrain?: number | null;
+  vhsBleed?: number | null;
+  vhsTracking?: number | null;
+  crtEnabled?: number | null;
+  crtIntensity?: number | null;
+  crtTint?: number | null;
+  ccEnabled?: number | null;
+  ccExposure?: number | null;
+  ccContrast?: number | null;
+  ccSaturation?: number | null;
+  ccTemperature?: number | null;
+  ccTint?: number | null;
+  ccVignette?: number | null;
+  lookPreset?: string | null;
+  lookStrength?: number | null;
+  regionEnabled?: number | null;
+  regionMode?: string | null;
+  regionX?: number | null;
+  regionY?: number | null;
+  regionWidth?: number | null;
+  regionHeight?: number | null;
+  regionAmount?: number | null;
+  glitchEnabled?: number | null;
+  glitchAmount?: number | null;
+  glitchBlocks?: number | null;
+  filmEnabled?: number | null;
+  filmSepia?: number | null;
+  filmScratches?: number | null;
+  filmFlicker?: number | null;
+  filmJitter?: number | null;
+  duotoneEnabled?: number | null;
+  duotoneShadow?: string | null;
+  duotoneHighlight?: string | null;
+  posterizeLevels?: number | null;
+  halftoneEnabled?: number | null;
+  halftoneSize?: number | null;
+  motionShake?: number | null;
+  motionShakeSpeed?: number | null;
+  motionPulse?: number | null;
+  motionPulseRate?: number | null;
+  letterboxRatio?: number | null;
+  compressionEnabled?: number | null;
+  compressionAmount?: number | null;
+  compressionBlockSize?: number | null;
   clips: Clip[];
   overlays?: Overlay[];
   transitions?: Transition[];
+  /** Effect timing windows on this track (timeline seconds). */
+  effectWindows?: EffectWindow[];
   createdAt: string;
   updatedAt: string;
 }
@@ -152,16 +207,82 @@ export interface Clip {
   chromaKeyColor: string | null;
   chromaKeySimilarity: number | null;
   chromaKeyBlend: number | null;
+  // GPU shader effects (see lib/effects/registry.ts)
+  chromaticAberration: number | null;      // 0..1 amount, 0/null = off
+  chromaticAberrationAngle: number | null; // shift direction in degrees
+  vhsEnabled: number | null;
+  vhsGrain: number | null;     // 0..1
+  vhsBleed: number | null;     // 0..1
+  vhsTracking: number | null;  // 0..1
+  crtEnabled: number | null;
+  crtIntensity: number | null; // 0..1
+  crtTint: number | null;      // 0..1 toward green phosphor
+  // Extended effect set (see infographics/clipEffects.ts)
+  ccEnabled: number | null;
+  ccExposure: number | null;
+  ccContrast: number | null;
+  ccSaturation: number | null;
+  ccTemperature: number | null;
+  ccTint: number | null;
+  ccVignette: number | null;
+  lookPreset: string | null;
+  lookStrength: number | null;
+  regionEnabled: number | null;
+  regionMode: string | null;
+  regionX: number | null;
+  regionY: number | null;
+  regionWidth: number | null;
+  regionHeight: number | null;
+  regionAmount: number | null;
+  glitchEnabled: number | null;
+  glitchAmount: number | null;
+  glitchBlocks: number | null;
+  filmEnabled: number | null;
+  filmSepia: number | null;
+  filmScratches: number | null;
+  filmFlicker: number | null;
+  filmJitter: number | null;
+  duotoneEnabled: number | null;
+  duotoneShadow: string | null;
+  duotoneHighlight: string | null;
+  posterizeLevels: number | null;
+  halftoneEnabled: number | null;
+  halftoneSize: number | null;
+  motionShake: number | null;
+  motionShakeSpeed: number | null;
+  motionPulse: number | null;
+  motionPulseRate: number | null;
+  letterboxRatio: number | null;
+  compressionEnabled: number | null;
+  compressionAmount: number | null;
+  compressionBlockSize: number | null;
   /** Per-clip override of the track's backdrop look. Null = inherit. */
   backdropEffect?: string | null;
   backdropIntensity?: number | null;
   backdropColor?: string | null;
   /** Zoom-cut regions on this clip. Times are clip-output seconds (post-speed-ramp). */
   zooms?: ClipZoom[];
+  /** Effect timing windows on this clip (clip-output seconds). */
+  effectWindows?: EffectWindow[];
   /** User-placed hotspot annotations that drive derived zoom regions. */
   hotspots?: Hotspot[];
   createdAt: string;
   updatedAt: string;
+}
+
+/** When an effect applies within a clip (clip-output seconds) or a track (timeline seconds). */
+export interface EffectWindow {
+  id: string;
+  clipId: string | null;
+  trackId: string | null;
+  effect: string;
+  startTime: number;
+  endTime: number;
+  transitionIn: number | null;
+  transitionOut: number | null;
+  easing: string | null;
+  createdAt: string;
+  updatedAt?: string | null;
 }
 
 export interface ClipZoom {
@@ -178,6 +299,12 @@ export interface ClipZoom {
   order: number | null;
   /** JSON array of hotspot IDs (string) - null = manually placed, not derived. */
   sourceHotspotIds: string | null;
+  /** Tracked zoom: JSON ZoomTrack of the followed object (see infographics/zoom.ts). Null = fixed target. */
+  trackPath?: string | null;
+  /** Tracked zoom auto-size: keep the object at this % of the frame, with `scale` as the cap. */
+  trackFill?: number | null;
+  /** Tracked zoom camera smoothing, in seconds. */
+  trackSmoothing?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -407,6 +534,11 @@ export interface ComfyWorkflowSummary {
   /** none | draft | confirmed - drives the "unmapped"/"draft" badge in Settings. */
   mapStatus: string | null;
   trimEndFrames: number | null;
+  /** The researched "when to use" line and prompting guide (the workflow's skill). */
+  usageNotes?: string | null;
+  promptGuide?: string | null;
+  /** none | building | ready | error */
+  skillStatus?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -423,6 +555,42 @@ export interface McpServerInfo {
   tools: Array<{ name: string; description?: string }> | null;
   createdAt: string;
   updatedAt: string;
+}
+
+// --- External agent connections ---
+
+export type ExternalAgentMode = "tools" | "agent" | "both";
+
+export interface ExternalAgentConnection {
+  id: string;
+  name: string;
+  /** Masked on list (ave_...abcd); the full token comes from the reveal call. */
+  token: string;
+  mode: ExternalAgentMode;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface ExternalAgentReveal {
+  token: string;
+  url: string;
+  urls: string[];
+  snippets: {
+    urls: string[];
+    claudeCode: string;
+    claudeDesktop: string;
+    cursor: string;
+    genericHttp: string;
+  };
+}
+
+export interface ExternalAgentsInfo {
+  port: number;
+  origin: string;
+  lanEnabled: boolean;
+  lanAddresses: string[];
 }
 
 // --- Workflow input mapping ---

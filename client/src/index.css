@@ -74,3 +74,13 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #52525b;
 }
+
+/* Save frame: while capturing, hide editor-only chrome in the preview so the
+   JPEG matches the rendered video (see lib/saveFrame.ts). */
+.frame-capture * {
+  outline: none !important;
+}
+
+.frame-capture .preview-chrome {
+  display: none !important;
+}

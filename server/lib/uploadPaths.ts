@@ -1,6 +1,8 @@
 import { resolve, sep } from "path";
 import { existsSync, mkdirSync } from "fs";
+import { writeFile } from "fs/promises";
 import { getUploadsDir } from "./config";
+import { newId } from "./nanoid";
 
 /** Ensure the uploads dir exists and return its absolute path. */
 export function ensureUploadsDir(): string {
@@ -40,6 +42,20 @@ export function resolveWithin(baseDir: string, ...segments: string[]): string | 
  */
 export function resolveUploadPath(filename: string): string | null {
   return resolveWithin(ensureUploadsDir(), filename);
+}
+
+/**
+ * Write a buffer into the uploads dir under a fresh `<id>.<ext>` stored name.
+ * Shared by the upload route and the external-agent MCP surface.
+ */
+export async function saveUploadBuffer(
+  buffer: Buffer,
+  originalName: string
+): Promise<{ storedName: string; url: string; filePath: string }> {
+  const storedName = `${newId()}.${safeExtension(originalName)}`;
+  const filePath = resolve(ensureUploadsDir(), storedName);
+  await writeFile(filePath, buffer);
+  return { storedName, url: `/api/uploads/${storedName}`, filePath };
 }
 
 /** Chat-transcript roles persisted by the message endpoints. */

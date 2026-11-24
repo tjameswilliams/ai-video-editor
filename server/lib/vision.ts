@@ -3,6 +3,7 @@ import { chatCompletion } from "./llm";
 import { prepareImageForVision } from "./imageForVision";
 import { db, schema } from "../db/client";
 import { eq } from "drizzle-orm";
+import { publishAppEvent } from "./appEvents";
 
 export async function getVisionConfig(): Promise<{ model: string; apiBaseUrl?: string; apiKey?: string }> {
   const rows = await db.select().from(schema.settings);
@@ -236,7 +237,7 @@ export function describeImageCached(
     // described it before the process restarted, or the user manually edited
     // it), reuse that and skip the vision round-trip entirely.
     const existingRow = await db
-      .select({ id: schema.assets.id, description: schema.assets.description })
+      .select({ id: schema.assets.id, projectId: schema.assets.projectId, description: schema.assets.description })
       .from(schema.assets)
       .where(eq(schema.assets.filePath, storedFilename))
       .limit(1);
@@ -249,6 +250,7 @@ export function describeImageCached(
         .update(schema.assets)
         .set({ description, updatedAt: new Date().toISOString() })
         .where(eq(schema.assets.id, existingRow[0].id));
+      publishAppEvent({ type: "asset_updated", projectId: existingRow[0].projectId, assetId: existingRow[0].id });
     }
     return description;
   })().catch((err) => {

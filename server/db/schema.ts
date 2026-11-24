@@ -45,6 +45,60 @@ export const tracks = sqliteTable("tracks", {
   backdropEffect: text("backdrop_effect").default("none"), // "none" | "mute" | "mono" | "dim" | "blur" | "tint"
   backdropIntensity: real("backdrop_intensity").default(0.5), // 0..1
   backdropColor: text("backdrop_color").default("#000000"),  // tint color
+  // Track-level GPU effects applied to every video clip unless the clip
+  // switches the same effect on itself (infographics/clipEffects.ts).
+  chromaKeyEnabled: integer("chroma_key_enabled").default(0),
+  chromaKeyColor: text("chroma_key_color").default("#00ff00"),
+  chromaKeySimilarity: real("chroma_key_similarity").default(0.3),
+  chromaKeyBlend: real("chroma_key_blend").default(0.05),
+  chromaticAberration: real("chromatic_aberration").default(0),
+  chromaticAberrationAngle: real("chromatic_aberration_angle").default(0),
+  vhsEnabled: integer("vhs_enabled").default(0),
+  vhsGrain: real("vhs_grain").default(0.5),
+  vhsBleed: real("vhs_bleed").default(0.5),
+  vhsTracking: real("vhs_tracking").default(0.3),
+  crtEnabled: integer("crt_enabled").default(0),
+  crtIntensity: real("crt_intensity").default(0.6),
+  crtTint: real("crt_tint").default(0.8),
+  // Extended effect set (color correction, looks, region blur, glitch, film, duotone, posterize, halftone, motion, letterbox)
+  ccEnabled: integer("cc_enabled").default(0),
+  ccExposure: real("cc_exposure").default(0),
+  ccContrast: real("cc_contrast").default(0),
+  ccSaturation: real("cc_saturation").default(0),
+  ccTemperature: real("cc_temperature").default(0),
+  ccTint: real("cc_tint").default(0),
+  ccVignette: real("cc_vignette").default(0),
+  lookPreset: text("look_preset").default("none"),
+  lookStrength: real("look_strength").default(1),
+  regionEnabled: integer("region_enabled").default(0),
+  regionMode: text("region_mode").default("pixelate"),
+  regionX: real("region_x").default(35),
+  regionY: real("region_y").default(35),
+  regionWidth: real("region_width").default(30),
+  regionHeight: real("region_height").default(30),
+  regionAmount: real("region_amount").default(0.6),
+  glitchEnabled: integer("glitch_enabled").default(0),
+  glitchAmount: real("glitch_amount").default(0.5),
+  glitchBlocks: real("glitch_blocks").default(0.5),
+  filmEnabled: integer("film_enabled").default(0),
+  filmSepia: real("film_sepia").default(0.7),
+  filmScratches: real("film_scratches").default(0.5),
+  filmFlicker: real("film_flicker").default(0.4),
+  filmJitter: real("film_jitter").default(0.3),
+  duotoneEnabled: integer("duotone_enabled").default(0),
+  duotoneShadow: text("duotone_shadow").default("#1a1446"),
+  duotoneHighlight: text("duotone_highlight").default("#ff6b35"),
+  posterizeLevels: integer("posterize_levels").default(0),
+  halftoneEnabled: integer("halftone_enabled").default(0),
+  halftoneSize: real("halftone_size").default(0.3),
+  motionShake: real("motion_shake").default(0),
+  motionShakeSpeed: real("motion_shake_speed").default(0.5),
+  motionPulse: real("motion_pulse").default(0),
+  motionPulseRate: real("motion_pulse_rate").default(2),
+  letterboxRatio: real("letterbox_ratio").default(0),
+  compressionEnabled: integer("compression_enabled").default(0),
+  compressionAmount: real("compression_amount").default(0.6),
+  compressionBlockSize: real("compression_block_size").default(0.4),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -100,6 +154,56 @@ export const clips = sqliteTable("clips", {
   chromaKeyColor: text("chroma_key_color").default("#00ff00"),
   chromaKeySimilarity: real("chroma_key_similarity").default(0.3),
   chromaKeyBlend: real("chroma_key_blend").default(0.05),
+  // GPU shader effects (client/src/lib/effects/registry.ts). Baked into an
+  // H.264 intermediate by the client before export.
+  chromaticAberration: real("chromatic_aberration").default(0),      // 0..1 amount, 0 = off
+  chromaticAberrationAngle: real("chromatic_aberration_angle").default(0), // degrees
+  vhsEnabled: integer("vhs_enabled").default(0),
+  vhsGrain: real("vhs_grain").default(0.5),
+  vhsBleed: real("vhs_bleed").default(0.5),
+  vhsTracking: real("vhs_tracking").default(0.3),
+  crtEnabled: integer("crt_enabled").default(0),
+  crtIntensity: real("crt_intensity").default(0.6),
+  crtTint: real("crt_tint").default(0.8),
+  // Extended effect set, see tracks/clips comment above
+  ccEnabled: integer("cc_enabled").default(0),
+  ccExposure: real("cc_exposure").default(0),
+  ccContrast: real("cc_contrast").default(0),
+  ccSaturation: real("cc_saturation").default(0),
+  ccTemperature: real("cc_temperature").default(0),
+  ccTint: real("cc_tint").default(0),
+  ccVignette: real("cc_vignette").default(0),
+  lookPreset: text("look_preset").default("none"),
+  lookStrength: real("look_strength").default(1),
+  regionEnabled: integer("region_enabled").default(0),
+  regionMode: text("region_mode").default("pixelate"),
+  regionX: real("region_x").default(35),
+  regionY: real("region_y").default(35),
+  regionWidth: real("region_width").default(30),
+  regionHeight: real("region_height").default(30),
+  regionAmount: real("region_amount").default(0.6),
+  glitchEnabled: integer("glitch_enabled").default(0),
+  glitchAmount: real("glitch_amount").default(0.5),
+  glitchBlocks: real("glitch_blocks").default(0.5),
+  filmEnabled: integer("film_enabled").default(0),
+  filmSepia: real("film_sepia").default(0.7),
+  filmScratches: real("film_scratches").default(0.5),
+  filmFlicker: real("film_flicker").default(0.4),
+  filmJitter: real("film_jitter").default(0.3),
+  duotoneEnabled: integer("duotone_enabled").default(0),
+  duotoneShadow: text("duotone_shadow").default("#1a1446"),
+  duotoneHighlight: text("duotone_highlight").default("#ff6b35"),
+  posterizeLevels: integer("posterize_levels").default(0),
+  halftoneEnabled: integer("halftone_enabled").default(0),
+  halftoneSize: real("halftone_size").default(0.3),
+  motionShake: real("motion_shake").default(0),
+  motionShakeSpeed: real("motion_shake_speed").default(0.5),
+  motionPulse: real("motion_pulse").default(0),
+  motionPulseRate: real("motion_pulse_rate").default(2),
+  letterboxRatio: real("letterbox_ratio").default(0),
+  compressionEnabled: integer("compression_enabled").default(0),
+  compressionAmount: real("compression_amount").default(0.6),
+  compressionBlockSize: real("compression_block_size").default(0.4),
   // Per-clip override of the track's backdrop look. Null = inherit from track.
   backdropEffect: text("backdrop_effect"),
   backdropIntensity: real("backdrop_intensity"),
@@ -157,6 +261,10 @@ export const chatMessages = sqliteTable("chat_messages", {
   // message; "complete" once finalized. Lets a reconnecting client tell an
   // in-flight row from a finished one, and boot reconciliation flip orphans.
   status: text("status").notNull().default("complete"),
+  // JSON array of { url, name, type } for files attached to a user turn, so
+  // the chat pane can show them again after a reload (and for turns that
+  // arrived over the external-agent MCP surface, which the client never saw).
+  attachments: text("attachments"),
   createdAt: text("created_at").notNull(),
 });
 
@@ -283,6 +391,27 @@ export const transitions = sqliteTable("transitions", {
  * seconds (post-speed-ramp, relative to clip start) so they survive offset
  * moves. Multiple regions per clip allowed but must not overlap.
  */
+/**
+ * When an effect applies within a clip (clip-output seconds) or a track
+ * (timeline seconds), with transition in/out. See infographics/effectWindows.ts.
+ */
+export const effectWindows = sqliteTable("effect_windows", {
+  id: text("id").primaryKey(),
+  clipId: text("clip_id").references(() => clips.id, { onDelete: "cascade" }),
+  trackId: text("track_id").references(() => tracks.id, { onDelete: "cascade" }),
+  effect: text("effect").notNull(), // effect group id, e.g. "glitch"
+  startTime: real("start_time").notNull(),
+  endTime: real("end_time").notNull(),
+  transitionIn: real("transition_in").default(0.5),
+  transitionOut: real("transition_out").default(0.5),
+  easing: text("easing").default("easeInOut"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at"),
+}, (t) => ({
+  clipIdx: index("effect_windows_clip_idx").on(t.clipId),
+  trackIdx: index("effect_windows_track_idx").on(t.trackId),
+}));
+
 export const clipZooms = sqliteTable("clip_zooms", {
   id: text("id").primaryKey(),
   clipId: text("clip_id").notNull().references(() => clips.id, { onDelete: "cascade" }),
@@ -299,6 +428,14 @@ export const clipZooms = sqliteTable("clip_zooms", {
   // Regeneration only deletes/recreates rows where this is non-null, so manually
   // placed zooms survive a hotspot edit.
   sourceHotspotIds: text("source_hotspot_ids"),
+  // Tracked zoom: JSON ZoomTrack (see infographics/zoom.ts) of the followed
+  // object, in source seconds and % of the source frame. Null = fixed target.
+  trackPath: text("track_path"),
+  // Auto-size: keep the tracked object at this % of the frame, with `scale`
+  // as the upper bound. Null = hold `scale` for the whole region.
+  trackFill: real("track_fill"),
+  // Position smoothing (gaussian sigma, output seconds) applied to the track.
+  trackSmoothing: real("track_smoothing").default(0.1),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 }, (t) => [index("ix_clip_zooms_clip").on(t.clipId)]);
@@ -365,6 +502,17 @@ export const workflows = sqliteTable("workflows", {
   // it's confirmed, so an abandoned session can never change render behavior.
   mapStatus: text("map_status").default("none"),
   isDefault: integer("is_default").default(0),
+  // The workflow's SKILL (see server/lib/skillAgent.ts), researched from
+  // current prompting guidance for its models:
+  //   usageNotes  - "when to use this workflow", shown in the catalog every turn
+  //   promptGuide - the full prompting playbook, loaded via load_workflow_skill
+  usageNotes: text("usage_notes"),
+  promptGuide: text("prompt_guide"),
+  // none | building | ready | error
+  skillStatus: text("skill_status").notNull().default("none"),
+  skillSources: text("skill_sources"), // JSON [{ title, url }]
+  skillError: text("skill_error"),
+  skillUpdatedAt: text("skill_updated_at"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -452,6 +600,26 @@ export const assetEmbeddings = sqliteTable("asset_embeddings", {
   createdAt: text("created_at").notNull(),
 });
 
+/**
+ * A named external-agent connection: a bearer token an outside MCP client
+ * (Claude Code, Cursor, a custom agent) presents to the /mcp endpoint, plus
+ * which capability surface it gets. The token is stored in plaintext on
+ * purpose: this is a local single-user app where the DB file is the trust
+ * boundary (every LLM API key in `settings` has the same posture), and the
+ * settings UI must be able to re-show the token in config snippets later.
+ */
+export const externalAgentConnections = sqliteTable("external_agent_connections", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  token: text("token").notNull().unique(),
+  // "tools" (direct editor tools) | "agent" (drive the in-app chat agent) | "both"
+  mode: text("mode").notNull(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+  lastUsedAt: text("last_used_at"),
+});
+
 export const mcpServers = sqliteTable("mcp_servers", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
@@ -459,6 +627,10 @@ export const mcpServers = sqliteTable("mcp_servers", {
   args: text("args").default("[]"),
   env: text("env").default("{}"),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  // null for user-added servers (their tools are flattened into the agent's
+  // tool list). "comfyui" marks the first-party ComfyUI MCP row, reached only
+  // through the comfy_mcp_* meta-tools (see server/lib/mcp/comfyMcp.ts).
+  role: text("role"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });

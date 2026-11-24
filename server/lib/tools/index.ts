@@ -23,6 +23,7 @@ import { webTools } from "./web";
 import { videoWebTools } from "./videoWeb";
 import { viewImageTools } from "./viewImage";
 import { folderTools } from "./folderOps";
+import { comfyDirectTools } from "./comfyDirect";
 
 const toolRegistry: Record<string, ToolHandler> = {
   ...queryTools,
@@ -49,6 +50,7 @@ const toolRegistry: Record<string, ToolHandler> = {
   ...videoWebTools,
   ...viewImageTools,
   ...folderTools,
+  ...comfyDirectTools,
 };
 
 export function getRegisteredToolNames(): string[] {

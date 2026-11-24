@@ -15,7 +15,7 @@
     "sync-table": "bun run scripts/sync-table.ts",
     "build:client": "bun run scripts/regenerate-registry.ts && cd client && npx vite build",
     "build:electron": "node scripts/build-electron.mjs",
-    "dev:electron": "npm run build:client && npm run build:electron && electron electron/dist/main.mjs",
+    "dev:electron": "npm run build:client && npm run build:electron && scripts/launch-electron.sh",
     "dev:electron:b": "AVE_DATA_DIR=\"$HOME/.ave-b\" npm run dev:electron",
     "sync-workflows:a-to-b": "bun run scripts/sync-table.ts --table workflows --from \"$HOME/Library/Application Support/AI Video Editor\" --to \"$HOME/.ave-b\"",
     "sync-settings:a-to-b": "bun run scripts/sync-table.ts --table settings --from \"$HOME/Library/Application Support/AI Video Editor\" --to \"$HOME/.ave-b\"",
