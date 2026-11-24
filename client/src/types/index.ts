@@ -305,6 +305,8 @@ export interface ClipZoom {
   trackFill?: number | null;
   /** Tracked zoom camera smoothing, in seconds. */
   trackSmoothing?: number | null;
+  /** Clip holding the AI-upscaled copy of this zoom, on a track above. */
+  upscaledClipId?: string | null;
   createdAt: string;
   updatedAt: string;
 }

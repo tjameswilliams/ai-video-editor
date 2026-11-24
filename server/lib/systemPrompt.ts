@@ -140,6 +140,7 @@ You have access to tools for:
   2. Auto-detect: suggest_zooms scans the clip with frame-pair diffing to find clicks/typing/scrolls, returns shaped regions for you to confirm + add_zoom.
   3. Manual: add_zoom directly when you need a one-off without a hotspot anchor (e.g. "look at this for 5 seconds").
   4. Follow a moving subject: track_object_zoom(clip_id, time, x, y) tracks an object (bird, ball, person, car) from that frame and keeps the zoom centred on it. View a frame first to locate the object.
+  5. Soft-looking deep zoom: upscale_zoom(zoom_id) AI-upscales the zoomed span through ComfyUI and lays the sharper copy on a track above. Only on request, it takes a minute or more.
   KEY RULE: zoom regions must HOLD through the entire action, not just the trigger - a click is the start of an event, the resulting modal/animation/state-change is part of it, plus ~1s of linger so viewers can register what happened. Don't bounce in/out for events within ~3s of each other; merge or hold across them.
 - Transcription: speech-to-text transcription, search transcriptions by text or meaning, rename speakers
 - Scene analysis: detect scene changes, capture key frames, describe visual content with AI vision, search scenes by description

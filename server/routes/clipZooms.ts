@@ -5,6 +5,7 @@ import { newId } from "../lib/nanoid";
 import { suggestZooms } from "../lib/zoomDetector";
 import { VALID_EASINGS, validateRegion } from "../lib/zoomValidation";
 import { createTrackedZoom } from "../lib/trackedZoom";
+import { removeZoomUpscale, upscaleZoom } from "../lib/zoomUpscale";
 
 const app = new Hono();
 
@@ -107,6 +108,8 @@ app.put("/clip-zooms/:id", async (c) => {
 // Delete zoom region
 app.delete("/clip-zooms/:id", async (c) => {
   const id = c.req.param("id");
+  // An upscaled copy only makes sense alongside its zoom.
+  await removeZoomUpscale(id);
   await db.delete(schema.clipZooms).where(eq(schema.clipZooms.id, id));
   return c.json({ success: true });
 });
@@ -120,6 +123,22 @@ app.post("/clips/:clipId/zooms/track", async (c) => {
   const result = await createTrackedZoom(clipId, body);
   if (!result.ok) return c.json({ error: result.error }, result.status);
   return c.json({ zoom: result.zoom, lost: result.lost, trackedSeconds: result.trackedSeconds }, 201);
+});
+
+// AI-upscale a zoom through ComfyUI and place the result on a track above the
+// clip. Synchronous: the request lasts as long as the upscale does.
+app.post("/clip-zooms/:id/upscale", async (c) => {
+  const result = await upscaleZoom(c.req.param("id"));
+  if (!result.ok) return c.json({ error: result.error }, result.status);
+  const { ok: _ok, ...rest } = result;
+  return c.json(rest, 201);
+});
+
+// Remove the upscaled clip again. The zoom itself is untouched.
+app.delete("/clip-zooms/:id/upscale", async (c) => {
+  const found = await removeZoomUpscale(c.req.param("id"));
+  if (!found) return c.json({ error: "zoom not found" }, 404);
+  return c.json({ ok: true });
 });
 
 // Suggest zoom regions via AI vision

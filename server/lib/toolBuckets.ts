@@ -79,7 +79,7 @@ export const TOOL_BUCKETS: readonly ToolBucket[] = [
     description: "Ken Burns zooms and interactive hotspots layered onto clips.",
     alwaysOn: false,
     toolNames: [
-      "add_zoom", "update_zoom", "delete_zoom", "list_zooms", "suggest_zooms", "track_object_zoom",
+      "add_zoom", "update_zoom", "delete_zoom", "list_zooms", "suggest_zooms", "track_object_zoom", "upscale_zoom",
       "add_hotspot", "update_hotspot", "delete_hotspot", "list_hotspots",
     ],
   },

@@ -1,4 +1,5 @@
 import type { ToolHandler } from "../types";
+import { zoomRowsToRegions } from "../../../infographics/zoom";
 import { db, schema } from "../../db/client";
 import { eq } from "drizzle-orm";
 import { newId } from "../nanoid";
@@ -69,7 +70,23 @@ export const exportTools: Record<string, ToolHandler> = {
         if (clip.type === "video" && track.visible) {
           videoClipIds.push(clip.id);
           videoStoredNames.add(clip.filePath);
+          // Zoom cuts, including tracked ones, built the same way as the
+          // editor's export route.
+          const zoomRows = await db.select().from(schema.clipZooms)
+            .where(eq(schema.clipZooms.clipId, clip.id));
+          const zooms = zoomRowsToRegions(zoomRows, {
+            trimStart: clip.trimStart || 0,
+            trimEnd: clip.trimEnd || clip.duration || 0,
+            speed: clip.speed || 1,
+            speedRampIn: clip.speedRampIn || 0,
+            speedRampOut: clip.speedRampOut || 0,
+            reverse: !!clip.reverse,
+            flipH: !!clip.flipH,
+            flipV: !!clip.flipV,
+            rotation: clip.rotation ?? 0,
+          });
           videoClips.push({
+            zooms,
             filePath: getFilePath(clip.filePath),
             offset: clip.offset || 0,
             trimStart: clip.trimStart || 0,

@@ -1675,6 +1675,25 @@ export function getToolDefinitions() {
     {
       type: "function" as const,
       function: {
+        name: "upscale_zoom",
+        description: [
+          "Sharpen a zoom cut with AI video upscaling (SeedVR2 on the user's ComfyUI server). A deep zoom has fewer real pixels than the output, so it looks soft; this renders the zoomed span, upscales it, and places the result as a clip on an 'Upscaled zooms' track directly above the original, covering it for the length of the zoom. The original clip and its zoom are not changed.",
+          "Use when the user asks to upscale, sharpen or enhance a zoom. It takes a minute or more and handles zooms up to 12 seconds. It refuses (with an explanation) when the zoom already has enough real pixels, so the failure text is worth relaying.",
+          "Redo it after changing the zoom's timing, scale or target, since the upscaled clip is a baked copy. Pass remove:true to delete the upscaled clip again.",
+        ].join("\n"),
+        parameters: {
+          type: "object",
+          properties: {
+            zoom_id: { type: "string", description: "The zoom region ID (from list_zooms)." },
+            remove: { type: "boolean", description: "Remove this zoom's upscaled clip instead of creating one." },
+          },
+          required: ["zoom_id"],
+        },
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
         name: "delete_zoom",
         description: "Remove a zoom-cut region from a clip.",
         parameters: {

@@ -5,6 +5,7 @@ import { newId } from "../nanoid";
 import { suggestZooms } from "../zoomDetector";
 import { VALID_EASINGS, getEffectiveDur, validateRegion } from "../zoomValidation";
 import { createTrackedZoom } from "../trackedZoom";
+import { removeZoomUpscale, upscaleZoom } from "../zoomUpscale";
 
 export const zoomTools: Record<string, ToolHandler> = {
   add_zoom: async (args) => {
@@ -61,6 +62,31 @@ export const zoomTools: Record<string, ToolHandler> = {
         endTime: result.zoom.endTime,
         trackedSeconds: Number(result.trackedSeconds.toFixed(2)),
         objectLostBeforeEnd: result.lost,
+      },
+    };
+  },
+
+  upscale_zoom: async (args) => {
+    const zoomId = args.zoom_id as string;
+    if (!zoomId) return { success: false, result: "zoom_id is required" };
+    if (args.remove) {
+      const found = await removeZoomUpscale(zoomId);
+      return found
+        ? { success: true, result: { zoomId, upscaled: false } }
+        : { success: false, result: "Zoom region not found" };
+    }
+    const result = await upscaleZoom(zoomId);
+    if (!result.ok) return { success: false, result: result.error };
+    return {
+      success: true,
+      result: {
+        zoomId,
+        upscaledClipId: result.clipId,
+        trackId: result.trackId,
+        from: `${result.from.width}x${result.from.height}`,
+        to: `${result.to.width}x${result.to.height}`,
+        model: result.model,
+        seconds: result.seconds,
       },
     };
   },

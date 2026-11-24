@@ -52,6 +52,10 @@ export interface TrackSlice {
   /** Outcome of the last track attempt, shown in the zoom panel. */
   zoomTrackNotice: { clipId: string; kind: "error" | "info"; text: string } | null;
   trackClipZoom: (clipId: string, data: { time: number; x: number; y: number; scale?: number; fill?: number | null }) => Promise<void>;
+  /** Zoom currently being AI-upscaled through ComfyUI, if any. */
+  zoomUpscalingId: string | null;
+  upscaleClipZoom: (clipId: string, zoomId: string) => Promise<void>;
+  removeClipZoomUpscale: (zoomId: string) => Promise<void>;
   // Hotspots
   hotspotPlaceMode: { active: boolean; kind: HotspotKind } | null;
   setHotspotPlaceMode: (m: { active: boolean; kind: HotspotKind } | null) => void;
@@ -325,6 +329,36 @@ export const createTrackSlice: StateCreator<AppState, [], [], TrackSlice> = (set
       set({ zoomTrackNotice: { clipId, kind: "error", text } });
     } finally {
       set({ zoomTrackingClipId: null });
+    }
+  },
+  zoomUpscalingId: null,
+  upscaleClipZoom: async (clipId, zoomId) => {
+    if (get().zoomUpscalingId) return;
+    set({ zoomUpscalingId: zoomId, zoomTrackNotice: null });
+    try {
+      const r = await api.upscaleClipZoom(zoomId);
+      await get().loadTracks();
+      set({
+        zoomTrackNotice: {
+          clipId,
+          kind: "info",
+          text: `Upscaled ${r.from.width}x${r.from.height} to ${r.to.width}x${r.to.height} in ${r.seconds}s. The result is on the "Upscaled zooms" track above this clip.`,
+        },
+      });
+    } catch (e) {
+      let text = e instanceof Error ? e.message : String(e);
+      try { text = JSON.parse(text).error ?? text; } catch { /* not JSON */ }
+      set({ zoomTrackNotice: { clipId, kind: "error", text } });
+    } finally {
+      set({ zoomUpscalingId: null });
+    }
+  },
+  removeClipZoomUpscale: async (zoomId) => {
+    try {
+      await api.removeClipZoomUpscale(zoomId);
+      await get().loadTracks();
+    } catch (e) {
+      console.error("[store] removeClipZoomUpscale failed", e);
     }
   },
   suggestClipZooms: async (clipId) => {

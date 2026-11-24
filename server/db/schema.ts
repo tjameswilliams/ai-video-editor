@@ -436,6 +436,9 @@ export const clipZooms = sqliteTable("clip_zooms", {
   trackFill: real("track_fill"),
   // Position smoothing (gaussian sigma, output seconds) applied to the track.
   trackSmoothing: real("track_smoothing").default(0.1),
+  // Clip holding the AI-upscaled version of this zoom (server/lib/zoomUpscale.ts),
+  // placed on a track above the original. Null when the zoom is not upscaled.
+  upscaledClipId: text("upscaled_clip_id"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 }, (t) => [index("ix_clip_zooms_clip").on(t.clipId)]);

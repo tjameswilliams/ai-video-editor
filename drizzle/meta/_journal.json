@@ -330,6 +330,13 @@
       "when": 1789776000000,
       "tag": "0046_clip_zoom_tracking",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1789862400000,
+      "tag": "0047_clip_zoom_upscale",
+      "breakpoints": true
     }
   ]
 }

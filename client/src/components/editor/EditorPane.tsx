@@ -2078,7 +2078,11 @@ function ZoomCutsSection({ clip, currentTime }: { clip: Clip; currentTime: numbe
                 isPickingTarget={pendingZoomTargetId === z.id}
                 onPickTarget={() => setPendingZoomTargetId(pendingZoomTargetId === z.id ? null : z.id)}
                 onUpdate={(data) => updateClipZoom(z.id, data)}
-                onDelete={() => deleteClipZoom(z.id)}
+                onDelete={async () => {
+                  await deleteClipZoom(z.id);
+                  // The server drops the upscaled clip with its zoom.
+                  if (z.upscaledClipId) await useStore.getState().loadTracks();
+                }}
               />
             )
           )}
@@ -2158,6 +2162,11 @@ function ZoomRegionRow({
       onUpdate({ [key]: parser(n) } as Partial<ClipZoom>);
     };
   const isTracked = !!zoom.trackPath;
+  const upscalingId = useStore((s) => s.zoomUpscalingId);
+  const upscaleClipZoom = useStore((s) => s.upscaleClipZoom);
+  const removeClipZoomUpscale = useStore((s) => s.removeClipZoomUpscale);
+  const isUpscaling = upscalingId === zoom.id;
+  const isUpscaled = !!zoom.upscaledClipId;
 
   return (
     <div className="grid grid-cols-[repeat(7,_minmax(0,1fr))_auto] gap-1 items-center text-[10px]">
@@ -2249,6 +2258,21 @@ function ZoomRegionRow({
             {isPickingTarget ? "Click ↑" : "Target"}
           </button>
         )}
+        <button
+          type="button"
+          disabled={!!upscalingId}
+          onClick={() => (isUpscaled ? removeClipZoomUpscale(zoom.id) : upscaleClipZoom(zoom.clipId, zoom.id))}
+          className={`text-[9px] px-1.5 py-0.5 rounded disabled:opacity-60 ${
+            isUpscaled ? "bg-teal-900/70 hover:bg-red-700 text-teal-200" : "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+          }`}
+          title={
+            isUpscaled
+              ? "An AI-upscaled copy covers this zoom. Click to remove it. Redo the upscale after changing the zoom."
+              : "Sharpen this zoom with AI upscaling through ComfyUI (SeedVR2). Takes a minute or more."
+          }
+        >
+          {isUpscaling ? "Upscaling..." : isUpscaled ? "Upscaled" : "Upscale"}
+        </button>
         <button
           type="button"
           onClick={onDelete}

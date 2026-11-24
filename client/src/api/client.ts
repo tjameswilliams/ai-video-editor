@@ -261,6 +261,13 @@ export const api = {
       `/clips/${clipId}/zooms/track`,
       { method: "POST", body: JSON.stringify(data) },
     ),
+  upscaleClipZoom: (zoomId: string) =>
+    request<{ zoom: ClipZoom; clipId: string; from: { width: number; height: number }; to: { width: number; height: number }; model: string; seconds: number }>(
+      `/clip-zooms/${zoomId}/upscale`,
+      { method: "POST" },
+    ),
+  removeClipZoomUpscale: (zoomId: string) =>
+    request<{ ok: boolean }>(`/clip-zooms/${zoomId}/upscale`, { method: "DELETE" }),
   suggestClipZooms: (clipId: string) =>
     request<{ suggestions: Array<Omit<ClipZoom, "id" | "clipId" | "createdAt" | "updatedAt"> & { reason?: string; detectionCount?: number }> }>(
       `/clips/${clipId}/zooms/suggest`,
