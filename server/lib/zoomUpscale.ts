@@ -7,6 +7,8 @@
  * bring it up to the size the clip occupies in the project, and places the
  * result as an ordinary clip on a track directly above the original.
  *
+ * Zooms longer than MAX_PART_SECONDS are upscaled in equal parts and joined.
+ *
  * Nothing about the original clip or its zoom changes: deleting the upscaled
  * clip puts things back exactly as they were.
  */
@@ -34,8 +36,14 @@ import {
 
 /** Name of the track upscaled zooms are placed on. */
 export const UPSCALE_TRACK_NAME = "Upscaled zooms";
-/** Longest zoom sent for upscaling. Every frame is held in memory on the ComfyUI side. */
-const MAX_UPSCALE_SECONDS = 12;
+/**
+ * Longest stretch upscaled in one ComfyUI run. Every frame of a run is held in
+ * memory on the ComfyUI side, so longer zooms are cut into equal parts, each
+ * upscaled on its own, and joined back into one clip.
+ */
+const MAX_PART_SECONDS = 12;
+/** Longest zoom accepted at all (ten parts). */
+const MAX_UPSCALE_SECONDS = 120;
 /** Below this ratio of target to rendered size there is nothing worth upscaling. */
 const MIN_UPSCALE_FACTOR = 1.1;
 
@@ -62,6 +70,8 @@ export type ZoomUpscaleResult =
       to: { width: number; height: number };
       model: string;
       seconds: number;
+      /** How many equal parts the zoom was upscaled in. */
+      parts: number;
     }
   | { ok: false; error: string; status: 400 | 404 | 500 };
 
@@ -136,13 +146,16 @@ function buildUpscaleGraph(opts: {
   shortSide: number;
   frameRate: number;
   batchSize: number;
+  /** Frame window of the uploaded video to process. A count of 0 means "to the end". */
+  skipFrames: number;
+  frameCount: number;
 }): Record<string, unknown> {
   return {
     "1": {
       class_type: "VHS_LoadVideo",
       inputs: {
         video: opts.video, force_rate: 0, custom_width: 0, custom_height: 0,
-        frame_load_cap: 0, skip_first_frames: 0, select_every_nth: 1, format: "None",
+        frame_load_cap: opts.frameCount, skip_first_frames: opts.skipFrames, select_every_nth: 1, format: "None",
       },
     },
     "2": { class_type: "SeedVR2LoadDiTModel", inputs: { model: opts.model, device: opts.device } },
@@ -212,7 +225,7 @@ export async function removeZoomUpscale(zoomId: string): Promise<boolean> {
 
 export async function upscaleZoom(
   zoomId: string,
-  onStage?: (stage: UpscaleStage) => void,
+  onStage?: (stage: UpscaleStage, part?: { index: number; count: number }) => void,
   signal?: AbortSignal,
 ): Promise<ZoomUpscaleResult> {
   const startedAt = Date.now();
@@ -233,7 +246,7 @@ export async function upscaleZoom(
   if (span > MAX_UPSCALE_SECONDS) {
     return {
       ok: false, status: 400,
-      error: `This zoom lasts ${span.toFixed(1)}s. Upscaling handles up to ${MAX_UPSCALE_SECONDS}s at a time; shorten the zoom or split it.`,
+      error: `This zoom lasts ${span.toFixed(1)}s. Upscaling handles up to ${MAX_UPSCALE_SECONDS}s; shorten the zoom or split it.`,
     };
   }
 
@@ -297,7 +310,7 @@ export async function upscaleZoom(
 
   const uploads = getUploadsDir();
   const renderPath = resolve(uploads, `zoom_src_${newId()}.mp4`);
-  let downloaded: string | null = null;
+  const downloaded: string[] = [];
   try {
     onStage?.("rendering");
     const rendered = await composeTimeline({
@@ -327,29 +340,43 @@ export async function upscaleZoom(
     onStage?.("uploading");
     const uploadedName = await uploadVideo(baseUrl, renderPath);
 
-    onStage?.("upscaling");
-    const graph = buildUpscaleGraph({
-      video: uploadedName,
-      model,
-      vae: caps.vaeModels[0],
-      device: caps.device,
-      shortSide: Math.min(target.width, target.height),
-      frameRate,
-      // Larger batches are more stable frame to frame but need more VRAM. Must be 4n+1.
-      batchSize: caps.vramGb >= 40 ? 33 : caps.vramGb >= 20 ? 13 : 5,
-    });
-    const promptId = await queueWorkflow(baseUrl, graph);
-    const output = await pollForCompletion(baseUrl, promptId, "5", 60 * 60 * 1000, signal);
-    downloaded = await downloadResult(baseUrl, output);
+    // One upload, then one ComfyUI run per part, each reading its own window
+    // of frames. Runs go one at a time so only one part is in memory.
+    const totalFrames = Math.max(1, Math.round(span * frameRate));
+    const parts = Math.ceil(span / MAX_PART_SECONDS);
+    const framesPerPart = Math.ceil(totalFrames / parts);
+    // Larger batches are more stable frame to frame but need more VRAM. Must be 4n+1.
+    const batchSize = caps.vramGb >= 40 ? 33 : caps.vramGb >= 20 ? 13 : 5;
+    for (let i = 0; i < parts; i++) {
+      onStage?.("upscaling", { index: i + 1, count: parts });
+      const graph = buildUpscaleGraph({
+        video: uploadedName,
+        model,
+        vae: caps.vaeModels[0],
+        device: caps.device,
+        shortSide: Math.min(target.width, target.height),
+        frameRate,
+        batchSize,
+        skipFrames: i * framesPerPart,
+        // The last part takes whatever is left, so a frame-count rounding
+        // difference in the render cannot drop or repeat frames.
+        frameCount: i === parts - 1 ? 0 : framesPerPart,
+      });
+      const promptId = await queueWorkflow(baseUrl, graph);
+      const output = await pollForCompletion(baseUrl, promptId, "5", 60 * 60 * 1000, signal);
+      downloaded.push(await downloadResult(baseUrl, output));
+    }
 
-    // Conform to the exact target size and frame rate so the clip covers the
-    // original pixel for pixel and plays in the preview.
+    // Join the parts and conform to the exact target size and frame rate, so
+    // the clip covers the original pixel for pixel and plays in the preview.
     onStage?.("finishing");
     const finalName = `zoom_upscaled_${newId()}.mp4`;
     const finalPath = resolve(uploads, finalName);
     const conformed = await runFFmpeg([
-      "-y", "-i", resolve(uploads, downloaded),
-      "-vf", `scale=${target.width}:${target.height}:flags=lanczos,setsar=1,fps=${frameRate}`,
+      "-y", ...downloaded.flatMap((name) => ["-i", resolve(uploads, name)]),
+      "-filter_complex",
+      `${downloaded.map((_, i) => `[${i}:v]`).join("")}concat=n=${downloaded.length}:v=1:a=0,` +
+        `scale=${target.width}:${target.height}:flags=lanczos,setsar=1,fps=${frameRate}`,
       "-t", span.toFixed(4), "-an",
       "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
       finalPath,
@@ -392,11 +419,12 @@ export async function upscaleZoom(
     return {
       ok: true, zoom: updated, clipId, trackId, from: native, to: target, model,
       seconds: Math.round((Date.now() - startedAt) / 1000),
+      parts,
     };
   } catch (err) {
     return { ok: false, error: (err as Error).message, status: 500 };
   } finally {
     removeFile(renderPath);
-    if (downloaded) removeFile(resolve(uploads, downloaded));
+    for (const name of downloaded) removeFile(resolve(uploads, name));
   }
 }

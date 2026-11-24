@@ -87,6 +87,7 @@ export const zoomTools: Record<string, ToolHandler> = {
         to: `${result.to.width}x${result.to.height}`,
         model: result.model,
         seconds: result.seconds,
+        parts: result.parts,
       },
     };
   },

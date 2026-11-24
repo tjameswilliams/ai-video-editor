@@ -262,7 +262,7 @@ export const api = {
       { method: "POST", body: JSON.stringify(data) },
     ),
   upscaleClipZoom: (zoomId: string) =>
-    request<{ zoom: ClipZoom; clipId: string; from: { width: number; height: number }; to: { width: number; height: number }; model: string; seconds: number }>(
+    request<{ zoom: ClipZoom; clipId: string; from: { width: number; height: number }; to: { width: number; height: number }; model: string; seconds: number; parts: number }>(
       `/clip-zooms/${zoomId}/upscale`,
       { method: "POST" },
     ),

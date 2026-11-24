@@ -1678,7 +1678,7 @@ export function getToolDefinitions() {
         name: "upscale_zoom",
         description: [
           "Sharpen a zoom cut with AI video upscaling (SeedVR2 on the user's ComfyUI server). A deep zoom has fewer real pixels than the output, so it looks soft; this renders the zoomed span, upscales it, and places the result as a clip on an 'Upscaled zooms' track directly above the original, covering it for the length of the zoom. The original clip and its zoom are not changed.",
-          "Use when the user asks to upscale, sharpen or enhance a zoom. It takes a minute or more and handles zooms up to 12 seconds. It refuses (with an explanation) when the zoom already has enough real pixels, so the failure text is worth relaying.",
+          "Use when the user asks to upscale, sharpen or enhance a zoom. It takes a minute or more per 12 seconds of zoom (longer zooms are upscaled in equal parts and joined) and handles zooms up to 2 minutes. It refuses (with an explanation) when the zoom already has enough real pixels, so the failure text is worth relaying.",
           "Redo it after changing the zoom's timing, scale or target, since the upscaled clip is a baked copy. Pass remove:true to delete the upscaled clip again.",
         ].join("\n"),
         parameters: {

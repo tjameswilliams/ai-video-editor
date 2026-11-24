@@ -342,7 +342,7 @@ export const createTrackSlice: StateCreator<AppState, [], [], TrackSlice> = (set
         zoomTrackNotice: {
           clipId,
           kind: "info",
-          text: `Upscaled ${r.from.width}x${r.from.height} to ${r.to.width}x${r.to.height} in ${r.seconds}s. The result is on the "Upscaled zooms" track above this clip.`,
+          text: `Upscaled ${r.from.width}x${r.from.height} to ${r.to.width}x${r.to.height} in ${r.seconds}s${r.parts > 1 ? ` (${r.parts} parts, joined)` : ""}. The result is on the "Upscaled zooms" track above this clip.`,
         },
       });
     } catch (e) {
