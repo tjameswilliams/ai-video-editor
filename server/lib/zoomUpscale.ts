@@ -42,6 +42,11 @@ export const UPSCALE_TRACK_NAME = "Upscaled zooms";
  * upscaled on its own, and joined back into one clip.
  */
 const MAX_PART_SECONDS = 12;
+/** MAX_PART_SECONDS is for a 1080p picture; larger pictures get shorter parts. */
+const PART_REFERENCE_PIXELS = 1920 * 1080;
+const MIN_PART_SECONDS = 2;
+/** Above this output size the VAE works in tiles and the model leaves the GPU while it decodes. */
+const LARGE_OUTPUT_PIXELS = 3_000_000;
 /** Longest zoom accepted at all (ten parts). */
 const MAX_UPSCALE_SECONDS = 120;
 /** Below this ratio of target to rendered size there is nothing worth upscaling. */
@@ -146,6 +151,8 @@ function buildUpscaleGraph(opts: {
   shortSide: number;
   frameRate: number;
   batchSize: number;
+  /** Trade speed for memory: tiled VAE, and the model moved off the GPU between phases. */
+  lowMemory: boolean;
   /** Frame window of the uploaded video to process. A count of 0 means "to the end". */
   skipFrames: number;
   frameCount: number;
@@ -158,8 +165,19 @@ function buildUpscaleGraph(opts: {
         frame_load_cap: opts.frameCount, skip_first_frames: opts.skipFrames, select_every_nth: 1, format: "None",
       },
     },
-    "2": { class_type: "SeedVR2LoadDiTModel", inputs: { model: opts.model, device: opts.device } },
-    "3": { class_type: "SeedVR2LoadVAEModel", inputs: { model: opts.vae, device: opts.device } },
+    "2": {
+      class_type: "SeedVR2LoadDiTModel",
+      inputs: { model: opts.model, device: opts.device, offload_device: opts.lowMemory ? "cpu" : "none" },
+    },
+    "3": {
+      class_type: "SeedVR2LoadVAEModel",
+      inputs: {
+        model: opts.vae, device: opts.device,
+        encode_tiled: opts.lowMemory, encode_tile_size: 1024, encode_tile_overlap: 128,
+        decode_tiled: opts.lowMemory, decode_tile_size: 1024, decode_tile_overlap: 128,
+        offload_device: opts.lowMemory ? "cpu" : "none",
+      },
+    },
     "4": {
       class_type: "SeedVR2VideoUpscaler",
       inputs: {
@@ -179,6 +197,43 @@ function buildUpscaleGraph(opts: {
       },
     },
   };
+}
+
+/**
+ * Frames per SeedVR2 batch. Larger batches are steadier frame to frame, but
+ * memory grows with frames times output pixels, so a 4K picture gets far
+ * fewer than a 1080p one. The node wants 4n+1.
+ */
+function pickBatchSize(vramGb: number, outputPixels: number): number {
+  const megapixelFrames = Math.max(8, vramGb) * 0.5;
+  const frames = Math.floor(megapixelFrames / (outputPixels / 1e6));
+  return Math.max(1, Math.min(33, Math.floor((frames - 1) / 4) * 4 + 1));
+}
+
+function isOutOfMemory(err: unknown): boolean {
+  return /out of memory|OutOfMemoryError/i.test(String((err as Error)?.message ?? err));
+}
+
+/** ComfyUI reports failures as a JSON dump with tensors and a traceback; keep the one useful line. */
+function summarizeComfyError(message: string): string {
+  if (/out of memory|OutOfMemoryError/i.test(message)) {
+    return "ComfyUI ran out of GPU memory while upscaling, even at the smallest settings. Free memory on the ComfyUI server (other loaded models count) or shorten the zoom, then try again.";
+  }
+  const m = message.match(/exception_message\\?":\s*\\?"(.*?)(?:\\+n|\\?")/);
+  if (m) return `ComfyUI failed while upscaling: ${m[1]}`;
+  return message.length > 600 ? `${message.slice(0, 600)}...` : message;
+}
+
+/** Ask ComfyUI to drop cached models and free memory before a retry. */
+async function freeComfyMemory(baseUrl: string): Promise<void> {
+  try {
+    await fetch(`${baseUrl}/free`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ unload_models: true, free_memory: true }),
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch { /* best effort */ }
 }
 
 function removeFile(path: string) {
@@ -311,6 +366,7 @@ export async function upscaleZoom(
   const uploads = getUploadsDir();
   const renderPath = resolve(uploads, `zoom_src_${newId()}.mp4`);
   const downloaded: string[] = [];
+  let parts = 1;
   try {
     onStage?.("rendering");
     const rendered = await composeTimeline({
@@ -343,28 +399,47 @@ export async function upscaleZoom(
     // One upload, then one ComfyUI run per part, each reading its own window
     // of frames. Runs go one at a time so only one part is in memory.
     const totalFrames = Math.max(1, Math.round(span * frameRate));
-    const parts = Math.ceil(span / MAX_PART_SECONDS);
+    const outputPixels = target.width * target.height;
+    const partSeconds = Math.max(
+      MIN_PART_SECONDS,
+      Math.min(MAX_PART_SECONDS, MAX_PART_SECONDS * PART_REFERENCE_PIXELS / outputPixels),
+    );
+    parts = Math.ceil(span / partSeconds);
     const framesPerPart = Math.ceil(totalFrames / parts);
-    // Larger batches are more stable frame to frame but need more VRAM. Must be 4n+1.
-    const batchSize = caps.vramGb >= 40 ? 33 : caps.vramGb >= 20 ? 13 : 5;
+    let batchSize = pickBatchSize(caps.vramGb, outputPixels);
+    let lowMemory = outputPixels > LARGE_OUTPUT_PIXELS;
     for (let i = 0; i < parts; i++) {
       onStage?.("upscaling", { index: i + 1, count: parts });
-      const graph = buildUpscaleGraph({
-        video: uploadedName,
-        model,
-        vae: caps.vaeModels[0],
-        device: caps.device,
-        shortSide: Math.min(target.width, target.height),
-        frameRate,
-        batchSize,
-        skipFrames: i * framesPerPart,
-        // The last part takes whatever is left, so a frame-count rounding
-        // difference in the render cannot drop or repeat frames.
-        frameCount: i === parts - 1 ? 0 : framesPerPart,
-      });
-      const promptId = await queueWorkflow(baseUrl, graph);
-      const output = await pollForCompletion(baseUrl, promptId, "5", 60 * 60 * 1000, signal);
-      downloaded.push(await downloadResult(baseUrl, output));
+      // On an out-of-memory failure, free what ComfyUI has cached and go
+      // again with a smaller batch, down to one frame at a time.
+      for (;;) {
+        const graph = buildUpscaleGraph({
+          video: uploadedName,
+          model,
+          vae: caps.vaeModels[0],
+          device: caps.device,
+          shortSide: Math.min(target.width, target.height),
+          frameRate,
+          batchSize,
+          lowMemory,
+          skipFrames: i * framesPerPart,
+          // The last part takes whatever is left, so a frame-count rounding
+          // difference in the render cannot drop or repeat frames.
+          frameCount: i === parts - 1 ? 0 : framesPerPart,
+        });
+        try {
+          const promptId = await queueWorkflow(baseUrl, graph);
+          const output = await pollForCompletion(baseUrl, promptId, "5", 60 * 60 * 1000, signal);
+          downloaded.push(await downloadResult(baseUrl, output));
+          break;
+        } catch (err) {
+          if (!isOutOfMemory(err) || (lowMemory && batchSize <= 1)) throw err;
+          console.warn(`[zoom-upscale] out of memory at batch ${batchSize}, retrying smaller`);
+          await freeComfyMemory(baseUrl);
+          batchSize = lowMemory ? (batchSize > 5 ? 5 : 1) : Math.min(batchSize, 13);
+          lowMemory = true;
+        }
+      }
     }
 
     // Join the parts and conform to the exact target size and frame rate, so
@@ -422,7 +497,7 @@ export async function upscaleZoom(
       parts,
     };
   } catch (err) {
-    return { ok: false, error: (err as Error).message, status: 500 };
+    return { ok: false, error: summarizeComfyError((err as Error).message), status: 500 };
   } finally {
     removeFile(renderPath);
     for (const name of downloaded) removeFile(resolve(uploads, name));
