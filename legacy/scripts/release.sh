@@ -34,7 +34,8 @@ fi
 echo "==> Bumping version ($BUMP)"
 npm version "$BUMP" --no-git-tag-version > /dev/null
 VERSION="$(node -p "require('./package.json').version")"
-TAG="v$VERSION"
+# The Rust app at the repository root uses v<version>.
+TAG="legacy-v$VERSION"
 echo "    version: $VERSION"
 
 if git rev-parse "$TAG" > /dev/null 2>&1; then
@@ -75,8 +76,9 @@ git push origin HEAD "$TAG"
 
 echo "==> Creating GitHub release"
 gh release create "$TAG" \
-  --title "AI Video Editor $VERSION" \
+  --title "AI Video Editor (legacy) $VERSION" \
   --generate-notes \
+  --latest=false \
   "$DMG" "$CHECKSUMS"
 
 echo "==> Released $TAG"

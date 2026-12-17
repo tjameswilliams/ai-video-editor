@@ -41,9 +41,6 @@ build/
 # Logs
 *.log
 
-# Website build/deploy artifacts
-website/infra/cdk.out/
-website/.astro/
 
 # Runtime-generated registry: rewritten by the app whenever custom components
 # change; a committed copy imports untracked custom/ dirs and breaks fresh clones

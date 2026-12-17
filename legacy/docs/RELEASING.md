@@ -77,11 +77,11 @@ aws s3 cp "build/pack-staging/release/AI Video Editor-<version>-arm64.dmg" \
   --content-type application/x-apple-diskimage --profile radius --region us-east-1
 ```
 
-The bucket name comes from `website/infra/outputs.json`
+The bucket name comes from `../website/infra/outputs.json`
 (`FulfillmentBucketName`).
 
-Prefer `website/scripts/deploy.sh` over a manual `aws s3 cp`: when it finds
-a DMG (newest in `build/pack-staging/release/`, or `AVE_DMG=<path>`), it
+Prefer `../website/scripts/deploy.sh` over a manual `aws s3 cp`: when it finds
+a DMG (`AVE_DMG=<path>`; without it, the Rust app's), it
 uploads the binary AND publishes the update feed the app polls.
 
 ## Update notifications
@@ -101,12 +101,12 @@ this safe).
 
 ## Website
 
-See [website/README.md](../website/README.md) for the site and sales-stack
+See [website/README.md](../../website/README.md) for the site and sales-stack
 architecture. Deploying site changes:
 
 ```bash
-website/scripts/deploy.sh          # build, CDK deploy, S3 sync, invalidation
-AVE_DMG=skip website/scripts/deploy.sh   # skip re-uploading the DMG
+../website/scripts/deploy.sh          # build, CDK deploy, S3 sync, invalidation
+AVE_DMG=skip ../website/scripts/deploy.sh   # skip re-uploading the DMG
 ```
 
 The hero and feature-card animations are Remotion compositions in

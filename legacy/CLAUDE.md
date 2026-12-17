@@ -1,4 +1,7 @@
-# AI Video Editor - project conventions
+# AI Video Editor (legacy) - project conventions
+
+This is the original Electron app, deprecated in favour of the Rust app at the
+repository root. Only fixes go here. Run every command below from `legacy/`.
 
 ## Copy & prose styleguide
 
@@ -12,5 +15,5 @@
 - Dev: `bun run dev` (server :3084, client :5176)
 - Package: `APPLE_KEYCHAIN_PROFILE=<notary-profile> npm run package:mac`
 - Release: `APPLE_KEYCHAIN_PROFILE=<notary-profile> npm run release -- patch`
-- Website deploy: `website/scripts/deploy.sh` (AWS profile `radius`)
+- Website deploy: `../website/scripts/deploy.sh` (AWS profile `radius`)
 - Full guides: docs/DEVELOPMENT.md and docs/RELEASING.md

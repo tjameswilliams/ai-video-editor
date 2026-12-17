@@ -2,6 +2,11 @@
   <img src="docs/ai-video-editor-header.png" alt="AI Video Editor" width="100%">
 </p>
 
+> [!IMPORTANT]
+> **This is the original Electron app, and it is deprecated.** AI Video Editor is now a native
+> Mac app written in Rust, at the [root of this repository](../README.md). This folder stays for
+> now so existing projects keep opening, and only gets fixes.
+
 <p align="center">
   <strong>The source-available, AI-native video editor. Describe what you want - the AI edits your timeline, generates media, and animates infographics in React.</strong>
 </p>
@@ -26,7 +31,7 @@ No vendor lock-in. No subscription. Your files, your keys, your machine.
 ## Two ways to get it
 
 - **[Buy the Mac app](https://getaivideoeditor.com)** - a signed, notarized Apple Silicon build with FFmpeg and the render engine bundled. One-time purchase, includes the commercial-use license and all 1.x updates.
-- **Build it from source, free** - this repo is the complete editor under the [PolyForm Noncommercial license](LICENSE.md): build, run, study, and modify it freely for personal and noncommercial work. See the [Quick Start](#quick-start) below.
+- **Build it from source, free** - this repo is the complete editor under the [PolyForm Noncommercial license](../LICENSE.md): build, run, study, and modify it freely for personal and noncommercial work. See the [Quick Start](#quick-start) below.
 
 <p align="center">
   <img src="docs/screenshot.png" alt="AI Video Editor Screenshot" width="90%">
@@ -95,7 +100,7 @@ When the 20 built-ins don't fit, the assistant can **write a brand-new Remotion 
 
 ```bash
 git clone https://github.com/tjameswilliams/ai-video-editor.git
-cd ai-video-editor
+cd ai-video-editor/legacy
 bun install
 bun run dev
 ```
@@ -232,7 +237,6 @@ infographics/          Remotion component library (the studio)
 electron/              Desktop app wrapper (bundles FFmpeg + Chrome renderer)
 drizzle/               Database migrations
 scripts/               Build, packaging, and release scripts
-website/               getaivideoeditor.com (Astro + AWS CDK + sales Lambda)
 docs/                  Development and releasing guides
 ```
 
@@ -255,13 +259,13 @@ Issues and PRs welcome - start with [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). 
 - **New generator plugins** - implement the plugin interface in `server/lib/plugins/` to add another image/video/audio/TTS backend.
 - **New MCP tools** - add a handler under `server/lib/tools/` and register it in `tools/index.ts`.
 
-By submitting a contribution you agree it is licensed under the project's [PolyForm Noncommercial license](LICENSE.md) and may be distributed in the paid builds of the app.
+By submitting a contribution you agree it is licensed under the project's [PolyForm Noncommercial license](../LICENSE.md) and may be distributed in the paid builds of the app.
 
-Found a security issue? Please report it privately - see [SECURITY.md](SECURITY.md).
+Found a security issue? Please report it privately - see [SECURITY.md](../SECURITY.md).
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE.md) - the source is free to build, run, study, and modify for any noncommercial purpose. Using it commercially? Buy the app - one payment, yours forever.
+[PolyForm Noncommercial 1.0.0](../LICENSE.md) - the source is free to build, run, study, and modify for any noncommercial purpose. Using it commercially? Buy the app - one payment, yours forever.
 
 Required Notice: Copyright Tim Williams.
 
