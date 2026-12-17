@@ -1,0 +1,25 @@
+[package]
+name = "ave-render"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+ave-core = { path = "../ave-core" }
+ave-graphics = { path = "../ave-graphics" }
+ave-media = { path = "../ave-media" }
+bytemuck = { version = "1", features = ["derive"] }
+pollster = "0.4"
+wgpu = "31"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-core-foundation = { version = "0.3", features = ["CFDictionary", "CFNumber", "CFString"] }
+objc2-core-video = { version = "0.3", features = ["CVPixelBuffer", "CVPixelBufferIOSurface", "CVPixelBufferPool", "CVReturn", "objc2-io-surface"] }
+objc2-io-surface = { version = "0.3", features = ["IOSurfaceRef"] }
+objc2-metal = { version = "0.3", features = ["MTLDevice", "MTLTexture", "objc2-io-surface"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile = "3"

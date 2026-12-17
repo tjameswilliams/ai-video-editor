@@ -1,0 +1,17 @@
+[package]
+name = "ave-player"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+ave-core = { path = "../ave-core" }
+ave-media = { path = "../ave-media" }
+ave-render = { path = "../ave-render" }
+cpal = "0.18"
+rtrb = "0.4"
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile = "3"

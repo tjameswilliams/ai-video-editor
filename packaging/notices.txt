@@ -1,0 +1,7 @@
+AI Video Editor is made with the work of many others. These are their licenses.
+
+FFmpeg is used under the GNU Lesser General Public License, version 2.1 or
+later. It is in this app as separate libraries, in the folder
+Contents/Frameworks, which you may replace with your own versions. You may take
+this app apart to find mistakes in such changes. macOS then asks for a new
+signature: codesign --force --deep --sign - "AI Video Editor.app"

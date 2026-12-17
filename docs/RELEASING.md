@@ -1,0 +1,54 @@
+# Releasing
+
+## What is needed once
+
+- Xcode, the latest stable Rust, `ninja` and Python 3.
+- The certificate "Developer ID Application" in the login keychain. Without it
+  the app is only signed for this Mac.
+- For notarizing, credentials stored under a name:
+  `xcrun notarytool store-credentials ave-notary`. It is the same profile that
+  the original app uses.
+
+## Making the app
+
+1. Raise `version` in `Cargo.toml`. It has to be higher than what
+   <https://getaivideoeditor.com/latest.json> announces.
+2. To try it on this Mac:
+
+   ```bash
+   packaging/package-mac.sh
+   ```
+
+   With `--app` it only makes the app, in `target/app`, which takes about a
+   minute. Mac Command Center uses that.
+
+   To give it to others, with Apple's check:
+
+   ```bash
+   APPLE_KEYCHAIN_PROFILE=ave-notary packaging/package-mac.sh
+   ```
+
+Everything ends up in `target/package`: the app, the disk image, its checksum
+and the source of FFmpeg. The first time also downloads and builds FFmpeg, which
+takes about two minutes.
+
+## Testing what is shipped
+
+The packaged app has another FFmpeg than `cargo test` uses. After a change to
+`packaging/versions.sh` or to `ave-media`, run the tests with that one:
+
+```bash
+FFMPEG_DIR=$PWD/target/ffmpeg/9.1 \
+  RUSTFLAGS="-C link-arg=-Wl,-rpath,$PWD/target/ffmpeg/9.1/lib" \
+  cargo test --workspace --features ave-connect/pretend --target-dir target/shipped
+```
+
+## Publishing
+
+The website, the store and the announcement of new versions are still in the
+repository of the original app. Its `website/scripts/deploy.sh` takes the disk
+image with `AVE_DMG=<path>` and announces the version in the file name. From then
+on **the original app also offers this one as its update**.
+
+Publish the source of FFmpeg (`ffmpeg-<version>.tar.xz`) in the same place as the
+disk image. Its license asks for that.

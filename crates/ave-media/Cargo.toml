@@ -1,0 +1,13 @@
+[package]
+name = "ave-media"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+ave-core = { path = "../ave-core" }
+ffmpeg = { package = "ffmpeg-next", version = "9.1", default-features = false, features = ["codec", "format", "software-scaling", "software-resampling"] }
+
+[dev-dependencies]
+tempfile = "3"

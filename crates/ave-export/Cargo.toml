@@ -1,0 +1,17 @@
+[package]
+name = "ave-export"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+ave-core = { path = "../ave-core" }
+ave-media = { path = "../ave-media" }
+ave-render = { path = "../ave-render" }
+ave-store = { path = "../ave-store" }
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,27 @@
+[package]
+name = "ave-tools"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+ave-ai = { path = "../ave-ai" }
+ave-connect = { path = "../ave-connect" }
+ave-core = { path = "../ave-core" }
+ave-export = { path = "../ave-export" }
+ave-graphics = { path = "../ave-graphics" }
+ave-media = { path = "../ave-media" }
+ave-store = { path = "../ave-store" }
+regex = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+uuid.workspace = true
+
+[dev-dependencies]
+ave-connect = { path = "../ave-connect", features = ["pretend"] }
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+sha2 = "0.11"

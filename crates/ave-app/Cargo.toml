@@ -1,0 +1,51 @@
+[package]
+name = "ave-app"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ave"
+path = "src/main.rs"
+
+[features]
+# Lets a script control the window, for testing. Debug builds only.
+driver = ["ave-capture/pretend", "gpui-kit/driver"]
+
+[dependencies]
+async-channel = "2"
+ave-ai = { path = "../ave-ai" }
+ave-capture = { path = "../ave-capture" }
+ave-connect = { path = "../ave-connect" }
+ave-core = { path = "../ave-core" }
+ave-export = { path = "../ave-export" }
+ave-graphics = { path = "../ave-graphics" }
+ave-media = { path = "../ave-media" }
+ave-player = { path = "../ave-player" }
+ave-render = { path = "../ave-render" }
+ave-store = { path = "../ave-store" }
+ave-tools = { path = "../ave-tools" }
+base64 = "0.22"
+gpui-kit = "1"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+uuid.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSObject", "NSProcessInfo", "NSString"] }
+objc2-pdf-kit = { version = "0.3", default-features = false, features = ["std", "PDFDocument"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFRunLoop", "block2"] }
+block2 = "0.6"
+
+[target."cfg(unix)".dependencies]
+signal-hook = "0.4.6"
+
+[dev-dependencies]
+ave-capture = { path = "../ave-capture", features = ["pretend"] }
+ave-connect = { path = "../ave-connect", features = ["pretend"] }
+gpui-kit = { version = "1", features = ["test-support"] }
+tempfile = "3"

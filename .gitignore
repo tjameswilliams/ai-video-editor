@@ -1,0 +1,11 @@
+# Rust app
+target/
+
+# Website and tools
+node_modules/
+website/dist/
+website/infra/cdk.out/
+website/.astro/
+
+# Editor and OS
+.DS_Store
