@@ -1,14 +1,14 @@
-# Build installable artifacts per platform. Packaging must run natively on
+# The deprecated Electron app in legacy/. Build installable artifacts per platform. Packaging must run natively on
 # each target OS — the staged npm install is what selects platform-correct
 # native binaries (ffmpeg-static, Remotion compositor, better-sqlite3,
-# @napi-rs/canvas). See scripts/package-mac.sh / package-linux.sh.
-name: Package
+# @napi-rs/canvas). See legacy/scripts/package-mac.sh / package-linux.sh.
+name: Legacy app
 
 on:
   workflow_dispatch:
   push:
     tags:
-      - "v*"
+      - "legacy-v*"
 
 jobs:
   package:
@@ -18,11 +18,14 @@ jobs:
         include:
           - os: macos-14
             script: scripts/package-mac.sh
-            artifact: "build/pack-staging/release/*.dmg"
+            artifact: "legacy/build/pack-staging/release/*.dmg"
           - os: ubuntu-latest
             script: scripts/package-linux.sh
-            artifact: "build/pack-staging/release/*.AppImage"
+            artifact: "legacy/build/pack-staging/release/*.AppImage"
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: legacy
     steps:
       - uses: actions/checkout@v4
 

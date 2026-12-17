@@ -1,0 +1,66 @@
+# Tests the Rust app at the root of the repository, and on a tag v* makes its
+# disk image. Releases for others are signed and notarized on a Mac with the
+# certificate (docs/RELEASING.md): the disk image made here is only signed for
+# itself, to show that packaging works.
+name: Rust app
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths-ignore: ["legacy/**", "website/**"]
+  push:
+    branches: [main]
+    paths-ignore: ["legacy/**", "website/**"]
+    tags: ["v*"]
+
+jobs:
+  check:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Install FFmpeg 8 and pkg-config
+        run: brew install ffmpeg pkg-config
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Test what talks to MCP programs
+        run: cargo test -p ave-connect --features pretend
+
+  package:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: check
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install the tools that build FFmpeg
+        run: brew install ninja pkg-config
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Package
+        run: packaging/package-mac.sh
+        env:
+          SIGN: "-"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-package
+          path: |
+            target/package/*.dmg
+            target/package/SHA256SUMS-*.txt
+            target/package/ffmpeg-*.tar.xz
+          if-no-files-found: error
