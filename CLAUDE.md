@@ -2,8 +2,9 @@
 
 - Never use em dashes anywhere: copy, UI strings, errors, docs, comments or commits.
 - Decisions, measurements and the feature checklist live in `docs/DISCOVERY.md`.
-- The original app is `../ai-video-editor`. It is in daily use: never run its
-  tests or write to it in place. Work in a copy.
+- The original Electron app is in `legacy/`. It is deprecated: only fixes go
+  there, and it has its own `legacy/CLAUDE.md`. A checkout of it in daily use is
+  at `../ai-video-editor`: never run its tests or write to it.
 - `crates/ave-core` is pure logic: no files, network, GPU or clock.
 - Preview and export must draw from the same `FramePlan`. Never add a second
   implementation of timing, zoom, effects or layering.

@@ -7,11 +7,12 @@
   the app is only signed for this Mac.
 - For notarizing, credentials stored under a name:
   `xcrun notarytool store-credentials ave-notary`. It is the same profile that
-  the original app uses.
+  the app in `legacy/` uses.
 
 ## Making the app
 
-1. Raise `version` in `Cargo.toml`. It has to be higher than what
+1. Raise `version` in `Cargo.toml` and tag the release `v<version>` (the app in
+   `legacy/` uses `legacy-v<version>`). It has to be higher than what
    <https://getaivideoeditor.com/latest.json> announces.
 2. To try it on this Mac:
 
@@ -45,10 +46,10 @@ FFMPEG_DIR=$PWD/target/ffmpeg/9.1 \
 
 ## Publishing
 
-The website, the store and the announcement of new versions are still in the
-repository of the original app. Its `website/scripts/deploy.sh` takes the disk
-image with `AVE_DMG=<path>` and announces the version in the file name. From then
-on **the original app also offers this one as its update**.
+The website, the store and the announcement of new versions are in `website/`.
+`website/scripts/deploy.sh` takes the disk image from `target/package`, or the one
+given with `AVE_DMG=<path>`, and announces the version in its file name. From then
+on **the app in `legacy/` also offers this one as its update**.
 
 Publish the source of FFmpeg (`ffmpeg-<version>.tar.xz`) in the same place as the
 disk image. Its license asks for that.

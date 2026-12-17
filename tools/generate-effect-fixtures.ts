@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { $ } from "bun";
 
-const original = resolve(import.meta.dir, "../../ai-video-editor");
+const original = resolve(import.meta.dir, "../legacy");
 const fixtures = resolve(import.meta.dir, "../crates/ave-render/tests/fixtures");
 const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const [width, height] = [128, 72];

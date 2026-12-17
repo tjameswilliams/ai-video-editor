@@ -17,7 +17,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 source packaging/versions.sh
 NAME="AI Video Editor"
-# Not that of the original app, so that both can be on one Mac.
+# Not that of the app in legacy/, so that both can be on one Mac.
 IDENTIFIER="com.aivideoeditor.native"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 FF="$ROOT/target/ffmpeg/$FFMPEG"

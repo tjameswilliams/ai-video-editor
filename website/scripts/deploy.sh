@@ -13,10 +13,11 @@ set -euo pipefail
 PROFILE="${AWS_PROFILE_OVERRIDE:-radius}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="$(cd "$ROOT/.." && pwd)"
-# The notarized DMG from scripts/package-mac.sh. Uploaded to the PRIVATE
+# The notarized DMG from packaging/package-mac.sh (the Rust app). The legacy
+# app's is in legacy/build/pack-staging/release: pass it with AVE_DMG. Uploaded to the PRIVATE
 # fulfillment bucket; buyers get short-lived presigned URLs from the sales
 # Lambda after Stripe verifies payment.
-DMG="${AVE_DMG:-$(ls "$REPO"/build/pack-staging/release/*.dmg 2>/dev/null | head -1)}"
+DMG="${AVE_DMG:-$(ls -t "$REPO"/target/package/*.dmg 2>/dev/null | head -1)}"
 # Default to the registered production domain — deploying without it would
 # strip the cert, aliases, and DNS records from the live distribution.
 export SITE_DOMAIN="${SITE_DOMAIN:-getaivideoeditor.com}"

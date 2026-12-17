@@ -2,7 +2,7 @@
  * Writes reference values computed by the original TypeScript app, so the Rust
  * port is checked against real behavior.
  *
- * Run from a copy of ai-video-editor: bun run generate-fixtures.ts <output.json>
+ * Run from legacy/: bun run ../tools/generate-fixtures.ts <output.json>
  */
 import { writeFileSync } from "fs";
 const root = process.cwd();
