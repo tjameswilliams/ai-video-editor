@@ -5,93 +5,116 @@ const features = [
   {
     title: "Edit by conversation",
     demo: "conversation",
-    body: "Tell it what you want (\"cut the dead air, punch in on the reaction, add captions\") and watch the timeline change. Multitrack, undoable, and always yours to fine-tune by hand.",
+    body: "Tell it what you want (\"cut the dead air, punch in on the reaction, add captions\") and watch the timeline change. Everything it does for one request is a single undo, and you can keep editing by hand while it works.",
   },
   {
-    title: "Kinetic captions",
+    title: "Captions from what's said",
     demo: "captions",
-    body: "Word-level transcription drives TikTok-style animated captions that land exactly on the beat of your speech. Style them once, reuse everywhere.",
+    body: "Transcribe a track, fix a word in the transcript, and turn it into word-timed animated captions. After a cut, one click puts the captions back in step.",
   },
   {
     title: "Generate footage with ComfyUI",
     demo: "comfy",
-    body: "Point it at your ComfyUI box and the editor plans shots, writes prompts, generates video, and assembles cinematic multi-shot timelines, including voice cloning and TTS workflows.",
+    body: "Add any ComfyUI workflow and the app works out what it needs. The AI generates video, pictures and speech, including cloned voices, and puts them on your timeline. Nano Banana makes and edits pictures too.",
   },
   {
-    title: "Motion graphics that write themselves",
+    title: "Graphics the AI writes",
     demo: "codegen",
-    body: "Twenty-plus built-in Remotion components. When none fit, the AI authors a new animated React component on the spot, smoke-tests it, and drops it on your timeline.",
+    body: "Twenty-one built-in animated graphics, with keyframes. When none fit, describe one: the AI writes it, checks that it draws, fixes its own mistakes, and drops it on your timeline, where it plays and exports like any other.",
   },
   {
     title: "Lock in your brand",
     demo: "brand",
-    body: "Styleguides pin your colors, fonts, and tone so every title card, infographic, and caption stays on-brand across every project.",
+    body: "Style guides hold your colors, fonts, logos and graphics, and the AI follows them in every project. Give it your website's address and it writes the guide for you, logos included.",
   },
   {
     title: "Any model, including free local ones",
     demo: "models",
-    body: "OpenRouter, Anthropic, OpenAI, DeepSeek, GLM, or run LM Studio, llama.cpp, or vLLM locally and pay no one. Your keys, your machine, your footage.",
+    body: "Anthropic, OpenAI, OpenRouter, DeepSeek or Z.ai, or LM Studio, Ollama, llama.cpp and vLLM on your own Mac for free. Your keys live in the macOS keychain, never in your projects.",
+  },
+];
+
+const stats = [
+  {
+    figure: "Under 5 s",
+    body: "to export a minute of 1080p with a dozen cuts and crossfades, on the Mac's own video hardware (M4 Max).",
+  },
+  {
+    figure: "42 MB",
+    body: "to download, an eighth of the old app. FFmpeg is inside, so there is nothing else to install.",
+  },
+  {
+    figure: "One engine",
+    body: "draws every frame on the GPU, for the preview and the export alike. The frame you check is the frame you post.",
   },
 ];
 
 const steps = [
   {
     title: "Connect a model",
-    body: "A guided first-run wizard sets up any of eight providers in about a minute, with presets, a live model list, and a connection test.",
+    body: "The welcome sets up any of ten AI services in about a minute: where to get a key, the service's own list of models, and a quick test before you go on.",
   },
   {
     title: "Pick a starting point",
-    body: "Record-and-caption, ComfyUI cinematics, brand styleguide, or infographic video. The assistant walks you through your first project.",
+    body: "Record and caption, ComfyUI cinematics, a brand style guide, or an infographic video. Each starter sets up the project and opens the chat with its first request, in plain view.",
   },
   {
     title: "Direct, don't drag",
-    body: "Chat to rough it in; use the full timeline editor to perfect it. Record webcam reactions, hunt clips from the web, stitch, zoom, transition.",
+    body: "Chat to rough it in, then perfect it on the timeline. Record your camera and your reactions, find clips on the web, zoom in on what matters, add transitions and effects.",
   },
   {
     title: "Export and post",
-    body: "Bundled FFmpeg and a bundled renderer mean exports just work. Nothing else to install, ever.",
+    body: "Exports run in the background while you keep editing, as MP4, MOV, WebM or MKV. Cancel one and it leaves no half-written file behind.",
   },
 ];
 
 const faqs = [
   {
     q: "Do I need a subscription?",
-    a: "No. Pay once and the app is yours: run it forever, offline, on your Mac. Bring your own AI provider keys (or free local models), so there's no metered middleman between you and your editor.",
+    a: "No. Pay once and the app is yours: run it forever on your Mac. Bring your own AI provider keys (or free local models), so there's no metered middleman between you and your editor.",
   },
   {
     q: "What's the difference between the free and paid versions?",
-    a: "Same code. The paid download is the convenience and the commercial license: a signed, notarized, one-click Mac app with everything bundled. The free path is the full source under PolyForm Noncommercial: build it and use it freely for personal and noncommercial work. Making money with it? That's what the one-time purchase covers.",
+    a: "Same code. The paid download is the convenience and the commercial license: a signed, notarized, one-click Mac app with FFmpeg built in. The free path is the full source under PolyForm Noncommercial: build it and use it freely for personal and noncommercial work. Making money with it? That's what the one-time purchase covers.",
+  },
+  {
+    q: "I bought the earlier version. What changed?",
+    a: "Version 0.2 is a new app, rewritten in Rust: much faster, an eighth of the size, and the preview and export now draw every frame the same way. It starts with a new library and doesn't open projects from the earlier version, so your purchase also includes AI Video Editor Legacy, which installs alongside it and keeps working. Your download link has both.",
   },
   {
     q: "Does my footage leave my machine?",
-    a: "Your media stays local. The only things that leave are the text (and, when you ask for vision features, frames) sent to the AI provider you configured, which can itself be a local model, making the whole pipeline private end to end.",
+    a: "Your media stays local. What leaves is the text (and, when the AI looks at your video, a few frames) sent to the AI service you set up, and the sound you choose to transcribe. Run the AI on your own Mac with LM Studio, Ollama, llama.cpp or vLLM and the editing stays private end to end.",
   },
   {
     q: "Which AI models work?",
-    a: "Anything OpenAI-compatible plus native Anthropic support: OpenRouter, Anthropic, OpenAI, DeepSeek, GLM/Z.ai, LM Studio, llama.cpp, vLLM, Ollama. The setup wizard has presets and directions for each.",
+    a: "Anthropic, OpenAI, OpenRouter, DeepSeek, Z.ai, LM Studio, Ollama, llama.cpp, vLLM, and any other service that speaks OpenAI's or Anthropic's API. The welcome has directions for each. Captions need a transcription service with OpenAI's API, such as OpenAI's Whisper.",
+  },
+  {
+    q: "Can other AI agents use it?",
+    a: "Yes. Switch on Agents and Tools (MCP) and agents such as Claude Code can open projects, edit timelines and export, each with a token of its own. Every edit an agent makes is one undo step with its name on it. The AI in the app can use other MCP programs too.",
   },
   {
     q: "Do I need ComfyUI?",
-    a: "Only for AI video/image/audio generation. Everything else (recording, captions, motion graphics, editing, export) works without it.",
+    a: "Only for generating video, speech and other media. Recording, captions, graphics, editing and export work without it.",
   },
   {
     q: "What are the system requirements?",
-    a: "An Apple Silicon Mac on macOS 14 or later. FFmpeg, the render engine, and the caption pipeline all ship inside the app.",
+    a: "An Apple Silicon Mac on macOS 14 or later. FFmpeg and the render engine are inside the app. A few extras use programs of their own: ComfyUI for generating, yt-dlp for downloading videos (the app can fetch it for you), and SAM 2 for zooms that follow a moving object.",
   },
 ];
 ---
 
 <Base
   title="AI Video Editor - the video editor that edits for you"
-  description="A chat-driven AI video editor for the Mac. Kinetic captions, ComfyUI generation, AI-authored motion graphics, powered by any LLM, including free local models. Pay once, run it forever. Or build it from source, free."
+  description="A chat-driven AI video editor, native to the Mac and written in Rust. Animated captions, ComfyUI generation, graphics the AI writes, powered by any LLM, including free local models. Pay once, run it forever. Or build it from source, free."
 >
   <section class="hero">
     <span class="pill">macOS · one-time purchase · <b>or free from source</b></span>
     <h1>The video editor that edits for you.</h1>
     <p class="lede">
       Tell it what you want. It cuts the timeline, writes the captions, generates
-      the footage, and builds the graphics, on your Mac, with the AI provider
-      you choose, on footage that never leaves your machine.
+      the footage, and builds the graphics. A native Mac app, with the AI
+      provider you choose, and your media stays on your machine.
     </p>
     <div class="cta-row">
       <a class="btn btn-primary" href="/download">Buy once · $79</a>
@@ -99,7 +122,7 @@ const faqs = [
     </div>
     <p class="cta-note">No subscription. No account. Bring your own AI keys, or run a free local model.</p>
 
-    <!-- Simulated editor session, rendered with the product's own Remotion
+    <!-- Simulated editor session, rendered with the legacy app's Remotion
          pipeline (website/demo/). Muted decorative loop; the poster frame
          carries the story for reduced-motion and no-JS contexts. -->
     <video
@@ -124,10 +147,27 @@ const faqs = [
     <h2>Software you buy, not software you rent.</h2>
     <p class="lede">
       Every serious creative tool is drifting to subscriptions and clouds. This
-      one goes the other way: a native Mac app you pay for once and own outright.
+      one goes the other way: a Mac app you pay for once and own outright.
       The source is right there if you'd rather compile it yourself. No
       login. No telemetry. No monthly toll on your own work.
     </p>
+  </section>
+
+  <section>
+    <p class="eyebrow">Built native</p>
+    <h2>Rewritten in Rust, from the timeline to the pixels.</h2>
+    <p class="lede">
+      Version 0.2 is a new app. No browser inside, no separate renderer, no
+      waiting for a preview to catch up.
+    </p>
+    <div class="grid">
+      {stats.map((s) => (
+        <div class="card">
+          <p class="stat">{s.figure}</p>
+          <p>{s.body}</p>
+        </div>
+      ))}
+    </div>
   </section>
 
   <section>
@@ -180,8 +220,9 @@ const faqs = [
         <p class="terms">Yours forever. Free updates. No subscription, no account.</p>
         <ul>
           <li>Signed &amp; notarized Mac app: download, drag, done</li>
-          <li>FFmpeg, render engine, and caption pipeline bundled</li>
-          <li>Guided setup wizard for eight AI providers</li>
+          <li>FFmpeg and the GPU render engine built in</li>
+          <li>Guided setup for ten AI services, hosted or local</li>
+          <li>AI Video Editor Legacy included, for older projects</li>
           <li>All future 1.x updates included</li>
           <li>Support the roadmap with a single purchase</li>
         </ul>
@@ -215,3 +256,14 @@ const faqs = [
     </div>
   </section>
 </Base>
+
+<style>
+  .stat {
+    font-size: 2rem;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+    color: var(--ink);
+    margin: 0 0 8px;
+  }
+</style>
