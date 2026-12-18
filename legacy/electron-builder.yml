@@ -1,5 +1,7 @@
 appId: com.aivideoeditor.app
-productName: "AI Video Editor"
+# Not "AI Video Editor": that is the Rust app now, and dragging it into
+# Applications would replace this one. The appId and the data folder stay.
+productName: "AI Video Editor Legacy"
 directories:
   output: release
   buildResources: build

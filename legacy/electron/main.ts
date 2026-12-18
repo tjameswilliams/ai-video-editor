@@ -10,8 +10,13 @@ import { randomBytes } from "crypto";
 // the enforcement middleware.
 const apiToken = randomBytes(32).toString("hex");
 
-// Set app name before anything else so userData goes to the right directory
-app.setName("AI Video Editor");
+// The Rust app is "AI Video Editor" now. This one is renamed so both can be
+// installed, but keeps the data folder it always had (Application Support/
+// AI Video Editor), which the name would otherwise move. The Rust app's library
+// is in "AI Video Editor Native", so the two never share files.
+const APP_NAME = "AI Video Editor Legacy";
+app.setName(APP_NAME);
+app.setPath("userData", path.join(app.getPath("appData"), "AI Video Editor"));
 
 // AVE_DATA_DIR overrides BOTH the server's data dir (DB + uploads) AND
 // Electron's userData (Chromium profile lockfiles, cookies). Without
@@ -186,7 +191,7 @@ function createWindow(port: number) {
     height: 900,
     minWidth: 1000,
     minHeight: 700,
-    title: "AI Video Editor",
+    title: APP_NAME,
     icon: path.join(__dirname, "..", "..", "build", "icon.png"),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -281,7 +286,7 @@ function registerFrameCapture() {
 function createMenu() {
   const template: Electron.MenuItemConstructorOptions[] = [
     {
-      label: "AI Video Editor",
+      label: APP_NAME,
       submenu: [
         { role: "about" },
         { type: "separator" },
@@ -352,7 +357,7 @@ app.whenReady().then(async () => {
   } catch (err) {
     console.error("[electron] Failed to start:", err);
     dialog.showErrorBox(
-      "AI Video Editor - Startup Error",
+      `${APP_NAME} - Startup Error`,
       `Failed to start the application:\n\n${err instanceof Error ? err.message : String(err)}`
     );
     app.quit();

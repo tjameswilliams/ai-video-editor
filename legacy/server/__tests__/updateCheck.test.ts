@@ -56,3 +56,10 @@ test("buildUpdateStatus falls back to the download page when the feed omits url"
   expect(s.updateAvailable).toBe(true);
   expect(s.url).toBe("https://getaivideoeditor.com/download");
 });
+
+test("buildUpdateStatus marks 0.2 and later as the new app, not an update of this one", () => {
+  expect(buildUpdateStatus("0.1.3", { version: "0.2.1" }).newApp).toBe(true);
+  expect(buildUpdateStatus("0.1.2", { version: "0.1.3" }).newApp).toBe(false);
+  expect(buildUpdateStatus("0.1.3", { version: "0.1.3" }).newApp).toBe(false);
+  expect(buildUpdateStatus("0.1.3", null).newApp).toBe(false);
+});

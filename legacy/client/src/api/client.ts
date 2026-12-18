@@ -445,7 +445,7 @@ export const api = {
 
   // Update check
   checkForUpdate: () =>
-    request<{ current: string; latest: string | null; updateAvailable: boolean; url: string | null; notes: string | null }>(
+    request<{ current: string; latest: string | null; updateAvailable: boolean; url: string | null; notes: string | null; newApp?: boolean }>(
       "/update-check",
     ),
 

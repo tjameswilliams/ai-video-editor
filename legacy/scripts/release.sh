@@ -46,8 +46,8 @@ fi
 echo "==> Building notarized package"
 bash scripts/package-mac.sh
 
-DMG="$ROOT/build/pack-staging/release/AI Video Editor-$VERSION-arm64.dmg"
-APP="$ROOT/build/pack-staging/release/mac-arm64/AI Video Editor.app"
+DMG="$ROOT/build/pack-staging/release/AI Video Editor Legacy-$VERSION-arm64.dmg"
+APP="$ROOT/build/pack-staging/release/mac-arm64/AI Video Editor Legacy.app"
 if [[ ! -f "$DMG" ]]; then
   echo "Expected DMG not found: $DMG" >&2
   exit 1

@@ -13,7 +13,7 @@ const DISMISSED_KEY = "ave:dismissedUpdateVersion";
  * routes non-local links through shell.openExternal.
  */
 export function UpdateBanner() {
-  const [update, setUpdate] = useState<{ latest: string; url: string } | null>(null);
+  const [update, setUpdate] = useState<{ latest: string; url: string; newApp: boolean } | null>(null);
 
   useEffect(() => {
     let stale = false;
@@ -22,7 +22,11 @@ export function UpdateBanner() {
       .then((res) => {
         if (stale || !res.updateAvailable || !res.latest) return;
         if (localStorage.getItem(DISMISSED_KEY) === res.latest) return;
-        setUpdate({ latest: res.latest, url: res.url || "https://getaivideoeditor.com/download" });
+        setUpdate({
+          latest: res.latest,
+          url: res.url || "https://getaivideoeditor.com/download",
+          newApp: res.newApp === true,
+        });
       })
       .catch(() => {});
     return () => {
@@ -46,9 +50,13 @@ export function UpdateBanner() {
         target="_blank"
         rel="noopener noreferrer"
         className="hover:underline"
-        title={`Version ${update.latest} is available - open the download page`}
+        title={
+          update.newApp
+            ? `AI Video Editor ${update.latest} is a new native app. It installs next to this one and starts with a fresh library, so keep this app for your existing projects. Open the download page`
+            : `Version ${update.latest} is available - open the download page`
+        }
       >
-        Update available: v{update.latest}
+        {update.newApp ? `New app available: v${update.latest}` : `Update available: v${update.latest}`}
       </a>
       <button
         onClick={() => {

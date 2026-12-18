@@ -61,13 +61,20 @@ aws s3 sync "$ROOT/dist" "s3://$BUCKET" \
   --profile "$PROFILE" \
   --region us-east-1
 
-# The feed never goes backwards: that would mean the legacy app's disk image
-# was given as AVE_DMG, and it would replace the Rust app for every buyer.
+# Only the Rust app's disk image ("AI Video Editor-<version>-arm64.dmg") goes
+# to the main download, and the feed never goes backwards: either failing would
+# mean the legacy app's disk image was given as AVE_DMG, and it would replace
+# the Rust app for every buyer.
 if [ -n "$DMG" ] && [ -f "$DMG" ]; then
   DMG_VERSION="$(basename "$DMG" | sed -nE 's/^AI Video Editor-([0-9]+\.[0-9]+\.[0-9]+)-.*\.dmg$/\1/p')"
+  if [ -z "$DMG_VERSION" ]; then
+    echo "==> $DMG is not named AI Video Editor-<version>-arm64.dmg. No disk image was uploaded." >&2
+    echo "    For the legacy app use AVE_LEGACY_DMG=<path>." >&2
+    exit 1
+  fi
   PUBLISHED="$(aws s3 cp "s3://$BUCKET/latest.json" - --profile "$PROFILE" --region us-east-1 2>/dev/null \
     | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).version||"")}catch{}})' || true)"
-  if [ -n "$DMG_VERSION" ] && [ -n "$PUBLISHED" ] \
+  if [ -n "$PUBLISHED" ] \
     && [ "$(printf '%s\n%s\n' "$PUBLISHED" "$DMG_VERSION" | sort -V | head -1)" != "$PUBLISHED" ]; then
     echo "==> $DMG is version $DMG_VERSION, older than the published $PUBLISHED. No disk image was uploaded." >&2
     echo "    For the legacy app use AVE_LEGACY_DMG=<path>." >&2
@@ -97,22 +104,18 @@ if [ -n "$DMG" ] && [ -f "$DMG" ]; then
   # Publish the update feed both apps poll. The version comes from the DMG
   # filename ("AI Video Editor-<version>-arm64.dmg"), not Cargo.toml, so the
   # feed can never announce a version whose binary was not actually shipped.
-  if [ -n "$DMG_VERSION" ]; then
-    SITE_ORIGIN="${SITE_DOMAIN:+https://$SITE_DOMAIN}"
-    SITE_ORIGIN="${SITE_ORIGIN:-$URL}"
-    LATEST_JSON="$(mktemp)"
-    printf '{"version":"%s","url":"%s/download","publishedAt":"%s"}\n' \
-      "$DMG_VERSION" "$SITE_ORIGIN" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$LATEST_JSON"
-    echo "==> Publishing update feed latest.json (version $DMG_VERSION)"
-    aws s3 cp "$LATEST_JSON" "s3://$BUCKET/latest.json" \
-      --content-type application/json \
-      --cache-control "public, max-age=300" \
-      --profile "$PROFILE" \
-      --region us-east-1
-    rm -f "$LATEST_JSON"
-  else
-    echo "==> WARNING: could not parse version from DMG filename; latest.json not updated"
-  fi
+  SITE_ORIGIN="${SITE_DOMAIN:+https://$SITE_DOMAIN}"
+  SITE_ORIGIN="${SITE_ORIGIN:-$URL}"
+  LATEST_JSON="$(mktemp)"
+  printf '{"version":"%s","url":"%s/download","publishedAt":"%s"}\n' \
+    "$DMG_VERSION" "$SITE_ORIGIN" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$LATEST_JSON"
+  echo "==> Publishing update feed latest.json (version $DMG_VERSION)"
+  aws s3 cp "$LATEST_JSON" "s3://$BUCKET/latest.json" \
+    --content-type application/json \
+    --cache-control "public, max-age=300" \
+    --profile "$PROFILE" \
+    --region us-east-1
+  rm -f "$LATEST_JSON"
 else
   echo "==> No dmg found, skipping binary and update feed (set AVE_DMG to override)"
 fi

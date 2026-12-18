@@ -43,7 +43,7 @@ signed, notarized, shareable DMG locally without the release ceremony. Set
 5. Signs with the Developer ID, notarizes, and staples both the app and the
    DMG container.
 
-Output: `build/pack-staging/release/AI Video Editor-<version>-arm64.dmg`.
+Output: `build/pack-staging/release/AI Video Editor Legacy-<version>-arm64.dmg`.
 Without notarization credentials the script still produces a signed (or
 ad-hoc) DMG for local testing and says so.
 
@@ -72,8 +72,8 @@ release, upload the DMG to the private fulfillment bucket (the sales Lambda
 serves it via short-lived presigned URLs after Stripe verifies payment):
 
 ```bash
-aws s3 cp "build/pack-staging/release/AI Video Editor-<version>-arm64.dmg" \
-  "s3://<fulfillment-bucket>/releases/AIVideoEditor.dmg" \
+aws s3 cp "build/pack-staging/release/AI Video Editor Legacy-<version>-arm64.dmg" \
+  "s3://<fulfillment-bucket>/releases/AIVideoEditor-Legacy.dmg" \
   --content-type application/x-apple-diskimage --profile radius --region us-east-1
 ```
 
@@ -94,12 +94,17 @@ running version. When a newer version is published, the top bar shows an
 "Update available" pill linking to the site's download page (existing buyers
 re-download through their receipt link).
 
-`deploy.sh` writes `latest.json` automatically whenever it uploads a DMG,
-parsing the version from the DMG filename so the feed always matches the
-binary actually shipped. Site-only deploys (`AVE_DMG=skip`) leave the
-existing feed untouched. There is no in-app auto-install: users download
-the new DMG and drag it over the old app (userData and migrations make
-this safe).
+Once the Rust app ships, the feed announces it. It is a separate app with a
+library of its own, so in 0.1.3 and later, for versions from 0.2.0 on, the pill says "New app available"
+and its tooltip explains that it installs next to this one and does not open
+these projects. There is no feed for releases of this app any more:
+`deploy.sh` only announces the Rust app.
+
+From 0.1.3 this app is called "AI Video Editor Legacy", so it no longer has
+the file name of the Rust app and both can be in Applications. It keeps its
+appId and its data folder (`Application Support/AI Video Editor`), so updating
+from 0.1.2 loses nothing. 0.1.2 can be deleted afterwards, or is replaced when
+the Rust app is dragged into Applications.
 
 ## Website
 

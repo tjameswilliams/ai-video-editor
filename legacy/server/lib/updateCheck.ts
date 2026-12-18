@@ -12,6 +12,9 @@
 import { getAppVersion } from "./config";
 
 const FEED_URL = process.env.AVE_UPDATE_FEED_URL || "https://getaivideoeditor.com/latest.json";
+/** From this version on the feed announces the Rust app, a separate app with a
+    library of its own, not an update that opens this app's projects. */
+const NEW_APP_FROM = "0.2.0";
 const FETCH_TIMEOUT_MS = 5_000;
 // Re-check at most every 6 hours per process; the app also only asks once per
 // launch, so this mainly guards a long-lived dev server.
@@ -24,6 +27,9 @@ export interface UpdateStatus {
   /** Where the user goes to get the update (the site's download page). */
   url: string | null;
   notes: string | null;
+  /** The published version is the new Rust app, which installs next to this
+      one and does not open its projects. */
+  newApp: boolean;
 }
 
 /**
@@ -57,6 +63,7 @@ export function buildUpdateStatus(
     updateAvailable,
     url: updateAvailable && typeof feed?.url === "string" && feed.url ? feed.url : updateAvailable ? "https://getaivideoeditor.com/download" : null,
     notes: updateAvailable && typeof feed?.notes === "string" && feed.notes ? feed.notes : null,
+    newApp: updateAvailable && latest != null && compareVersions(latest, NEW_APP_FROM) >= 0,
   };
 }
 
