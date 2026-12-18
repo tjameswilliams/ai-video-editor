@@ -24,7 +24,11 @@ client/dist/
 dist/
 electron/dist/
 release/
-build/
+build/*
+# What packaging needs from build/ (stage-pack.mjs skips them quietly if missing).
+!/build/icon.png
+!/build/icon.icns
+!/build/entitlements.mac.plist
 
 # Environment
 .env
