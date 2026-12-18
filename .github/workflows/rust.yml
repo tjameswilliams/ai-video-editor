@@ -32,7 +32,7 @@ jobs:
         run: cargo clippy --workspace --all-targets
 
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
 
       - name: Test what talks to MCP programs
         run: cargo test -p ave-connect --features pretend

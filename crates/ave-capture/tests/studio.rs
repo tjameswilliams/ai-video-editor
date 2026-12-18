@@ -55,8 +55,13 @@ fn sound_and_picture_are_recorded_together() {
     assert_eq!(studio.problem(), None);
 
     let info = probe(&take.path).unwrap();
-    assert!((info.duration - take.seconds).abs() < 0.05);
-    assert!((take.seconds - elapsed).abs() < 0.3);
+    assert!(
+        (info.duration - take.seconds).abs() < 0.05,
+        "file {} s, take {} s",
+        info.duration,
+        take.seconds
+    );
+    assert!((take.seconds - elapsed).abs() < 0.3, "take {} s, elapsed {elapsed} s", take.seconds);
     let video = info.video.unwrap();
     assert_eq!((video.width, video.height), (640, 360));
 
