@@ -5,6 +5,8 @@
  *   GET  /api/checkout            -> 302 to Stripe-hosted Checkout
  *   GET  /api/download?session_id -> verify paid session, 302 to a
  *                                    presigned S3 URL for the DMG
+ *        &edition=legacy          -> the same, for the deprecated Electron
+ *                                    app, which opens projects made before 0.2
  *   POST /api/webhook             -> Stripe webhook; records purchases as
  *                                    JSON in the private fulfillment bucket
  *   GET  /api/health              -> { ok: true }
@@ -17,7 +19,7 @@
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { S3Client, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, GetObjectCommand, HeadObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { SSMClient, GetParameterCommand } from "@aws-sdk/client-ssm";
 
@@ -27,6 +29,7 @@ const ssm = new SSMClient({});
 const {
   FULFILLMENT_BUCKET,
   DMG_KEY = "releases/AIVideoEditor.dmg",
+  LEGACY_DMG_KEY = "releases/AIVideoEditor-Legacy.dmg",
   PRICE_USD_CENTS = "7900",
   PRODUCT_NAME = "AI Video Editor",
   STRIPE_KEY_PARAM = "/ave/stripe/secret-key",
@@ -122,11 +125,20 @@ async function handleCheckout(headers) {
   return redirect(session.url);
 }
 
+/** What /api/download can serve. Buyers get every edition with one purchase. */
+const EDITIONS = {
+  current: { key: DMG_KEY, filename: "AI Video Editor.dmg" },
+  legacy: { key: LEGACY_DMG_KEY, filename: "AI Video Editor Legacy.dmg" },
+};
+
 async function handleDownload(query) {
   const sessionId = query.session_id;
   if (!sessionId || !/^cs_[a-zA-Z0-9_]+$/.test(sessionId)) {
     return json(400, { error: "Missing or malformed session_id." });
   }
+  const name = query.edition ?? "current";
+  if (!Object.hasOwn(EDITIONS, name)) return json(400, { error: "Unknown edition." });
+  const edition = EDITIONS[name];
   const key = await secret(STRIPE_KEY_PARAM);
   if (!key) return json(503, { error: "Payments aren't configured yet." });
 
@@ -140,12 +152,19 @@ async function handleDownload(query) {
     return json(402, { error: "This session hasn't been paid." });
   }
 
+  // A presigned URL to a missing file would hand the buyer an S3 error page.
+  try {
+    await s3.send(new HeadObjectCommand({ Bucket: FULFILLMENT_BUCKET, Key: edition.key }));
+  } catch {
+    return json(404, { error: "This download isn't available yet. Please try again later." });
+  }
+
   const url = await getSignedUrl(
     s3,
     new GetObjectCommand({
       Bucket: FULFILLMENT_BUCKET,
-      Key: DMG_KEY,
-      ResponseContentDisposition: 'attachment; filename="AI Video Editor.dmg"',
+      Key: edition.key,
+      ResponseContentDisposition: `attachment; filename="${edition.filename}"`,
     }),
     { expiresIn: 60 * 60 * 24 }, // the /thanks link keeps working for a day per visit
   );

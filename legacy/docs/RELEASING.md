@@ -80,9 +80,11 @@ aws s3 cp "build/pack-staging/release/AI Video Editor-<version>-arm64.dmg" \
 The bucket name comes from `../website/infra/outputs.json`
 (`FulfillmentBucketName`).
 
-Prefer `../website/scripts/deploy.sh` over a manual `aws s3 cp`: when it finds
-a DMG (`AVE_DMG=<path>`; without it, the Rust app's), it
-uploads the binary AND publishes the update feed the app polls.
+Prefer `../website/scripts/deploy.sh` over a manual `aws s3 cp`. Since the
+Rust app took over the main download and the update feed, this app is a
+second download for buyers, uploaded with `AVE_LEGACY_DMG=<path>`. It is never
+announced in the feed, and `deploy.sh` refuses to announce a version older
+than the published one, so it cannot be shipped through `AVE_DMG` by mistake.
 
 ## Update notifications
 

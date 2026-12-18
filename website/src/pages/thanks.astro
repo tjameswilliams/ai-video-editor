@@ -16,14 +16,20 @@ import Base from "../layouts/Base.astro";
       <a class="btn btn-primary" id="download-btn" href="#">Download AI Video Editor</a>
     </div>
     <p class="cta-note" id="status-note">Verifying your purchase…</p>
+    <p class="cta-note" id="legacy-note" style="margin-top: 12px;" hidden>
+      Have projects from the old app, before version 0.2? The new app starts with a
+      fresh library and doesn't open them.
+      <a id="legacy-link" href="#">Download AI Video Editor Legacy</a> to keep
+      working on them. It installs next to the new app.
+    </p>
 
     <div style="margin-top: 56px;" class="prose">
       <h2>While it downloads</h2>
       <p style="color: var(--ink-dim);">
-        Drag the app to Applications and open it. The setup wizard will walk
-        you through connecting an AI model (about a minute), then offer a
-        starting template. If anything's unclear, the health check in the top
-        bar diagnoses every dependency in plain language.
+        Drag the app to Applications and open it. A welcome walks you through
+        connecting an AI model (about a minute), then offers a starting
+        template. If anything's unclear, Check the setup tells you in plain
+        language what is connected and what isn't.
       </p>
     </div>
   </section>
@@ -38,6 +44,9 @@ import Base from "../layouts/Base.astro";
     const note = document.getElementById("status-note")!;
     if (sessionId) {
       btn.href = `/api/download?session_id=${encodeURIComponent(sessionId)}`;
+      const legacy = document.getElementById("legacy-link") as HTMLAnchorElement;
+      legacy.href = `${btn.href}&edition=legacy`;
+      document.getElementById("legacy-note")!.hidden = false;
       note.textContent = "Apple Silicon Mac, macOS 14 or later. This link works for 24 hours per visit; revisit this page from your receipt to fetch it again.";
     } else {
       btn.style.display = "none";

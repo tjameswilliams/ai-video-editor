@@ -1,5 +1,13 @@
 ---
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import Base from "../layouts/Base.astro";
+
+// The FFmpeg inside the app, whose source deploy.sh publishes under /downloads.
+// The site is built from website/, next to packaging/.
+const versions = readFileSync(join(process.cwd(), "..", "packaging", "versions.sh"), "utf8");
+const ffmpeg = versions.match(/^FFMPEG=(\S+)$/m)?.[1];
+if (!ffmpeg) throw new Error("No FFMPEG= in packaging/versions.sh");
 ---
 
 <Base
@@ -29,6 +37,12 @@ import Base from "../layouts/Base.astro";
       Secure checkout by Stripe. Your download starts right after payment.
       Requires an Apple Silicon Mac on macOS 14 or later.
     </p>
+    <p style="color: var(--ink-faint); font-size: 0.85rem; margin-top: 12px;">
+      Already bought it? The link in your Stripe receipt downloads the newest
+      version. Since 0.2 the app is a native rewrite that starts with a fresh
+      library, so the same page also offers AI Video Editor Legacy for projects
+      you made before. Both run side by side.
+    </p>
   </section>
 
   <section id="free">
@@ -39,16 +53,19 @@ import Base from "../layouts/Base.astro";
       Noncommercial</a> license: if you're comfortable in a terminal, you can
       run the exact same editor without paying for any personal or
       noncommercial work. That's the deal, and we mean it. Commercial use is
-      what the one-time purchase covers. You'll need
-      <a href="https://bun.sh">Bun</a> and
-      <a href="https://ffmpeg.org">FFmpeg</a> installed.
+      what the one-time purchase covers. You'll need an Apple&nbsp;Silicon Mac,
+      the latest stable <a href="https://rustup.rs">Rust</a>,
+      <a href="https://ffmpeg.org">FFmpeg</a> 8 and pkg-config.
     </p>
-    <pre><code>git clone https://github.com/tjameswilliams/ai-video-editor.git
+    <pre><code>brew install ffmpeg pkg-config
+git clone https://github.com/tjameswilliams/ai-video-editor.git
 cd ai-video-editor
-bun install
-bun run dev            # dev mode at localhost:5176
+cargo run --release -p ave-app
 # or package your own Mac app:
-npm run package:mac</code></pre>
+packaging/package-mac.sh</code></pre>
+    <p style="color: var(--ink-faint); font-size: 0.9rem;">
+      The original Electron app is in <code>legacy/</code> of the same repository.
+    </p>
     <p style="color: var(--ink-faint); font-size: 0.9rem;">
       Buying the app skips the toolchain, gets you a notarized build with
       everything bundled, and funds the roadmap.
@@ -63,6 +80,17 @@ npm run package:mac</code></pre>
       GLM, LM&nbsp;Studio, llama.cpp, and vLLM, then it offers a starting template:
       record-and-caption, ComfyUI cinematics, a brand styleguide, or an
       infographic video. From there, you just tell it what you want.
+    </p>
+  </section>
+
+  <section id="licenses">
+    <h2>Open source inside</h2>
+    <p class="prose" style="color: var(--ink-dim);">
+      The app includes <a href="https://ffmpeg.org">FFmpeg</a> {ffmpeg}, built
+      without any GPL parts and used under the LGPL 2.1 or later. Its source,
+      exactly as built into the app, is
+      <a href={`/downloads/ffmpeg-${ffmpeg}.tar.xz`}>here</a>. The menu
+      AI Video Editor &gt; Licenses lists everything else the app uses.
     </p>
   </section>
 </Base>

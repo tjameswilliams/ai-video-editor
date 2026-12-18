@@ -9,7 +9,8 @@ import { existsSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const repo = join(here, "..", "..");
+// Remotion and its Chrome are installed by the legacy app.
+const repo = join(here, "..", "..", "legacy");
 const require = createRequire(join(repo, "package.json"));
 
 const { bundle } = require("@remotion/bundler");

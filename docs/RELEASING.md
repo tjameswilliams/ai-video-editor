@@ -51,5 +51,10 @@ The website, the store and the announcement of new versions are in `website/`.
 given with `AVE_DMG=<path>`, and announces the version in its file name. From then
 on **the app in `legacy/` also offers this one as its update**.
 
-Publish the source of FFmpeg (`ffmpeg-<version>.tar.xz`) in the same place as the
-disk image. Its license asks for that.
+It also publishes the source of FFmpeg (`ffmpeg-<version>.tar.xz` from
+`target/package`) at `/downloads/`, where the download page links to it. Its
+license asks for that, so deploy after the first build with a new FFmpeg.
+
+It refuses a disk image older than the version already announced. The app in
+`legacy/` is a second download for buyers, uploaded with `AVE_LEGACY_DMG=<path>`
+and never announced.

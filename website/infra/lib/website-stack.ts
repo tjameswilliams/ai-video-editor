@@ -94,6 +94,8 @@ function handler(event) {
       environment: {
         FULFILLMENT_BUCKET: fulfillmentBucket.bucketName,
         DMG_KEY: "releases/AIVideoEditor.dmg",
+        // The deprecated Electron app, for projects made before 0.2.
+        LEGACY_DMG_KEY: "releases/AIVideoEditor-Legacy.dmg",
         PRICE_USD_CENTS: "7900",
         PRODUCT_NAME: "AI Video Editor",
         STRIPE_KEY_PARAM: stripeKeyParam,
@@ -167,8 +169,9 @@ function handler(event) {
           cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
           originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
         },
-        // Free/public release artifacts (currently unused — the paid DMG
-        // lives in the private fulfillment bucket): no URL rewriting, short
+        // Free/public release artifacts, such as the source of the FFmpeg the
+        // app ships with (the paid DMG lives in the private fulfillment
+        // bucket): no URL rewriting, short
         // TTL so re-published files are picked up promptly.
         "/downloads/*": {
           origin: origins.S3BucketOrigin.withOriginAccessControl(siteBucket),
